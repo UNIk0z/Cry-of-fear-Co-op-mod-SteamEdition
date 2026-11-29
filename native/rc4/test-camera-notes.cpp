@@ -104,13 +104,15 @@ int main(){
  // coop-fixes-008: a player who (re)joins while a scene camera runs gets the
  // same camera after their first second, once, and their own view back when
  // no living player watches it any more. A down player is never moved.
- {init();auto scene=&entities[5];store(ev(scene),0x248,1);store(globals,0,10.f);for(int i=1;i<=4;++i)allocations.at(&entities[i]).born=0.f;
+ // v0.10.9: the second counts from his game's first move commands; a game still loading gets no camera.
+ {init();auto scene=&entities[5];store(ev(scene),0x248,1);store(globals,0,10.f);for(int i=1;i<=3;++i)command_seen(&entities[i]);
   for(int i=1;i<=3;++i)view_seen(scene,&entities[i]);view_seen(&entities[4],&entities[4]);
-  allocations.at(&entities[4]).born=9.5f;camera_join(&entities[4]);assert(views[4]==&entities[4]&&joinViews.empty());
+  store(globals,0,40.f);camera_join(&entities[4]);assert(views[4]==&entities[4]&&joinViews.empty());   // loading for 30 s: never
+  store(globals,0,9.5f);command_seen(&entities[4]);store(globals,0,10.f);camera_join(&entities[4]);assert(views[4]==&entities[4]&&joinViews.empty());
   store(globals,0,11.f);camera_join(&entities[4]);assert(views[4]==scene&&joinViews.count(&entities[4]));
   const int calls=viewCalls;camera_join(&entities[4]);assert(viewCalls==calls);
   store(ev(scene),0x248,0);for(int i=1;i<=3;++i)view_seen(&entities[i],&entities[i]);camera_join(&entities[4]);assert(views[4]==&entities[4]&&joinViews.empty());
-  init();store(ev(scene),0x248,1);for(int i=1;i<=4;++i)allocations.at(&entities[i]).born=0.f;view_seen(scene,&entities[1]);view_seen(&entities[2],&entities[2]);health(&entities[2],false);store(globals,0,30.f);
+  init();store(ev(scene),0x248,1);command_seen(&entities[2]);view_seen(scene,&entities[1]);view_seen(&entities[2],&entities[2]);health(&entities[2],false);store(globals,0,30.f);
   camera_join(&entities[2]);assert(views[2]==&entities[2]&&joinViews.empty());
   // Only a down player watches the camera: nobody is moved.
   health(&entities[2],true);health(&entities[1],false);camera_join(&entities[2]);assert(views[2]==&entities[2]);store(globals,0,10.f);}

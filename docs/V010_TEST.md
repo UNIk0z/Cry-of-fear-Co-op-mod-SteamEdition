@@ -122,3 +122,5 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 86. K while your partner watches a cutscene: "No partner" or a clear spot, never the dark room the scene uses. Press K again after the scene.
 87. Save at a tape recorder while your partner watches a cutscene, then load that save: the partner lands next to the saver, not in a dark room.
 88. Any black box you still end up in: note the map, what happened just before (death, cutscene, join, load, door) and send the host log. K should get you out.
+89. Three or four players: the third (and fourth) joins while the others are in a cutscene (the prologue title, a chapter opening). He loads in without a crash and sees the cutscene once his game is in (host log `CAMERA join player=3 gets the running scene camera`).
+90. Three or four players on Chapter 1 (s4_start) and the prologue: players 3 and 4 start next to the others, not in a dark room (`SPAWN player=3: s4_start has no cof_coop_spawn3; moved beside cof_coop_spawn1`).

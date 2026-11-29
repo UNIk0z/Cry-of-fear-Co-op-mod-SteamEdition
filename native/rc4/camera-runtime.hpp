@@ -78,8 +78,16 @@ bool camera_memory(Edict* e,void*& p){
 Edict* camera_handle(void* p,std::size_t offset){return resolve(load<std::uint32_t>(p,offset),load<int>(p,offset+4));}
 bool camera_active(Edict* e){void* p=nullptr;return camera_memory(e,p)&&load<int>(vars(e),0x248)!=0;}
 void camera_forget(Edict* e){cameraLeases.erase(e);nativeViews.erase(e);previousViews.erase(e);cameraControls.erase(e);cinematicHidden.erase(e);}
-std::unordered_map<Edict*,CameraRef> clientViews;std::unordered_map<Edict*,std::pair<int,CameraRef>> joinViews;std::unordered_map<Edict*,std::pair<int,float>> joinSeen;
-void camera_reset(){cameraLeases.clear();nativeViews.clear();previousViews.clear();cameraControls.clear();cinematicHidden.clear();clientViews.clear();joinViews.clear();joinSeen.clear();}
+std::unordered_map<Edict*,CameraRef> clientViews;std::unordered_map<Edict*,std::pair<int,CameraRef>> joinViews;std::unordered_map<Edict*,std::pair<int,float>> commandsSeen;
+void camera_reset(){cameraLeases.clear();nativeViews.clear();previousViews.clear();cameraControls.clear();cinematicHidden.clear();clientViews.clear();joinViews.clear();commandsSeen.clear();}
+// v0.10.9 (Katz 2026-11-29: "third player crashes after joining"): when each player's game first sent its move commands on
+// this map. A client sends them only once it is in the game (signon done, its entities known); his player entity and
+// private data exist from ClientPutInServer on, while his game may still be loading. Every map and every player.
+void command_seen(Edict* e){if(!globals||!live(e))return;auto& c=commandsSeen[e];if(c.first!=serial(e))c={serial(e),load<float>(globals,0)};}
+bool client_in_game(Edict* e,float settle){
+ auto c=commandsSeen.find(e);if(!globals||c==commandsSeen.end()||c->second.first!=serial(e))return false;const float now=load<float>(globals,0);
+ if(now<c->second.second){c->second.second=now;return false;}return now-c->second.second>=settle;
+}
 unsigned camera_baseline(Edict* e){auto it=cameraControls.find(e);return it!=cameraControls.end()&&it->second.first==serial(e)?it->second.second:load<unsigned>(vars(e),0x1a8)&0x1080u;}
 void camera_restore_view(Edict* client,Edict* target,void* p){
  // Public engine calls mirror native UTIL_SetView and the ViewEntity HUD
@@ -172,6 +180,11 @@ void camera_frame(Edict* client){
 // second gets the same running scene camera as another living player (engine
 // SetView plus the ViewEntity message, as camera_restore_view) and their own
 // view back once no living player watches it any more. No camera is Used.
+// v0.10.9: "in the map for a second" counted from his player entity (the allocation, or the first frame it was
+// seen), which exists while his game is still loading. A camera view (svc_setview) and the camera messages reached a
+// game that did not have the camera entity yet: the 2nd player joins in the lobby, before any scene; a 3rd or 4th
+// usually joins while the others watch one (the prologue title, a chapter opening) and his game crashed. The second
+// now counts from his game's first move commands (client_in_game).
 void view_seen(Edict* view,Edict* client){if(live(client))clientViews[client]=camera_ref(live(view)?view:client);}
 bool scene_camera(Edict* e){if(!live(e)||std::strcmp(classname(e),"trigger_camera"))return false;void* p=nullptr;return camera_memory(e,p)?load<int>(vars(e),0x248)!=0:true;}
 bool view_alive(Edict* e){auto v=vars(e);return v&&load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&!(load<unsigned>(v,0x1a8)&0x100000u);}
@@ -182,11 +195,7 @@ void join_view_set(Edict* client,Edict* target){
 }
 void camera_join(Edict* e){
  if(!globals||!live(e)||std::strcmp(classname(e),"player")||!engine[92]||!engine[71]||!engine[72])return;
- // Player allocations are tracked on the co-op story maps only; elsewhere
- // (the intro) the first frame this player entity was seen counts.
- const float now=load<float>(globals,0);auto a=allocations.find(e);float born=0;
- if(a!=allocations.end()&&a->second.serial==serial(e))born=a->second.born;else{auto& seen=joinSeen[e];if(seen.first!=serial(e))seen={serial(e),now};born=seen.second;}
- if(now-born<1.f)return;
+ if(!client_in_game(e,1.f))return;
  auto mine=clientViews.find(e);Edict* own=mine==clientViews.end()?nullptr:camera_resolve(mine->second);
  Edict* scene=nullptr;
  for(int i=1;i<=load<int>(globals,0x90)&&!scene;++i){auto o=eng<Edict*(__cdecl*)(int)>(72)(i);if(o==e||!live(o)||std::strcmp(classname(o),"player")||!view_alive(o))continue;

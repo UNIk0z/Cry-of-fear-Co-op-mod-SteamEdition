@@ -2279,6 +2279,28 @@ void spawn_box_frame(Edict* e){
  if(how)b.box=nullptr;
  if(boxLines<40){++boxLines;char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] BOX player=%d in the spawn room of %s (trigger %s used): %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),box.map,box.trigger,how?how:"no partner and no teleport, tried again in 2 s");log(line);}
 }
+// v0.10.9 (Katz 2026-11-29: "third player crashes after joining"; scripts/audit-v0109.mjs): 15 served maps have co-op
+// spawns for two or three players only (cof_campaign_story4, s4_start, s4_start_e2, s4_nightmare, s4_roofs2_e0, the
+// college maps...). The game puts a player whose slot has no cof_coop_spawnN on the map's info_player_start (decomp
+// player.cpp EntSelectSpawnPoint): on s4_start the dark room of block #119 (the v0.5 black box), on the prologue map
+// outside the ready-up room. A player who stands on an info_player_start of such a map, once his game is in, goes
+// beside the co-op spawn of slot 1, 2 or 3 (by turn); tried again each second while he stays there.
+std::unordered_map<Edict*,std::pair<int,float>> spawnSlotTried;std::set<std::pair<Edict*,int>> spawnSlotLogged;
+void spawn_slot_frame(Edict* e){
+ if(!verified||!globals||!(scoped()||opening())||!live(e)||std::strcmp(classname(e),"player")||!view_alive(e)||!client_in_game(e,0.f))return;
+ auto v=vars(e);const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(!v||index<1||index>4)return;
+ char name[24]{};std::snprintf(name,sizeof(name),"cof_coop_spawn%d",index);if(find_next(nullptr,"classname",name))return;
+ bool on=false;Edict* start=nullptr;
+ for(int n=0;n<16&&!on;++n){start=find_next(start,"classname","info_player_start");auto s=start?vars(start):nullptr;if(!s)break;
+  const float dx=load<float>(v,8)-load<float>(s,8),dy=load<float>(v,12)-load<float>(s,12),dz=load<float>(v,16)-load<float>(s,16);if(dx*dx+dy*dy<4.f&&dz>-2.f&&dz<40.f)on=true;}
+ if(!on)return;
+ std::vector<Edict*> spawns;for(int k=1;k<=4;++k){std::snprintf(name,sizeof(name),"cof_coop_spawn%d",k);if(Edict* s=find_next(nullptr,"classname",name))spawns.push_back(s);}
+ if(spawns.empty())return;   // the arrival maps without co-op spawns (v0.6 arrivals)
+ const float now=load<float>(globals,0);auto& t=spawnSlotTried[e];if(t.first==serial(e)&&now>=t.second&&now-t.second<1.f)return;t={serial(e),now};
+ Edict* to=spawns[static_cast<std::size_t>(index-1)%spawns.size()];auto sv=vars(to);std::array<float,3> at{};
+ const bool moved=sv&&find_landing({load<float>(sv,8),load<float>(sv,12),load<float>(sv,16)+1.f},e,at)&&teleport_to(e,at,load<float>(sv,0x54));
+ if(spawnSlotLogged.insert({e,serial(e)}).second||moved){char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SPAWN player=%d: %s has no cof_coop_spawn%d; %s %s\n",index,map_name(),index,moved?"moved beside":"no clear spot beside",classname(to));log(line);}
+}
 // Prethink, once per player and map when his HUD is ready and his inventory is back.
 void story_late_frame(Edict* e){
  if(!scoped()||!globals||!live(e)||!client_ready(e)||!carry_settled(e)||!storyLateDone.insert({e,serial(e)}).second)return;
@@ -2471,4 +2493,4 @@ void monster_abs_box(Edict* e){
  for(int k=0;k<3;++k){const float o=load<float>(v,8+k*4),g=(std::max)(HitboxGrowMin,(hi[k]-lo[k])*HitboxGrow);
   store(v,0xc4+k*4,(std::min)(load<float>(v,0xc4+k*4),o+lo[k]-g-1.f));store(v,0xd0+k*4,(std::max)(load<float>(v,0xd0+k*4),o+hi[k]+g+1.f));}
 }
-void coop_map_changed(){levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void coop_map_changed(){levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

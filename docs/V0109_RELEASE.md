@@ -1,10 +1,11 @@
-# Cry of Fear co-op v0.10.9 (2026-11-23): respawn option and black boxes
+# Cry of Fear co-op v0.10.9 (2026-11-23, rebuilt 2026-11-29): respawn option, black boxes, third player
 
 v0.10.8 plus Katz's requests of 2026-11-23. Maps are byte-identical to v0.10.8. **Nothing here has run in the game.** No new log came with the requests; the black-box review below is a reading of every place the adapter or the maps put a player, checked against the 194 served maps with a new audit (scripts/audit-v0109.mjs).
 
 | Request | Change |
 |---|---|
 | "make revival (on by default) but also a toggleable option (off by default) in which the player loses his weapons after 60 second respawn delay" | Revive and respawn stay on. New host option **sc_loseitems** (Create Server window "Respawn takes your items (60 s wait)", storycoop_server.cfg), off by default. Off: as v0.10.8, jump respawns 30 s after going down and the items stay. On: the game's own rule, 60 s and the respawn takes everything. The notice says which, and goes once the player is up. |
+| "third player crashes after joining" (2026-11-29) | Section 3: a late joiner got the running scene camera before his game was in; 15 maps without a co-op spawn for players 3/4 put them on info_player_start. |
 | "make sure that the players never end up in black boxes aka review code in its entirety" | Every path that places a player was read (list below). Found and fixed: (1) a respawn put the player at the map's co-op spawns, which on 17 maps is a dark room left only by a trigger that is gone by then; (2) a player who appears in such a room later (late join, rejoin, a load) had no way out; (3) moves "beside the partner" could pick a partner who stood in a scene's staging room or in such a room; (4) a tape save kept the position of a partner who was watching a scene, so a load put him back in its staging room. |
 
 ## 1. Respawn: items kept or lost (sc_loseitems)
@@ -52,6 +53,16 @@ A respawned player (not a revived one: the get-up mode seen while down marks a r
 
 `checkpoint_save` (checkpoint-runtime.hpp): a partner who watches a scene camera or stands in a used spawn room is saved without his own position and lands beside the saver on load, as a busy partner already did.
 
+## 3. A third or fourth player crashing after joining (Katz 2026-11-29)
+
+No log came with the report. Read against the code and the decomp:
+
+- The game's own co-op HUD (the list, health, syringe and follow icons, the lobby) is sized for 4 players (decomp HUDControl_guess.h, health.h); the adapter's tables (team list rows, score filter, colours, sprays, pickup copies, ladder copies) take 4 or more. None of them is the cause.
+- **The likely cause: the running scene camera given too early.** `camera_join` (camera-runtime.hpp, coop-fixes-008) gives a player who joins while the others watch a scene that camera (engine SetView, the AttachCam and ViewEntity messages) one second after his player entity appeared. That entity exists from ClientPutInServer on, while his game is still loading, so the view and the camera messages reached a game that did not know the camera entity yet. The second player joins in the lobby, before any scene; a third or fourth usually joins while the others already watch one (the prologue's title sequence, a chapter opening), which is when this ran. The second now counts from his game's first move commands (`command_seen` in CmdStart, every map, `client_in_game`): a client sends them only once it is in the game.
+- **Missing co-op spawns.** scripts/audit-v0109.mjs: 15 served maps have co-op spawns for two or three players only (cof_campaign_story4, s4_start and s4_nightmare with slots 1-2; s4_start_e2, s4_apartment2_e0, s4_apartment5_e0, s4_roofs2_e0 with 1-3; s4_avlopp_e0, s4_buscity_e1, s4_city_e2, s4_college1_e0, s4_college1dark_e1, s4_college2_e0/e1, s4_sewer2_e0 with 1-2). The game puts a player of a missing slot on the map's info_player_start (decomp player.cpp EntSelectSpawnPoint): on s4_start that is the dark room of block #119, on the prologue map outside the ready-up room. `spawn_slot_frame` (coop-runtime.hpp): such a player standing on an info_player_start, once his game is in, goes beside the co-op spawn of slot 1, 2 or 3 by turn (log `SPAWN player=N: <map> has no cof_coop_spawnN; moved beside cof_coop_spawn1`).
+- Not changed: the game's own trigger_camera still sets the view of every connected player when a scene starts, loading or not, as in the original game; holding that back would hide scenes that start while everyone loads a new map.
+
+Tests: test-camera-notes.cpp (a joiner still loading never gets the camera; 0.5 s after his first commands not yet; 1.5 s after, yes); test-qol2.cpp (s4_start with spawns 1-2: player 3 on the info_player_start goes beside spawn 1 once his game is in, not while loading, once a second at most; player 2 stays); tests/v0109.test.mjs (15 maps with fewer than 4 co-op spawns, slots always 1..n).
 ## Not changed
 
 - Revive is the game's own and always on. `sc_norespawn 1` (hardcore) still turns the respawn off while a teammate can revive.

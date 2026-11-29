@@ -48,4 +48,13 @@ test('the spawn-room table is the audit of the served maps',{skip:!process.env.C
  assert.equal(r.maps,194);assert.equal(Object.keys(r.insideSolid).length,0);assert.equal(r.boxes.length,17);
  const table=[...read('native/rc4/coop-runtime.hpp').matchAll(/^ \{"(s4_[a-z0-9_]+)","(\*\d+)","([^"]+)",\{([^}]+)\}\},$/gm)].map(m=>({map:m[1],trigger:m[2],teleport:m[3],box:m[4].split(',').map(x=>Number(x.replace('.f','')))}));
  assert.deepEqual(table,r.boxes);
+ assert.equal(Object.keys(r.fewSpawns).length,15);assert.deepEqual(r.fewSpawns.s4_start,[1,2]);assert.deepEqual(r.fewSpawns.cof_campaign_story4,[1,2]);
+ assert.ok(Object.values(r.fewSpawns).every(s=>s[0]===1&&s.every((k,i)=>k===i+1)));   // slots 1..n: spawn_slot_frame picks among the ones there
+});
+
+test('a third player: a late joiner gets a running scene camera only once his game is in, and a missing co-op spawn is replaced',()=>{
+ const camera=read('native/rc4/camera-runtime.hpp'),adapter=read('native/rc4/adapter.cpp');
+ assert.ok(camera.includes(' if(!client_in_game(e,1.f))return;')&&!camera.includes('joinSeen'));
+ assert.ok(adapter.includes('if(verified){command_seen(e);'));   // every map, the opening too
+ assert.ok(adapter.includes('spawn_box_frame(e);spawn_slot_frame(e);'));
 });

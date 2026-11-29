@@ -517,12 +517,12 @@ void frame_evidence(){
 }
 void __cdecl command_start(const Edict* actor,const void* command,unsigned int seed){
  native<void(__cdecl*)(const Edict*,const void*,unsigned int)>(43)(actor,command,seed);
- auto e=const_cast<Edict*>(actor);if(verified){client_net_evidence(e);net_tune(e);menu_credit_active(e);prologue_skip_command(e,command);}if(!scoped())return;idle_command(e,command);skip_command(e,command);auto it=allocations.find(e);
+ auto e=const_cast<Edict*>(actor);if(verified){command_seen(e);client_net_evidence(e);net_tune(e);menu_credit_active(e);prologue_skip_command(e,command);}if(!scoped())return;idle_command(e,command);skip_command(e,command);auto it=allocations.find(e);
  if(it!=allocations.end()&&!it->second.commands){it->second.commands=true;it->second.hudDue=load<float>(globals,0)+1.0f;it->second.delivered={};it->second.sent=0;log("[STORYCOOP_RC4] CLIENT active commands; waiting for native HUD to settle\n");}
 }
 // Ladder reservations are refreshed after each player's think as well as at
 // StartFrame, so a second player's Use later in the same frame sees the lock.
-void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e);camera_frame(e);camera_join(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);objective_late_frame(e);unstuck_hint_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();boat_frame(e);idle_stage(e,2);collision_pre(e);}
+void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e);camera_frame(e);camera_join(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);spawn_slot_frame(e);objective_late_frame(e);unstuck_hint_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();boat_frame(e);idle_stage(e,2);collision_pre(e);}
 // v0.1: the inventory carry reads every player when a level change is asked
 // for (see carry_level_change), then the engine's own ChangeLevel runs.
 // v0.3: the Drowned's victim lookup (see drowned_index in coop-runtime.hpp).

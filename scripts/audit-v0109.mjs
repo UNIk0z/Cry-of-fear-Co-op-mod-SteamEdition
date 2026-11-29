@@ -48,19 +48,22 @@ export function auditSpawns(bytes){
  const starts=entities.filter(e=>cls(e)==='info_player_start').map(e=>xyz(v(e,'origin'))).filter(Boolean);
  const boxes=rooms.filter(r=>cls(r.e)==='trigger_once'&&((coop.length&&coop.every(o=>touches(o,r.b)))||starts.some(o=>touches(o,r.b))))
   .map(r=>({trigger:v(r.e,'model'),teleport:v(r.to[0],'targetname'),box:r.b.map(x=>Math.round(x))}));
- return {spawns,inside,boxes};
+ // v0.10.9 (a third player): which co-op spawn slots the map has; a player of a missing slot starts on info_player_start
+ // (coop-runtime.hpp spawn_slot_frame moves him beside the slot-1 to slot-3 spawn).
+ const slots=[1,2,3,4].filter(k=>entities.some(e=>cls(e)==='cof_coop_spawn'+k));
+ return {spawns,inside,boxes,slots};
 }
 export function main(argv=process.argv.slice(2)){
  const [dir,out]=argv;if(!dir)throw new Error('usage: audit-v0109.mjs SERVED_MAPS_DIR [OUTPUT_JSON]');
- const report={maps:0,spawnRooms:{},oneShotMaps:[],insideSolid:{},boxes:[]};
+ const report={maps:0,spawnRooms:{},oneShotMaps:[],insideSolid:{},boxes:[],fewSpawns:{}};
  for(const name of fs.readdirSync(dir).filter(n=>n.endsWith('.bsp')).sort()){
-  ++report.maps;const {spawns,inside,boxes}=auditSpawns(fs.readFileSync(path.join(dir,name)));const map=name.slice(0,-4);
-  if(spawns.length)report.spawnRooms[map]=spawns;for(const b of boxes)report.boxes.push({map,...b});if(inside.length)report.insideSolid[map]=inside;
+  ++report.maps;const {spawns,inside,boxes,slots}=auditSpawns(fs.readFileSync(path.join(dir,name)));const map=name.slice(0,-4);
+  if(spawns.length)report.spawnRooms[map]=spawns;for(const b of boxes)report.boxes.push({map,...b});if(slots.length&&slots.length<4)report.fewSpawns[map]=slots;if(inside.length)report.insideSolid[map]=inside;
   if(spawns.some(s=>s.rooms.some(r=>r.oneShot)))report.oneShotMaps.push(map);
  }
  if(out)fs.writeFileSync(out,JSON.stringify(report,null,1));
  return report;
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const r=main();console.log(`${r.maps} maps; spawn rooms on ${Object.keys(r.spawnRooms).length}; left by a one-shot trigger on ${r.oneShotMaps.length}: ${r.oneShotMaps.join(' ')}; ${r.boxes.length} box(es); spawns inside a solid brush: ${Object.keys(r.insideSolid).length} ${Object.keys(r.insideSolid).join(' ')}`);
+ const r=main();console.log(`${r.maps} maps; spawn rooms on ${Object.keys(r.spawnRooms).length}; left by a one-shot trigger on ${r.oneShotMaps.length}: ${r.oneShotMaps.join(' ')}; ${r.boxes.length} box(es); fewer than 4 co-op spawns on ${Object.keys(r.fewSpawns).length}; spawns inside a solid brush: ${Object.keys(r.insideSolid).length} ${Object.keys(r.insideSolid).join(' ')}`);
 }

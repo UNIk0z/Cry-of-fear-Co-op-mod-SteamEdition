@@ -510,6 +510,18 @@ int main(int argc,char** argv_){
   now(600.f);spawn_box_frame(p2);now(602.1f);spawn_box_frame(p2);assert(logged("sent on by the room's teleport")&&!used.empty()&&used.back()=="cof_teleport");
   // K and stuck never pick a partner in a spawn room or a scene.
   assert(rescue_partner(p2)==nullptr);
+  // Missing co-op spawn (Katz 2026-11-29, a third player): s4_start has spawns 1 and 2 only; the game puts player 3 on
+  // its info_player_start (the dark room). Once his game is in, he goes beside spawn 1; player 2 on the same spot stays.
+  {store(tele,0,1);nextFree=40;store(globals,0x0c,intern("s4_start"));coop_map_changed();camera_reset();
+   auto start=created(intern("info_player_start"));store(ev(start),8,639.f);store(ev(start),12,-2953.f);store(ev(start),16,35.f);
+   auto s1=created(intern("cof_coop_spawn1"));store(ev(s1),8,0.f);store(ev(s1),12,300.f);store(ev(s1),16,35.f);
+   auto s2=created(intern("cof_coop_spawn2"));store(ev(s2),8,40.f);store(ev(s2),12,300.f);store(ev(s2),16,35.f);
+   player(3,639.f,-2953.f);auto p3=&entities[3];store(ev(p2),8,639.f);store(ev(p2),12,-2953.f);store(ev(p2),16,36.f);
+   used.clear();lines.clear();now(700.f);spawn_slot_frame(p3);assert(used.empty());                  // still loading: nothing
+   command_seen(p3);command_seen(p2);spawn_slot_frame(p2);assert(used.empty());                         // spawn 2 exists: his own
+   spawn_slot_frame(p3);assert(used==std::vector<std::string>{"cof_teleport"}&&logged("SPAWN player=3: s4_start has no cof_coop_spawn3; moved beside cof_coop_spawn1"));
+   spawn_slot_frame(p3);assert(used.size()==1);                                                         // once a second at most
+   for(auto x:{start,s1,s2,p3})store(x,0,1);camera_reset();}
   store(tele,0,1);store(globals,0x0c,mapBefore);coop_map_changed();fallBacks.clear();qol2_map_changed();cvars["sc_loseitems"]=0;hostOptions.next=-1;host_options_frame();}
 
  std::puts("PASS v0.10 fixture: options, hardcore, scaling, dodge, ping, scare removed (v0.10.8), run timer, black and white, outline, hunted, bosses");
@@ -519,6 +531,6 @@ int main(int argc,char** argv_){
  std::puts("PASS v0.10.6 fixture: the load wait holds on the new map only (not released by the old map's last frame); every player in a transit trigger_multiple goes through its cof_teleport with the first");
  std::puts("PASS v0.10.7 fixture: transit-carried players land beside the first one, outside exits (not on him); a second ChangeLevel in one frame keeps the first change and shuts player triggers for 1 s");
  std::puts("PASS v0.10.8 fixture: respawn unlocks 30 s after going down (countdown, the native lose-weapons notice held off, hardcore unchanged, cleared once up); monster abs boxes cover their sequence box and hitboxes grow once per model");
- std::puts("PASS v0.10.9 fixture: sc_loseitems (off: 30 s and items kept; on: 60 s and lost); a respawned player goes beside a free partner, a revived one stays; a player in a used spawn room goes beside a free partner or through the room teleport");
+ std::puts("PASS v0.10.9 fixture: sc_loseitems (off: 30 s and items kept; on: 60 s and lost); a respawned player goes beside a free partner, a revived one stays; a player in a used spawn room goes beside a free partner or through the room teleport; a player whose slot has no co-op spawn on the map goes beside spawn 1-3 once his game is in");
  return 0;
 }
