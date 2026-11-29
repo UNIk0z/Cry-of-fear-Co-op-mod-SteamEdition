@@ -489,6 +489,7 @@ void idle_command(Edict* e,const void* command){
 // clear spot beside the other living player. Not during a scene camera or
 // while dead; once per 15 s.
 std::unordered_map<Edict*,float> stuckUsed;
+Edict* rescue_partner(Edict* e);   // v0.10.9, below
 bool player_ready_for_move(Edict* e){auto v=vars(e);return v&&live(e)&&!std::strcmp(classname(e),"player")&&load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&!(load<unsigned>(v,0x1a8)&0x100000u)&&!camera_view(e);}
 // v0.10.2 (clip 4 "wrong direction"): a story teleport's partners face the way the map's destination
 // faces. The moved player's own angles are his old view again one frame later: the engine sends the
@@ -527,8 +528,7 @@ void stuck_command(Edict* e,const char* command){
  const float now=load<float>(globals,0);auto& used=stuckUsed[e];if(used>now)used=0;
  if(used&&now-used<15.f){print("Wait a moment before\nusing stuck again.\n");return;}
  if(!player_ready_for_move(e)){print("Can't move you right now.\n");return;}
- Edict* partner=nullptr;
- for(int i=1;i<=load<int>(globals,0x90)&&!partner;++i){auto o=eng<Edict*(__cdecl*)(int)>(72)(i);if(o!=e&&player_ready_for_move(o))partner=o;}
+ Edict* partner=rescue_partner(e);   // v0.10.9: the nearest free one (not in a scene, on a ladder or in a spawn room)
  if(!partner){print("No partner to move to.\n");return;}
  used=now;const bool moved=move_beside(e,partner);print(moved?"Moved next to your partner.\n":"No free spot next to\nyour partner. Try again.\n");
  char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STUCK player=%d %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),moved?"moved beside the partner":"no landing found");log(line);
@@ -556,21 +556,38 @@ void stuck_command(Edict* e,const char* command){
 constexpr std::size_t PlayerAutoRevive=0x1f2c;
 bool bossOver=false;bool boss_alive();bool boss_fight();   // boss section below
 bool fall_reveal(Edict* e);   // Playtest 3 section below
-// v0.10.8: also every other respawn (respawn_unlock_frame, qol2-runtime.hpp): no move, and only when the respawn stripped him (a revive keeps his items).
-struct FallBack {int serial=-1;SavedPlayer record;bool have=false;Edict* partner=nullptr;int partnerSerial=-1;float due=-1;bool down=false;};
+// v0.10.8: also every other respawn (respawn_unlock_frame, qol2-runtime.hpp): only when the respawn stripped him (a revive keeps his items).
+// v0.10.9 (Katz: "make sure that the players never end up in black boxes"): the game respawns a player at the
+// map's co-op spawns, and on 17 maps that is a dark room left only by a trigger_once that is gone by then
+// (scripts/audit-v0109.mjs; s4_subway2st1, the ending maps, s4_roofs2), elsewhere often far behind the team.
+// A respawned player (not a revived one) is now moved beside the nearest free partner, as after a fall,
+// waiting up to 30 s for one to leave his scene. sc_loseitems 1: nothing is put back.
+bool lose_items_on();   // qol2-runtime.hpp
+Edict* rescue_partner(Edict* e);   // below
+struct FallBack {int serial=-1;SavedPlayer record;bool have=false;Edict* partner=nullptr;int partnerSerial=-1;float due=-1;bool down=false,revived=false,itemsDone=false;};
 std::unordered_map<Edict*,FallBack> fallBacks;
+float distance2(Edict* a,Edict* b){auto p=vars(a),q=vars(b);float d=0;if(p&&q)for(int k=0;k<3;++k){const float x=load<float>(p,8+k*4)-load<float>(q,8+k*4);d+=x*x;}return d;}
 void fall_back_frame(Edict* e){
  auto it=fallBacks.find(e);if(it==fallBacks.end()||!globals)return;auto& b=it->second;if(b.serial!=serial(e)){fallBacks.erase(it);return;}
  if(!view_alive(e))return;const float now=load<float>(globals,0);if(b.due<0){b.due=now+0.5f;return;}if(now<b.due)return;
  if(b.down){
-  SavedPlayer current;if(!capture_player(e,current,false)){if(now-b.due<5.f)return;fallBacks.erase(it);return;}   // not readable yet: wait a little
-  const bool lost=current.weapons.empty()&&std::all_of(current.inventory.begin(),current.inventory.end(),[](const std::string& s){return s.empty();});
-  const bool restored=lost&&b.have&&restore_player(e,b.record,false,false,false);if(restored)equip_want(e,b.record);
-  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RESPAWN player=%d back: %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),!lost?"revived, items kept":restored?"inventory restored (the respawn took it)":b.have?"restore FAILED":"no record to restore");log(line);
+  const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
+  if(!b.itemsDone){
+   SavedPlayer current;const bool read=capture_player(e,current,false);if(!read&&now-b.due<5.f)return;   // not readable yet: wait a little
+   b.itemsDone=true;
+   const bool lost=read&&current.weapons.empty()&&std::all_of(current.inventory.begin(),current.inventory.end(),[](const std::string& s){return s.empty();});
+   const bool keep=!lose_items_on(),restored=lost&&keep&&b.have&&restore_player(e,b.record,false,false,false);if(restored)equip_want(e,b.record);
+   char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RESPAWN player=%d back: %s\n",index,!read?"inventory not readable, left as it is":!lost?(b.revived?"revived, items kept":"items kept"):!keep?"items lost (sc_loseitems 1)":restored?"inventory restored (the respawn took it)":b.have?"restore FAILED":"no record to restore");log(line);
+  }
+  if(b.revived){fallBacks.erase(it);return;}   // up where his body lay, beside whoever revived him
+  Edict* partner=rescue_partner(e);
+  if(!partner&&now-b.due<30.f)return;
+  const bool beside=partner&&distance2(e,partner)<256.f*256.f,moved=partner&&!beside&&move_beside(e,partner);
+  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RESPAWN player=%d %s\n",index,!partner?"left at the map's spawn: no free partner within 30 s":beside?"already beside a partner":moved?"moved beside a partner":"no free spot beside the partner");log(line);
   fallBacks.erase(it);return;}
  const bool restored=b.have&&restore_player(e,b.record,false,false,false);if(b.have)equip_want(e,b.record);
  Edict* partner=live(b.partner)&&serial(b.partner)==b.partnerSerial&&player_ready_for_move(b.partner)?b.partner:nullptr;
- for(auto o:connected_players())if(!partner&&o!=e&&player_ready_for_move(o))partner=o;
+ if(!partner)partner=rescue_partner(e);   // v0.10.9: never beside one in a scene, on a ladder or in a spawn room
  const bool moved=partner&&move_beside(e,partner);fall_reveal(e);   // v0.7: out from under a stay-out fade (roofs)
  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FALL player=%d back: inventory %s, %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),restored?"restored":b.have?"restore FAILED":"no record",moved?"beside the partner":"at the map's spawn");log(line);
  fallBacks.erase(it);
@@ -2195,13 +2212,80 @@ bool hub_arrival(Edict* e){
   char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STORYTELEPORT player=%d was left in the corridor of %s: sent on by %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),h.map,h.teleport);log(line);return true;}
  return false;
 }
+// --- Nobody stays in a spawn room (v0.10.9) ----------------------------------------------------
+// Katz 2026-11-23: "make sure that the players never end up in black boxes aka review code in its entirety".
+// The review (docs/V0109_RELEASE.md) found one gap the earlier fixes leave: a player who appears in a map's
+// spawn room after its trigger was used. scripts/audit-v0109.mjs over the 194 served maps: 126 start the
+// players in a spawn room, a dark room whose touch trigger fires the teleport into the map; those triggers
+// have no name and no master, and the trigger_multiple ones always fire again. On the 17 below it is a
+// trigger_once (the room holds every co-op spawn, or the info_player_start), gone once used: whoever appears
+// there later (a respawn, a late join, a rejoin, a load that puts him back where he stood) has no way out.
+// A living player who stands in such a room's trigger volume after the trigger is gone is marked; 2 s later
+// (also when he walked on inside the dark room) he is moved beside the nearest free partner, else sent on
+// by the room's own teleport (CCofTeleport::Use moves its activator). Always, also with sc_noteleports 1:
+// it is K done for him. The mark goes when he is 512 units away.
+struct SpawnBox {const char* map;const char* trigger;const char* teleport;float box[6];};
+constexpr SpawnBox SpawnBoxes[]={
+ {"s4_broscene_e0","*109","kanalkuk2",{-2372.f,-673.f,-722.f,-2291.f,-599.f,-575.f}},
+ {"s4_broscene_e1","*109","kanalkuk2",{-2372.f,-673.f,-722.f,-2291.f,-599.f,-575.f}},
+ {"s4_ending1b_e0","*2","teledes_tele",{-1967.f,-2165.f,-1253.f,-1887.f,-2073.f,-1122.f}},
+ {"s4_ending1b_e1","*2","teledes_tele",{-1967.f,-2165.f,-1253.f,-1887.f,-2073.f,-1122.f}},
+ {"s4_ending2b_e0","*2","teledes_tele",{-1967.f,-2165.f,-1253.f,-1887.f,-2073.f,-1122.f}},
+ {"s4_ending2b_e1","*2","teledes_tele",{-1967.f,-2165.f,-1253.f,-1887.f,-2073.f,-1122.f}},
+ {"s4_ending3b_e0","*2","teledes_tele",{-1967.f,-2165.f,-1253.f,-1887.f,-2073.f,-1122.f}},
+ {"s4_ending3b_e1","*2","teledes_tele",{-1967.f,-2165.f,-1253.f,-1887.f,-2073.f,-1122.f}},
+ {"s4_ending5_e0","*14","tellemenow",{555.f,-2574.f,-61.f,600.f,-2532.f,30.f}},
+ {"s4_ending5_e1","*14","tellemenow",{555.f,-2574.f,-61.f,600.f,-2532.f,30.f}},
+ {"s4_roofs2_e0","*41","teleportia2",{2001.f,-1486.f,47.f,2084.f,-1384.f,189.f}},
+ {"s4_roofs2_e1","*41","teleportia2",{2001.f,-1486.f,47.f,2084.f,-1384.f,189.f}},
+ {"s4_start_e0","*34","mainteleport",{606.f,-2983.f,-767.f,669.f,-2917.f,-654.f}},
+ {"s4_start_e2","*34","mainteleport",{606.f,-2983.f,-767.f,669.f,-2917.f,-654.f}},
+ {"s4_subway2st1_e2","*40","2teleportion",{-501.f,1089.f,-1130.f,-421.f,1181.f,-999.f}},
+ {"s4_trainscene_e0","*67","teleportoar_df",{-399.f,302.f,219.f,-301.f,438.f,309.f}},
+ {"s4_trainscene_e1","*67","teleportoar_df",{-399.f,302.f,219.f,-301.f,438.f,309.f}},
+};
+const SpawnBox* spawn_box(Edict* e){
+ auto v=vars(e);if(!v||!globals)return nullptr;const char* map=map_name();
+ for(const auto& r:SpawnBoxes){if(std::strcmp(map,r.map))continue;
+  bool in=true;for(int k=0;k<3;++k)if(load<float>(v,0xd0+k*4)<r.box[k]||load<float>(v,0xc4+k*4)>r.box[3+k])in=false;
+  if(in&&!find_next(nullptr,"model",r.trigger))return &r;}
+ return nullptr;
+}
+struct Boxed {int serial=-1;const SpawnBox* box=nullptr;float since=-1;};
+std::unordered_map<Edict*,Boxed> boxedPlayers;int boxLines=0;
+bool spawn_boxed(Edict* e){auto it=boxedPlayers.find(e);return (it!=boxedPlayers.end()&&it->second.serial==serial(e)&&it->second.box)||spawn_box(e);}
+// Whom a player who must leave where he is (a respawn, a spawn room) is moved beside: the nearest one who is
+// alive and ready, not in a scene, on a ladder, frozen or in a spawn room himself.
+bool free_partner(Edict* o){auto q=vars(o);return q&&player_ready_for_move(o)&&client_ready(o)&&!climbing(o)&&!(load<unsigned>(q,0x1a8)&FlFrozen)&&!spawn_boxed(o);}
+Edict* rescue_partner(Edict* e){
+ Edict* best=nullptr;float bestD=0;
+ for(auto o:connected_players()){if(o==e||!free_partner(o))continue;
+  const float d=distance2(e,o);if(!best||d<bestD){best=o;bestD=d;}}
+ return best;
+}
+void spawn_box_frame(Edict* e){
+ if(!scoped()||!globals||!live(e)||!client_ready(e)||!carry_settled(e))return;
+ auto& b=boxedPlayers[e];if(b.serial!=serial(e))b=Boxed{serial(e)};
+ auto v=vars(e);if(!v||!player_ready_for_move(e)||climbing(e)||(load<unsigned>(v,0x1a8)&FlFrozen))return;
+ const float now=load<float>(globals,0);
+ if(!b.box){b.box=spawn_box(e);b.since=now;return;}
+ float d=0;for(int k=0;k<3;++k){const float x=load<float>(v,8+k*4)-(b.box->box[k]+b.box->box[3+k])*0.5f;d+=x*x;}
+ if(d>512.f*512.f){b.box=nullptr;return;}
+ if(now<b.since){b.since=now;return;}if(now-b.since<2.f)return;
+ const SpawnBox& box=*b.box;b.since=now;   // once more in 2 s if nothing worked
+ const char* how=nullptr;Edict* partner=rescue_partner(e);
+ if(partner&&move_beside(e,partner))how="moved beside a partner";
+ else if(Edict* t=find_next(nullptr,"targetname",box.teleport);t&&original[3]){native<void(__cdecl*)(Edict*,Edict*)>(3)(t,e);how="sent on by the room's teleport";}
+ if(how)b.box=nullptr;
+ if(boxLines<40){++boxLines;char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] BOX player=%d in the spawn room of %s (trigger %s used): %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),box.map,box.trigger,how?how:"no partner and no teleport, tried again in 2 s");log(line);}
+}
 // Prethink, once per player and map when his HUD is ready and his inventory is back.
 void story_late_frame(Edict* e){
  if(!scoped()||!globals||!live(e)||!client_ready(e)||!carry_settled(e)||!storyLateDone.insert({e,serial(e)}).second)return;
  const float now=load<float>(globals,0);arrivalGrace[e]=now+3.f;
  if(e==storyAnchor.who)return;
  if(!live(storyAnchor.who)||serial(storyAnchor.who)!=storyAnchor.serial||now-storyAnchor.at>120.f||!view_alive(storyAnchor.who)){if(hub_arrival(e))storyAnchor={e,serial(e),now};return;}
- if(!view_alive(e)||teleports_off())return;
+ if(!view_alive(e)||teleports_off()||!free_partner(storyAnchor.who))return;   // v0.10.9: never into the staging room of his scene
  auto a=vars(storyAnchor.who),b=vars(e);float d=0;for(int k=0;k<3;++k){const float x=load<float>(a,8+k*4)-load<float>(b,8+k*4);d+=x*x;}if(d<256.f*256.f)return;
  const bool moved=move_beside_yaw(e,storyAnchor.who,storyAnchor.yaw);char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STORYTELEPORT player=%d arrived late: %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),moved?"moved beside the player the story moved":"no free spot");log(line);
 }
@@ -2387,4 +2471,4 @@ void monster_abs_box(Edict* e){
  for(int k=0;k<3;++k){const float o=load<float>(v,8+k*4),g=(std::max)(HitboxGrowMin,(hi[k]-lo[k])*HitboxGrow);
   store(v,0xc4+k*4,(std::min)(load<float>(v,0xc4+k*4),o+lo[k]-g-1.f));store(v,0xd0+k*4,(std::max)(load<float>(v,0xd0+k*4),o+hi[k]+g+1.f));}
 }
-void coop_map_changed(){levelChangeAsked={};arrivalSave={};overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void coop_map_changed(){levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

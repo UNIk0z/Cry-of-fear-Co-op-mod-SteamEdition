@@ -112,3 +112,13 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 79. A tape save on a map, then game over there: the tape save is loaded, not the arrival.
 80. Skins: host and joiner pick different outfits. Each sees the other in the other's outfit, not his own; also after the joiner reconnects. If not: the host log lines `MODEL player=N ...`.
 81. Launch from the launcher on both PCs and check the console (~) for "Info string length exceeded": it should not appear for setinfo sc_model any more.
+
+## v0.10.9 (docs/V0109_RELEASE.md)
+
+82. Default (Create Server window: "Respawn takes your items (60 s wait)" off): go down, wait 30 s, press jump. You come back with your weapons and items, next to your partner (host log `RESPAWN player=N moved beside a partner`), not at the start of the map. The text is gone.
+83. Turn "Respawn takes your items (60 s wait)" on (or `sc_loseitems 1` in storycoop_server.cfg). Go down: the countdown starts at 60 s, then "Press jump to respawn (you lose your items)". Press jump: you are back next to your partner with no weapons or items (log `items lost (sc_loseitems 1)`). Get revived instead: you keep everything.
+84. Revive (either setting): you get up where you lay, next to the reviver; nobody is moved.
+85. s4_subway2st1 (Chapter 5, arriving from the sick subway): one player dies right after arriving and respawns, or a player joins late on that map. He must not stay in the dark corridor: within 2 s he is next to the other (`BOX player=N in the spawn room of s4_subway2st1_e2`). Same on the roofs (s4_roofs2) and the ending maps if you get there.
+86. K while your partner watches a cutscene: "No partner" or a clear spot, never the dark room the scene uses. Press K again after the scene.
+87. Save at a tape recorder while your partner watches a cutscene, then load that save: the partner lands next to the saver, not in a dark room.
+88. Any black box you still end up in: note the map, what happened just before (death, cutscene, join, load, door) and send the host log. K should get you out.

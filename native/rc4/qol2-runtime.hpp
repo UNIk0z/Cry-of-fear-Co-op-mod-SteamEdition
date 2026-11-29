@@ -12,21 +12,23 @@ cvar_t timerCvar{const_cast<char*>("sc_timer"),const_cast<char*>("0"),0,0.f,null
 cvar_t norespawnCvar{const_cast<char*>("sc_norespawn"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t noteleportsCvar{const_cast<char*>("sc_noteleports"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.10.2
 cvar_t doorwaitCvar{const_cast<char*>("sc_doorwait"),const_cast<char*>("1"),0,1.f,nullptr};   // v0.10.3, on by default
+cvar_t loseitemsCvar{const_cast<char*>("sc_loseitems"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.10.9
 // Each player's own game (storycoop_comfort.cfg, SETTINGS in the launcher); sent to the host with sc_mdl.
 cvar_t noirCvar{const_cast<char*>("sc_noir"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t colourCvar{const_cast<char*>("sc_color"),const_cast<char*>("0"),0,0.f,nullptr};
-void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
+void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
 float cvar_value(const char* name){return engine[57]?eng<float(__cdecl*)(const char*)>(57)(name):0.f;}
-struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1;float next=-1;} hostOptions;
+struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1,loseitems=0;float next=-1;} hostOptions;
 void host_options_frame(){
  if(!globals)return;const float now=load<float>(globals,0);if(hostOptions.next>=0&&now<hostOptions.next&&hostOptions.next-now<1.f)return;hostOptions.next=now+0.5f;
  hostOptions.hunted=cvar_value("sc_hunted")!=0;hostOptions.scale=cvar_value("sc_scale")!=0;hostOptions.outline=cvar_value("sc_outline")!=0;hostOptions.timer=static_cast<int>(cvar_value("sc_timer"));
  hostOptions.norespawn=cvar_value("sc_norespawn")!=0;hostOptions.nosave=cvar_value("sv_coop_nosave")!=0;hostOptions.nohints=cvar_value("sv_disablehints")!=0;
- hostOptions.noteleports=cvar_value("sc_noteleports")!=0;hostOptions.doorwait=cvar_value("sc_doorwait")!=0;
+ hostOptions.noteleports=cvar_value("sc_noteleports")!=0;hostOptions.doorwait=cvar_value("sc_doorwait")!=0;hostOptions.loseitems=cvar_value("sc_loseitems")!=0;
  if(hostOptions.doorwait!=hostOptions.doorwaitLogged){hostOptions.doorwaitLogged=hostOptions.doorwait;log(hostOptions.doorwait?"[STORYCOOP_RC4] DOORS sc_doorwait 1: a door that changes the map waits for every living player\n":"[STORYCOOP_RC4] DOORS sc_doorwait 0: a door that changes the map opens for any player\n");}
 }
 bool teleports_off(){return hostOptions.noteleports!=0;}
 bool door_wait_on(){return hostOptions.doorwait!=0;}
+bool lose_items_on(){return hostOptions.loseitems!=0;}
 // sv_disablehints (the game's own "no hints" setting) also turns off the co-op key prompt and objective pop-ups.
 bool hints_off(){return hostOptions.nohints!=0;}
 // Each player's colour and black-and-white choice (sc_mdl words 4 and 5; older games send neither).
@@ -72,7 +74,11 @@ void norespawn_frame(Edict* e){
 // notice is held off and this one is sent (a countdown, then the key); the player comes back with his last good
 // record (FallBack, coop-runtime.hpp: only when the respawn emptied him, a revive keeps his items); once he is
 // up the notice is cleared. Hardcore (sc_norespawn) and the fall respawn keep their own rules.
-constexpr float RespawnUnlock=30.f;
+// v0.10.9 (Katz: "a toggleable option (off by default) in which the player loses his weapons after 60 second
+// respawn delay"): host option sc_loseitems 1 (Create Server window, storycoop_server.cfg) is the game's own
+// rule again: jump after 60 s, and the respawn takes everything (FallBack puts nothing back). The notice and
+// its clearing stay. Either way the respawned player is moved beside a free partner (FallBack).
+constexpr float RespawnUnlock=30.f,RespawnUnlockLose=60.f;
 struct Down {int serial=-1;float since=-1,next=0;bool getup=false;};
 std::unordered_map<Edict*,Down> downs;int downLines=0;
 void down_text(Edict* e,const char* text){
@@ -89,19 +95,21 @@ void respawn_unlock_frame(Edict* e){
   d.since=-1;d.getup=false;return;}
  if(load<float>(v,PlayerMode)==3.f)d.getup=true;
  if(falling)return;   // the fall respawn brings him back in 2 s
+ const bool lose=lose_items_on();const float unlock=lose?RespawnUnlockLose:RespawnUnlock;
  if(d.since<0){
   d.since=now;d.next=now;
-  if(load<float>(p,PlayerRespawnDelay)>now+RespawnUnlock)store(p,PlayerRespawnDelay,now+RespawnUnlock);
+  if(load<float>(p,PlayerRespawnDelay)>now+unlock)store(p,PlayerRespawnDelay,now+unlock);
   if(fb==fallBacks.end()||fb->second.serial!=serial(e)){FallBack b;b.serial=serial(e);b.down=true;if(auto r=carry_record(e)){b.record=*r;b.have=true;}fallBacks[e]=std::move(b);}
-  if(downLines<60){++downLines;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWN player=%d: respawn unlocks in %.0f s, items kept\n",eng<int(__cdecl*)(Edict*)>(71)(e),RespawnUnlock);log(line);}
+  if(downLines<60){++downLines;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWN player=%d: respawn unlocks in %.0f s, items %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),unlock,lose?"lost (sc_loseitems 1)":"kept");log(line);}
  }
+ if(d.getup){auto f=fallBacks.find(e);if(f!=fallBacks.end()&&f->second.serial==serial(e))f->second.revived=true;}
  if(load<float>(p,PlayerDeadNotify)<now+5.f)store(p,PlayerDeadNotify,now+60.f);   // the native "(lose weapons)" notice never shows
  if(now<d.next&&d.next-now<=12.f)return;
  bool reviver=false;for(auto o:connected_players())if(o!=e&&view_alive(o))reviver=true;
- const float left=d.since+RespawnUnlock-now;char text[120]{};
+ const float left=d.since+unlock-now;char text[120]{};
  if(hostOptions.norespawn&&reviver){std::snprintf(text,sizeof(text),"Wait for a teammate to revive you (hardcore: no respawn).");d.next=now+12.f;}
  else if(left>0.5f){std::snprintf(text,sizeof(text),"You can respawn in %d s, or wait to be revived.",static_cast<int>(left+0.5f));d.next=now+(left>10.5f?10.f:left);}
- else {std::snprintf(text,sizeof(text),"Press jump to respawn (you keep your items), or wait to be revived.");d.next=now+12.f;}
+ else {std::snprintf(text,sizeof(text),lose?"Press jump to respawn (you lose your items), or wait to be revived.":"Press jump to respawn (you keep your items), or wait to be revived.");d.next=now+12.f;}
  down_text(e,text);
 }
 
@@ -162,8 +170,8 @@ void catch_up_frame(Edict* e){
  int given=0;const int limit=post_crash_map()?2:5;
  for(const auto& w:want.weapons){if(given>=limit)break;if(w.name.rfind("weapon_",0)||w.name=="weapon_dualweapon")continue;
   if(std::any_of(have.weapons.begin(),have.weapons.end(),[&](const SavedWeapon& s){return s.name==w.name;}))continue;if(helper_use("cof_giveitems","message",w.name,e))++given;}
- auto a=vars(host),b=vars(e);float d=0;for(int k=0;k<3;++k){const float x=load<float>(a,8+k*4)-load<float>(b,8+k*4);d+=x*x;}
- const bool moved=d>512.f*512.f&&move_beside(e,host);
+ // v0.10.9 (black-box review): beside the host only while he is free (not in a scene's staging room, on a ladder or in a spawn room).
+ const bool moved=free_partner(host)&&distance2(e,host)>512.f*512.f&&move_beside(e,host);
  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CATCHUP player=%d joined late: %d of the host's weapon(s) given%s\n",eng<int(__cdecl*)(Edict*)>(71)(e),given,moved?", moved beside the host":"");log(line);
 }
 

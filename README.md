@@ -16,11 +16,11 @@
 
 ## ⬇️ Download
 
-### **[Click here to download Cry of Fear Co-op v0.10.8](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.10.8/Cry.of.Fear.Co-op.v0.10.8.zip)**
+### **[Click here to download Cry of Fear Co-op v0.10.9](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.10.9/Cry.of.Fear.Co-op.v0.10.9.zip)**
 
-### **[Click here to download Cry of Fear Co-op v0.10.8 for Linux](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.10.8/Cry.of.Fear.Co-op.v0.10.8.Linux.tar.gz)**
+### **[Click here to download Cry of Fear Co-op v0.10.9 for Linux](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.10.9/Cry.of.Fear.Co-op.v0.10.9.Linux.tar.gz)**
 
-v0.10.8 is an update for v0.10.7. What changed is in the release notes; none of it has been played in the game yet.
+v0.10.9 is an update for v0.10.8. What changed is in the release notes.
 
 > [!NOTE]
 > **Linux is supported now.** Cry of Fear runs through Steam Proton, and Linux and Windows players can play together. See the Linux steps below the Windows ones.
@@ -37,7 +37,7 @@ v0.10.8 is an update for v0.10.7. What changed is in the release notes; none of 
 3. With Cry of Fear closed, open **`Cry of Fear Co-op.exe`** and click **Install** (every player). The program isn't signed, so Windows may warn about it: click **More info**, then **Run anyway**.
 4. To play, click **Run Co-op Mod**. See [Play](#2-play) below.
 
-**Linux (Steam Proton):** download the **[Linux package](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.10.8/Cry.of.Fear.Co-op.v0.10.8.Linux.tar.gz)** and extract it (`tar xzf` or your file manager). With the game closed, open a terminal in that folder, run `bash coop.sh` and pick **Install**. To play, run `bash coop.sh` again and pick **Run Co-op Mod** (if the game's own launcher window opens, click **LAUNCH**). It needs Python 3. The Linux version is new, so please report anything that breaks.
+**Linux (Steam Proton):** download the **[Linux package](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.10.9/Cry.of.Fear.Co-op.v0.10.9.Linux.tar.gz)** and extract it (`tar xzf` or your file manager). With the game closed, open a terminal in that folder, run `bash coop.sh` and pick **Install**. To play, run `bash coop.sh` again and pick **Run Co-op Mod** (if the game's own launcher window opens, click **LAUNCH**). It needs Python 3. The Linux version is new, so please report anything that breaks.
 
 > [!WARNING]
 > **This mod is unfinished,**
@@ -62,7 +62,7 @@ play **Simon's single-player story** together instead.
 | 🧍 **Player models** | Pick Simon, one of his 11 outfits or your own model in the *Player Model* box, which shows a preview. The others see your outfit too. Your own model shows for them when the host has the same file. |
 | 🔓 **Unlock extras** | A host option that opens the Chapter 1 secret room with every unlockable. |
 | 🆘 **Unstuck (K)** | Stuck in a wall or a prop? **K** puts you free. Lost in another room? **K** brings you to your partner. Works alone too. |
-| ❤️ **Down and revive** | The others see "*name* is down". Revive time and the auto respawn time are host options. A revived player groans in his own voice as he gets up. Since v0.10.8 (not played yet): after 30 s you can press jump to respawn and keep your items. |
+| ❤️ **Down and revive** | The others see "*name* is down". Revive time and the auto respawn time are host options. A revived player groans in his own voice as he gets up. After 30 s you can press jump to respawn next to your partner and keep your items. Host option *Respawn takes your items*: 60 s instead, and the respawn takes everything. |
 | 👥 **Player list** | The game's own co-op list (health, ping, syringe icon) shows on every story map, hides in cutscenes and shows who is busy: (phone), (reading), (bag), (puzzle). |
 | 🗒️ **Objective reminder** | A player who joins late, respawns or uses unstuck sees the current objective. |
 | 🌍 **Your own subtitles** | Each player reads subtitles and objectives in the language set in his own game. |
@@ -183,13 +183,6 @@ Every bug report needs the **log file**. That's how we can see what happened.
 - A crawler enemy is missing in the subway (s4_subtunnel2), and crouching on a save
   station jitters.
 - Pressing R while typing in the chat during a cutscene counts as a skip vote.
-- RebuiltSimon (`cryoffear/addons`) crashed joining players in our tests. v0.10.2 has a fix
-  for that crash that has not been tested yet. If the game crashes with RebuiltSimon or another
-  add-on installed, move the `addons` folder out while playing co-op.
-- Choosing your hands (the Hands page after Player Model) did not change the first-person
-  hands in co-op. v0.10.5 has a fix that has not been tested yet. v0.10.5 also adds a
-  `handskins` folder for your own sleeve, fingers and glove pictures (see the note in the
-  folder); it has not been tested in a game yet either.
 
 ## Credits
 

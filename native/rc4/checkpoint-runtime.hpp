@@ -293,6 +293,7 @@ void checkpoint_saved_notice(int slot,Edict* actor){
 void save_failed(Edict* actor,const char* full,const char* shown){checkpoint_notice(actor,full);if(!autosaveQuiet&&live(actor)&&engine[80]){std::string text=std::string("Could not save:\n")+shown+"\n";eng<void(__cdecl*)(Edict*,int,const char*)>(80)(actor,1,text.c_str());}}
 const SavedPlayer* carry_record(Edict* e);
 bool hardcore_nosave();void run_timer_save(int slot);   // qol2-runtime.hpp (v0.10)
+bool camera_view(Edict* host);bool spawn_boxed(Edict* e);   // coop-runtime.hpp (v0.10.9: no saved pose in a staging or spawn room)
 void checkpoint_save(Edict* actor){
  if(hardcore_nosave()){save_failed(actor,"[STORYCOOP] Save refused: saving is off on this server (sv_coop_nosave).\n","saving is off on this server");return;}
  Edict* host=globals&&engine[72]?eng<Edict*(__cdecl*)(int)>(72)(1):nullptr;
@@ -323,6 +324,9 @@ void checkpoint_save(Edict* actor){
   if(refusal){char text[300]{};std::snprintf(text,sizeof(text),"[STORYCOOP] Save refused: player %d state/identity unavailable (%s). Host may bind distinct profiles with sc_checkpoint_bind USERID KEY.\n",i,refusal);save_failed(actor,text,e==actor?"you are busy right now":"your partner is not ready");return;}
   checkpoint_summary("save",i,p);
   if(auto ev=vars(e)){p.hasPose=true;p.origin={load<float>(ev,8),load<float>(ev,12),load<float>(ev,16)};p.angles={load<float>(ev,0x50),load<float>(ev,0x54),load<float>(ev,0x58)};}
+  // v0.10.9 (black-box review): a partner who watches a scene stands in its dark staging room, and one in a
+  // used spawn room has no way out; a load would put him back there. He lands beside the saver instead.
+  if(e!=actor&&(camera_view(e)||spawn_boxed(e)))p.hasPose=false;
   ++clients;auto it=std::find_if(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==p.identity;});if(it==next.end())next.push_back(p);else *it=p;
  }
  if((legacy&&clients>2)||clients>4||next.size()>4){checkpoint_notice(actor,"[STORYCOOP] Save refused: too many active players for the safe landings, or more than four retained identity records.\n");return;}
@@ -331,7 +335,7 @@ void checkpoint_save(Edict* actor){
  const auto saver=std::find_if(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==saverIdentity;});
  if(value.owner.empty()||std::none_of(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==value.owner;})){checkpoint_notice(actor,"[STORYCOOP] Save refused: the host's record is unavailable.\n");return;}
  if(saver==next.end()||!saver->hasPose){checkpoint_notice(actor,"[STORYCOOP] Save refused: the saving player's position is unavailable.\n");return;}
- const auto anchor=*saver;for(auto& s:next)if(!connected.count(s.identity)){s.hasPose=true;s.origin=anchor.origin;s.angles=anchor.angles;}
+ const auto anchor=*saver;for(auto& s:next)if(!connected.count(s.identity)||!s.hasPose){s.hasPose=true;s.origin=anchor.origin;s.angles=anchor.angles;}
  value.difficulty=difficulty_now();value.options=sessionOptions;value.objective=objectiveText;value.objectiveFile=objectiveFile;
  value.players=next;world_capture(value);keypad_capture(value);story_capture(value);for(std::size_t i=0;i<journal.size();++i){value.notes.push_back(journal.at(i));value.metadata.push_back(journal.metadata(i));}
  value.haveDigits=puzzle_has_solution();value.digits=puzzle_solution();value.haveCredentials=puzzle_has_credentials();value.credentials=puzzle_credentials();auto dir=checkpoint_directory();

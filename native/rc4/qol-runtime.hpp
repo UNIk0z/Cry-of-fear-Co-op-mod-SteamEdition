@@ -147,8 +147,7 @@ bool unstuck_command(Edict* e,const char* command){
  std::array<float,3> to{};const char* how=nullptr;const bool inside=hull_stuck(e,at);
  if(inside){if(unstuck_spot(at,e,true,to)&&teleport_to(e,to,yaw))how="out of the wall";}
  else{
-  Edict* partner=nullptr;float best=0;
-  for(auto o:connected_players()){if(o==e||!player_ready_for_move(o))continue;auto q=vars(o);float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-at[k];d+=x*x;}if(!partner||d<best){partner=o;best=d;}}
+  Edict* partner=rescue_partner(e);   // v0.10.9: never beside one in a scene's staging room, on a ladder or in a spawn room
   if(partner){if(move_beside(e,partner))how="beside your partner";}
   else if(unstuck_spot(at,e,false,to)&&teleport_to(e,to,yaw))how="to a clear spot nearby";
  }

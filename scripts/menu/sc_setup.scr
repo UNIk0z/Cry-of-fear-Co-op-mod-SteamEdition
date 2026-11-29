@@ -2,7 +2,8 @@
 // The co-op adapter makes that window read this file instead of settings.scr
 // (only in co-op launches: Run Co-op Mod in "Cry of Fear Co-op.exe"). The window
 // may rewrite it to keep the last choices. v0.10.3: doors that change the map
-// wait for every living player (sc_doorwait, on). v0.9: revive time (sv_coopcprtime)
+// wait for every living player (sc_doorwait, on). v0.10.9: a respawn takes the items
+// after 60 s (sc_loseitems, off). v0.9: revive time (sv_coopcprtime)
 // and auto respawn (sv_auto_respawn_time) are the game's own cvars. v0.10: run
 // timer, outlines, scaling, hunted and the hardcore options; sv_coop_nosave,
 // sv_morphinetriptime and sv_disablehints are the game's own.
@@ -116,6 +117,13 @@ DESCRIPTION SERVER_OPTIONS
 	"sc_norespawn"
 	{
 		"Hardcore: no respawn while down (revive only)"
+		{ BOOL }
+		{ "0" }
+	}
+
+	"sc_loseitems"
+	{
+		"Respawn takes your items (60 s wait)"
 		{ BOOL }
 		{ "0" }
 	}

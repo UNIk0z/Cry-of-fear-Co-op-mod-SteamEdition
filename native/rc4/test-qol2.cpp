@@ -60,7 +60,7 @@ void line_(const float* a,const float* b,int,Edict*,Trace* t){
 }
 int contents(const float*){return -1;}
 Edict* find_(Edict* start,const char* key,const char* value){
- const int field=std::strcmp(key,"classname")==0?0:0x1d0;
+ const int field=std::strcmp(key,"classname")==0?0:std::strcmp(key,"model")==0?0x370:0x1d0;   // "model": a fixture slot (v0.10.9 spawn rooms)
  for(int i=start?index(start)+1:1;i<48;++i)if(load<int>(&entities[i],0)==0&&std::strcmp(str(load<int>(ev(&entities[i]),field)),value)==0)return &entities[i];
  return &entities[0];
 }
@@ -466,6 +466,52 @@ int main(int argc,char** argv_){
   hull();store(ev(m),0x1a8,0x28u);monster_abs_box(m);assert(std::fabs(load<float>(ev(m),0xc8)+17.f)<0.01f);                   // a player: never
   engine[74]=before;store(m,0,1);}
 
+ // --- v0.10.9 (Katz): sc_loseitems (off by default): respawn unlocks after 60 s and the items are lost; off, 30 s and kept.
+ //     A respawned player goes beside the nearest free partner, a revived one stays where he got up. A player in a
+ //     spawn room whose one-shot trigger is gone goes beside a free partner after 2 s, else through the room's teleport.
+ {nextFree=40;qol2_map_changed();coop_map_changed();const int mapBefore=load<int>(globals,0x0c);store(globals,0x0c,intern("s4_city_e1"));
+  player(1,0,0);player(2,200,0);fallBacks.clear();now(200.f);sent.clear();lines.clear();
+  auto last=[&](Edict* to){for(auto it=sent.rbegin();it!=sent.rend();++it)if(it->type==77&&it->to==to)return it->texts.empty()?std::string("?"):it->texts[0];return std::string("none");};
+  assert(cvars.count("sc_loseitems")&&cvars["sc_loseitems"]==0.f);hostOptions.next=-1;host_options_frame();assert(!lose_items_on());   // off by default
+  cvars["sc_loseitems"]=1;hostOptions.next=-1;host_options_frame();assert(lose_items_on());
+  auto p=pd(p2);store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);store(p,PlayerRespawnDelay,260.f);store(p,PlayerDeadNotify,260.f);
+  qol2_player_frame(p2);
+  assert(load<float>(p,PlayerRespawnDelay)==260.f&&logged("DOWN player=2: respawn unlocks in 60 s, items lost (sc_loseitems 1)")&&last(p2)=="You can respawn in 60 s, or wait to be revived.");
+  now(261.f);qol2_player_frame(p2);assert(last(p2)=="Press jump to respawn (you lose your items), or wait to be revived.");
+  // He respawns at the map's spawn, far away, with nothing (the fixture player carries nothing): nothing is put back, and
+  // half a second later he is moved beside player 1 (the fixture records the teleport, it does not move him).
+  store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);store(ev(p2),8,-1500.f);store(ev(p2),12,0.f);lines.clear();used.clear();
+  now(262.f);qol2_player_frame(p2);fall_frame(p2);assert(!logged("RESPAWN player=2"));
+  now(262.6f);fall_frame(p2);assert(logged("RESPAWN player=2 back: items lost (sc_loseitems 1)")&&logged("RESPAWN player=2 moved beside a partner")&&used==std::vector<std::string>{"cof_teleport"}&&!fallBacks.count(p2));
+  // Revived (the get-up mode seen while down): he stays where he got up.
+  cvars["sc_loseitems"]=0;hostOptions.next=-1;host_options_frame();
+  store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);store(ev(p2),8,-1500.f);store(p,PlayerRespawnDelay,330.f);now(300.f);qol2_player_frame(p2);
+  assert(logged("respawn unlocks in 30 s, items kept")&&load<float>(p,PlayerRespawnDelay)==330.f);
+  store(ev(p2),PlayerMode,3.f);now(301.f);qol2_player_frame(p2);assert(fallBacks[p2].revived);
+  store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);lines.clear();used.clear();now(302.f);fall_frame(p2);qol2_player_frame(p2);now(308.f);fall_frame(p2);
+  assert(logged("RESPAWN player=2 back:")&&!logged("RESPAWN player=2 moved")&&used.empty()&&!fallBacks.count(p2)&&logged("up again (revived)"));
+  // Nobody free (player 1 held by a scene: FL_FROZEN): he waits up to 30 s, then is left.
+  store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);now(400.f);qol2_player_frame(p2);store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);
+  store(ev(p1),0x1a8,load<unsigned>(ev(p1),0x1a8)|0x1000u);assert(!free_partner(p1));lines.clear();
+  now(401.f);fall_frame(p2);now(407.f);fall_frame(p2);assert(fallBacks.count(p2)&&!logged("RESPAWN player=2 moved"));
+  now(432.f);fall_frame(p2);assert(logged("RESPAWN player=2 left at the map's spawn: no free partner within 30 s")&&!fallBacks.count(p2));
+  store(ev(p1),0x1a8,load<unsigned>(ev(p1),0x1a8)&~0x1000u);assert(free_partner(p1));
+
+  // Spawn room: s4_subway2st1_e2 trigger *40. Present: nothing; gone: a mark, then beside player 1 after 2 s.
+  store(globals,0x0c,intern("s4_subway2st1_e2"));coop_map_changed();carryDone[p2]=serial(p2);
+  auto room=[&](Edict* e){const float at[3]={-461.f,1135.f,-1064.f};for(int k=0;k<3;++k){store(ev(e),8+k*4,at[k]);store(ev(e),0xc4+k*4,at[k]-(k==2?36.f:16.f));store(ev(e),0xd0+k*4,at[k]+(k==2?36.f:16.f));}};
+  auto trigger=created(intern("trigger_once"));store(ev(trigger),0x370,intern("*40"));
+  room(p2);lines.clear();used.clear();now(500.f);spawn_box_frame(p2);now(503.f);spawn_box_frame(p2);assert(!logged("BOX")&&!spawn_boxed(p2));
+  store(trigger,0,1);assert(spawn_boxed(p2));now(504.f);spawn_box_frame(p2);now(505.f);spawn_box_frame(p2);assert(!logged("BOX"));
+  now(506.1f);spawn_box_frame(p2);assert(logged("BOX player=2 in the spawn room of s4_subway2st1_e2 (trigger *40 used): moved beside a partner")&&used==std::vector<std::string>{"cof_teleport"});
+  // Both in it: neither is a free partner for the other; the room's own teleport sends him on.
+  auto tele=created(intern("cof_teleport"));store(ev(tele),0x1d0,intern("2teleportion"));
+  room(p1);room(p2);store(ev(p2),8,-470.f);store(ev(p2),0xc4,-486.f);store(ev(p2),0xd0,-454.f);assert(!free_partner(p1));used.clear();lines.clear();
+  now(600.f);spawn_box_frame(p2);now(602.1f);spawn_box_frame(p2);assert(logged("sent on by the room's teleport")&&!used.empty()&&used.back()=="cof_teleport");
+  // K and stuck never pick a partner in a spawn room or a scene.
+  assert(rescue_partner(p2)==nullptr);
+  store(tele,0,1);store(globals,0x0c,mapBefore);coop_map_changed();fallBacks.clear();qol2_map_changed();cvars["sc_loseitems"]=0;hostOptions.next=-1;host_options_frame();}
+
  std::puts("PASS v0.10 fixture: options, hardcore, scaling, dodge, ping, scare removed (v0.10.8), run timer, black and white, outline, hunted, bosses");
  std::puts("PASS v0.10.2 fixture: co-op doors without the wait (sc_doorwait 0), ownerless touches, unblocking pickup copies, key inside a door, fuse sockets, phone for everyone, story facing, no teleports, arrival loop");
  std::puts("PASS v0.10.3 fixture: doors that change the map wait for every living player (co-op zones and plain doors, the ending door), sc_doorwait 0 as v0.10.2");
@@ -473,5 +519,6 @@ int main(int argc,char** argv_){
  std::puts("PASS v0.10.6 fixture: the load wait holds on the new map only (not released by the old map's last frame); every player in a transit trigger_multiple goes through its cof_teleport with the first");
  std::puts("PASS v0.10.7 fixture: transit-carried players land beside the first one, outside exits (not on him); a second ChangeLevel in one frame keeps the first change and shuts player triggers for 1 s");
  std::puts("PASS v0.10.8 fixture: respawn unlocks 30 s after going down (countdown, the native lose-weapons notice held off, hardcore unchanged, cleared once up); monster abs boxes cover their sequence box and hitboxes grow once per model");
+ std::puts("PASS v0.10.9 fixture: sc_loseitems (off: 30 s and items kept; on: 60 s and lost); a respawned player goes beside a free partner, a revived one stays; a player in a used spawn room goes beside a free partner or through the room teleport");
  return 0;
 }
