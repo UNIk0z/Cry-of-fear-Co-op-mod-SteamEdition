@@ -6,7 +6,7 @@
 //  - rain: the game's own rain, its RainData message (decomp player.cpp 9731, client hud_msg.cpp 710, rain.cpp
 //    ProcessRain), for each player (downpour_rain_scan): the drops start in the sky over him, or over the nearest
 //    column near him that sees the sky, out to 1000 units, less where a column at that height is a room (no drop
-//    falls indoors). One height per map (first v0.10.10 build) left most players with none (s4_start: rock over
+//    falls indoors). The sky: sky contents or a world face textured sky (downpour_sky_face). One height per map (first v0.10.10 build) left most players with none (s4_start: rock over
 //    the start area). Snow where the map's own weather is snow; a map whose own rain or snow falls in co-op keeps
 //    it (StormMaps flags, scripts/audit-downpour.mjs); a named rain_modify never starts in co-op, so those maps
 //    get this rain;
@@ -60,10 +60,11 @@
 //    eased or that player is under 50 health, one kill in three drops a syringe (weapon_syringe, W_Precache) first.
 //    At most 12 boxes and 3 syringes a map. Not done: sight (m_flDistLook/m_flFieldOfView offsets unverified),
 //    fuller pickups, less colourful skins (needs model copies every player must have).
-constexpr int MapSky=1,MapOwnWeather=2,MapSnow=4,MapRainLoops=8;
+constexpr int MapSky=1,MapOwnWeather=2,MapSnow=4,MapRainLoops=8,MapBlackSky=16;
 struct StormMap {const char* map;int flags;};
 // scripts/audit-downpour.mjs: every campaign map with a flag. 1 sky (rain, flashes, the shape), 2 the map's own
-// rain or snow falls in co-op (kept), 4 the map's weather is snow, 8 the map plays its own rain loop from the start.
+// rain or snow falls in co-op (kept), 4 the map's weather is snow, 8 the map plays its own rain loop from the start,
+// 16 the map's sky is a black ceiling (its "black" faces count as sky).
 // A map not listed has no sky, no weather and no rain loop: thunder and the rain on the roof, quieter.
 constexpr StormMap StormMaps[]={
  {"s4_apartment2_e0",1},
@@ -85,8 +86,10 @@ constexpr StormMap StormMaps[]={
  {"s4_asylum1dark_e1",11},
  {"s4_asylum1day_e0",1},
  {"s4_asylum1day_e1",1},
- {"s4_basement_e0",10},
- {"s4_basement_e1",10},
+ {"s4_avlopp_e0",1},
+ {"s4_avlopp_e1",1},
+ {"s4_basement_e0",11},
+ {"s4_basement_e1",11},
  {"s4_bridge_e0",1},
  {"s4_bridge_e1",1},
  {"s4_broscene_e0",1},
@@ -137,6 +140,8 @@ constexpr StormMap StormMaps[]={
  {"s4_forest3_e1",1},
  {"s4_forest4_e0",1},
  {"s4_forest4_e1",1},
+ {"s4_forest5_e0",17},
+ {"s4_forest5_e1",17},
  {"s4_forest6_e0",1},
  {"s4_forest6_e1",1},
  {"s4_forest7_e0",11},
@@ -144,6 +149,8 @@ constexpr StormMap StormMaps[]={
  {"s4_forest7_e2",11},
  {"s4_forestday_e0",1},
  {"s4_forestday_e1",1},
+ {"s4_fsewer1_e0",1},
+ {"s4_fsewer1_e1",1},
  {"s4_hamn2_e0",1},
  {"s4_hamn2_e1",1},
  {"s4_hamn3_e0",1},
@@ -167,10 +174,12 @@ constexpr StormMap StormMaps[]={
  {"s4_roofs2_e1",1},
  {"s4_roofs_e0",1},
  {"s4_roofs_e1",1},
- {"s4_sewer2_e0",6},
- {"s4_sewer2_e1",6},
- {"s4_sewer_e0",6},
- {"s4_sewer_e1",6},
+ {"s4_sewer2_e0",7},
+ {"s4_sewer2_e1",7},
+ {"s4_sewer3_e0",1},
+ {"s4_sewer3_e1",1},
+ {"s4_sewer_e0",7},
+ {"s4_sewer_e1",7},
  {"s4_stad_e0",5},
  {"s4_stad_e1",5},
  {"s4_stad_e2",5},
@@ -178,6 +187,10 @@ constexpr StormMap StormMaps[]={
  {"s4_start2",1},
  {"s4_start_e0",1},
  {"s4_start_e2",1},
+ {"s4_subwaysick1_e0",1},
+ {"s4_subwaysick1_e1",1},
+ {"s4_subwaysick2_e0",1},
+ {"s4_subwaysick2_e1",1},
  {"s4_trainride2",10},
  {"s4_trainride_e0",8},
  {"s4_trainride_e1",8},
@@ -353,12 +366,22 @@ using DownpourLine=void(__cdecl*)(const float*,const float*,int,Edict*,Trace*);
 int downpour_contents(const std::array<float,3>& p){return eng<int(__cdecl*)(const float*)>(45)(p.data());}
 std::array<float,3> downpour_origin(const void* v){return {load<float>(v,8),load<float>(v,12),load<float>(v,16)};}
 std::array<float,3> downpour_eye(const void* v){return {load<float>(v,8)+load<float>(v,0x178),load<float>(v,12)+load<float>(v,0x17c),load<float>(v,16)+load<float>(v,0x180)};}
+// The world face a trace up stopped at is drawn as sky: textured "sky" with solid behind it, not sky contents
+// (Katz, fifth v0.10.10 build: "there are still some areas that dont have rain, check for ceillings": s4_start's
+// start area, all of s4_ending1b/2b/3b; scratch ceil.mjs/sim3.mjs), or "black" on a map whose night sky is a
+// black ceiling (MapBlackSky: s4_forest5). The engine's TraceTexture (engine 36) names the first face on the line.
+bool downpour_sky_face(const std::array<float,3>& from,const Trace& t){
+ if(!engine[36]||(t.hit&&engine[71]&&eng<int(__cdecl*)(Edict*)>(71)(t.hit)!=0))return false;   // the world's faces only
+ const float to[3]={from[0],from[1],t.end[2]+8.f};const char* name=eng<const char*(__cdecl*)(Edict*,const float*,const float*)>(36)(nullptr,from.data(),to);
+ const auto is=[name](const char* want){if(!name)return false;std::size_t i=0;for(;want[i];++i)if(std::tolower(static_cast<unsigned char>(name[i]))!=want[i])return false;return name[i]==0;};
+ return is("sky")||((downpour.flags&MapBlackSky)&&is("black"));
+}
 // Straight up from a point ends in the sky brush (hull-0 traces pass sky leaves in some engines and stop at them in
-// others: either side of the end point is sky); bottom: where the sky starts over that point.
+// others: either side of the end point is sky) or at a face drawn as sky; bottom: where the sky starts over that point.
 bool downpour_sky_above(const std::array<float,3>& from,Edict* skip,float* bottom){
  const std::array<float,3> up{from[0],from[1],from[2]+8192.f};Trace t{};eng<DownpourLine>(31)(from.data(),up.data(),1,skip,&t);if(t.fraction>=1.f)return false;
  float hi=0;bool sky=false;for(float dz:{2.f,-2.f})if(!sky&&downpour_contents({t.end[0],t.end[1],t.end[2]+dz})==-6){hi=t.end[2]+dz;sky=true;}
- if(!sky)return false;
+ if(!sky){if(!downpour_sky_face(from,t))return false;if(bottom)*bottom=t.end[2];return true;}   // the drops start in the open air under the face
  if(!bottom)return true;   // only whether the sky is there
  float lo=from[2];for(int i=0;i<16&&hi-lo>1.f;++i){const float mid=(lo+hi)*0.5f;if(downpour_contents({from[0],from[1],mid})==-6)hi=mid;else lo=mid;}
  *bottom=hi;return true;

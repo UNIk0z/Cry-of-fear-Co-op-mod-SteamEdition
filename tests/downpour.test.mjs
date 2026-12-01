@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {main as audit,UNDERGROUND} from '../scripts/audit-downpour.mjs';
+import {main as audit,UNDERGROUND,BLACK_SKY} from '../scripts/audit-downpour.mjs';
 import {readMe} from '../scripts/player-package.mjs';
 import {linuxReadMe} from '../scripts/linux-package.mjs';
 import {V0109_PARENT} from '../scripts/package-state-rc4.mjs';
@@ -91,10 +91,14 @@ test('the storm table is the audit of the served maps',{skip:!process.env.COF_SE
  const table=[...runtime.matchAll(/^ \{"(s4_[a-z0-9_]+)",(\d+)\},$/gm)].map(m=>({map:m[1],flags:Number(m[2])}));
  assert.deepEqual(table,r.storm);
  const n=f=>table.filter(m=>m.flags&f).length;
- assert.deepEqual([table.length,n(1),n(2),n(4),n(8),table.filter(m=>(m.flags&3)===1).length],[126,116,25,30,14,98]);
+ assert.deepEqual([table.length,n(1),n(2),n(4),n(8),n(16),table.filter(m=>(m.flags&3)===1).length],[138,134,25,30,14,2,110]);
  assert.ok(table.every(m=>!(m.flags&1)||!UNDERGROUND.test(m.map)));
  const flags=Object.fromEntries(table.map(m=>[m.map,m.flags]));
  assert.deepEqual([flags.s4_start,flags.s4_start2,flags.s4_lake_e0,flags.s4_park_e0,flags.s4_asylum1_e0,flags.s4_hamn_e0],[1,1,3,5,11,1]);   // s4_start2 and the harbour: named rain_modify only
+ // Katz (fifth build): "there are still some areas that dont have rain". Sewers, subways and the basement by their sky
+ // (fsewer1's forest, sewer3's street), not by name; s4_forest5's sky is a black ceiling.
+ assert.deepEqual([flags.s4_fsewer1_e0,flags.s4_sewer3_e0,flags.s4_subwaysick1_e0,flags.s4_sewer2_e0,flags.s4_forest5_e0,flags.s4_nightmare,flags.s4_trainride_e0],[1,1,1,7,17,undefined,8]);
+ assert.ok(table.every(m=>!(m.flags&16)||BLACK_SKY.test(m.map)));
 });
 
 test('the rain for each player: the game\'s own message, from the sky over him or by his window, never into a room',()=>{
@@ -105,6 +109,9 @@ test('the rain for each player: the game\'s own message, from the sky over him o
  assert.ok(runtime.includes('for(float h=bottom+4.f;heights.size()<8&&h<4090.f&&downpour_contents({column[0],column[1],h})==-6;h+=24.f)heights.push_back(h);'));
  assert.ok(runtime.includes('rainMinDistance=150.f,rainMargin=100.f,rainStep=160.f,rainDown=32.f,rainLowest=96.f,rainRescan=96.f')&&runtime.includes('s.rainReach=reach;s.scanAt=eye;s.scanned=true;s.scannedOutdoors=s.outdoors;'));
  assert.ok(runtime.includes('eng<void(__cdecl*)(int)>(50)(downpour.snow?1:0);eng<void(__cdecl*)(float)>(53)(height);'));   // the map's snow stays snow
+ // Katz (fifth build): "check for ceillings". A face textured sky with solid behind it is sky too (TraceTexture,
+ // engine 36, the world's faces only); "black" only on a map flagged BlackSky.
+ assert.ok(runtime.includes('if(!sky){if(!downpour_sky_face(from,t))return false;if(bottom)*bottom=t.end[2];return true;}')&&runtime.includes('return is("sky")||((downpour.flags&MapBlackSky)&&is("black"));'));
  assert.ok(runtime.includes('d.ourRain=d.storm&&!(d.flags&MapOwnWeather)'));   // a map whose own weather falls in co-op keeps it
  assert.ok(runtime.includes('downpour_screen_flash(p,s.outdoors?t.fadeOutdoors:t.fadeNear);')&&runtime.includes('{"rendercolor","170 185 235"}'));
  assert.ok(runtime.includes('if(!engine[29])return;   // thunder on every map'));   // Katz: the sounds stopped at a map change

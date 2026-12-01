@@ -5,7 +5,13 @@
 // starts in the sky brush or in open air falls. One height for a whole map failed (Katz, first v0.10.10 build: no
 // rain on s4_start, whose start area lies under rock at the map's one height), so downpour-runtime.hpp now picks the
 // height for each player where he is (downpour_rain_scan). This audit gives each map its flags:
-//  - Sky: the map has sky leaves and is not one the story keeps underground (UNDERGROUND, by name): rain, flashes;
+//  - Sky: the map has sky leaves and is not one kept calm by name (UNDERGROUND: the title map, the nightmare, the
+//    train ride): rain, flashes. Sewers, subways and the basement are decided by their sky like any map (Katz,
+//    fifth build: "there are still some areas that dont have rain": fsewer1's forest, sewer2's and sewer3's streets,
+//    subwaysick1's street); where they have none, there is none;
+//  - BlackSky: s4_forest5's night sky is a black ceiling about 312 units over the floor over the whole forest, with
+//    no sky brush (scratch ceil.mjs: 1059 of its 1065 standing spots); its "black" faces count as sky. Other maps'
+//    black ceilings are rooms and void boxes (s4_ending1c-4b's credits box), so only by name;
 //  - OwnWeather: a rain_settings and a rain_modify without a name (the game makes those constant, effects.cpp
 //    CRainModify::Spawn) with drops: the map's own rain or snow falls in co-op, so it stays. A named rain_modify
 //    never starts in co-op (CRainModify::Use refuses multiplayer), so those maps get DownPour's rain;
@@ -18,8 +24,9 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {decodeBsp} from './bsp.mjs';
 
-export const UNDERGROUND=/^(cof_campaign_story4|s4_nightmare|s4_down|s4_(f?sewer|avlopp|subtunnel|subway|basement|attic|trainride|trainscene))/;
-export const FLAGS={Sky:1,OwnWeather:2,Snow:4,RainLoops:8};
+export const UNDERGROUND=/^(cof_campaign_story4|s4_nightmare|s4_train(ride|scene))/;
+export const BLACK_SKY=/^s4_forest5_/;
+export const FLAGS={Sky:1,OwnWeather:2,Snow:4,RainLoops:8,BlackSky:16};
 const value=(e,k)=>e.pairs.find(p=>p[0]===k)?.[1];
 
 export function hasSky(bytes){
@@ -29,10 +36,10 @@ export function hasSky(bytes){
 }
 export function auditMap(name,bytes){
  const entities=decodeBsp(bytes).entities,of=c=>entities.filter(e=>value(e,'classname')===c);
- const settings=of('rain_settings')[0],sky=!UNDERGROUND.test(name)&&(hasSky(bytes)||!!settings);
+ const settings=of('rain_settings')[0],black=BLACK_SKY.test(name),sky=!UNDERGROUND.test(name)&&(hasSky(bytes)||!!settings||black);
  const own=!!settings&&of('rain_modify').some(e=>!value(e,'targetname')&&Number(value(e,'m_iDripsPerSecond'))>0);
  const loops=of('ambient_generic').some(e=>!(Number(value(e,'spawnflags'))&16)&&/(^|\/)rain[^/]*\.wav$/i.test(value(e,'message')||''));
- const flags=(sky?FLAGS.Sky:0)|(own?FLAGS.OwnWeather:0)|(settings&&value(settings,'m_iMode')==='1'?FLAGS.Snow:0)|(loops?FLAGS.RainLoops:0);
+ const flags=(sky?FLAGS.Sky:0)|(own?FLAGS.OwnWeather:0)|(settings&&value(settings,'m_iMode')==='1'?FLAGS.Snow:0)|(loops?FLAGS.RainLoops:0)|(black?FLAGS.BlackSky:0);
  return {map:name,flags,fog:of('env_fog').length>0};
 }
 export function main(argv=process.argv.slice(2)){

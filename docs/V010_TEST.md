@@ -163,3 +163,10 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 112. Maps with birds or crickets (the lake, the village, the parks): none to hear with DownPour on; with it off they are back.
 113. The picture is slightly grey all the time, also after a cutscene that goes black and white and back. With Noir on, full black and white as before.
 114. Play to an ending (or load a save just before one): the ending's daytime village is dark, a little blue, with a black sky, rain and lightning. Host log `DOWNPOUR s4_ending..: its dark copy s4_ending.._dp`. With DownPour off the ending is daytime as before.
+
+## DownPour after the fifth build
+
+115. DownPour on, s4_start: walk the start area under the rock and the yard. Rain all around you; never inside a room or the shed.
+116. The second endings (s4_ending1b, 2b, 3b; load a save near one): rain where the sky is open.
+117. Maps that run underground for a while: the forest after the first sewer (fsewer1), the streets in the sewer chapters and the sick subway street: rain outdoors, none in the tunnels. The nightmare and the train ride stay without rain.
+118. The dark forest with the hanging bodies and the lantern (s4_forest5): rain falls from the black sky over the whole forest. Say if it looks wrong there.
