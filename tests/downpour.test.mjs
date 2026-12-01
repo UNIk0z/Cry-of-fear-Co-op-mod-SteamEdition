@@ -1,0 +1,138 @@
+// DownPour phase 1 (Claude, 2026-12-01; docs/DOWNPOUR_DESIGN.md, downpour-runtime.hpp). The adapter is covered by the
+// native fixture test-qol2.cpp (storm, rain, fog, flashes, director); these are the host option in the package files,
+// the wiring the fixture cannot reach, and the storm table against the served maps (COF_SERVED_MAPS, claude-s25-maps-001).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {main as audit,UNDERGROUND} from '../scripts/audit-downpour.mjs';
+import {readMe} from '../scripts/player-package.mjs';
+import {linuxReadMe} from '../scripts/linux-package.mjs';
+import {V0109_PARENT} from '../scripts/package-state-rc4.mjs';
+import {DARK_ENDINGS,DARK_SCALE,lightingRanges,darkPlan} from '../scripts/dark-endings.mjs';
+
+const repo=fileURLToPath(new URL('..',import.meta.url));
+const read=f=>fs.readFileSync(repo+f,'utf8').replace(/\r\n/g,'\n');   // LF or CRLF checkouts alike
+const runtime=read('native/rc4/downpour-runtime.hpp');
+
+test('sc_downpour: a host option, off by default, in the Create Server window, the server file and both installers',()=>{
+ assert.match(read('scripts/menu/sc_setup.scr'),/"sc_downpour"\s*\{\s*"DownPour: storm, haunting, meaner monsters \(from the next map\)"\s*\{ BOOL \}\s*\{ "0" \}\s*\}/);
+ assert.match(read('scripts/menu/storycoop_server.cfg'),/\n\/\/ sc_downpour 0\r?\n/);
+ const qol2=read('native/rc4/qol2-runtime.hpp');
+ assert.ok(qol2.includes('cvar_t downpourCvar{const_cast<char*>("sc_downpour"),const_cast<char*>("0"),0,0.f,nullptr};')&&qol2.includes('&loseitemsCvar,&downpourCvar,'));
+ assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports';"));   // a kept window file without them is replaced once
+ assert.ok(read('linux/coop-linux.py').includes("and 'sc_downpour' in text and 'sc_noteleports' in text"));
+});
+
+test('the Create Server window: every host option is in it, and an outdated copy in the game root is replaced',()=>{
+ // Katz (first v0.10.10 build): the window reads the copy it writes in the game's root folder first.
+ const window=read('scripts/menu/sc_setup.scr'),options=[...window.matchAll(/^\t"([a-z_]+)"$/gm)].map(m=>m[1]);
+ for(const host of ['sc_doorwait','sc_extras','sc_timer','sc_outline','sc_scale','sc_hunted','sc_norespawn','sc_loseitems','sc_noteleports','sc_downpour'])assert.ok(options.includes(host),host);
+ const cvars=[...read('native/rc4/qol2-runtime.hpp').matchAll(/cvar_t \w+\{const_cast<char\*>\("(sc_[a-z]+)"\)/g)].map(m=>m[1]).filter(c=>!['sc_noir','sc_color'].includes(c));   // those two are each player's
+ assert.deepEqual(cvars.filter(c=>!options.includes(c)),[]);
+ const ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py');
+ assert.ok(ps.includes("$rootSetup=Join-Path ([IO.Path]::GetDirectoryName($gameRoot.TrimEnd('\\'))) 'sc_setup.scr'")&&ps.includes("if ($rootStale -and $keepSetup)")&&ps.includes("if ($extra.target -ceq 'sc_setup.scr' -and $rootStale)"));
+ assert.ok(py.includes("root_setup = find(os.path.dirname(os.path.normpath(game)), 'sc_setup.scr')")&&py.includes("keep=root_setup + '.storycoop-old'"));
+});
+
+test('the adapter wiring: read at world spawn, a frame, HUD resets, map changes after the game-over check, departures',()=>{
+ const adapter=read('native/rc4/adapter.cpp');
+ assert.ok(adapter.includes('#include "qol2-runtime.hpp"\n#include "downpour-runtime.hpp"'));
+ assert.ok(adapter.includes(' if(world)downpour_world_spawned();'));
+ assert.ok(adapter.includes('qol2_frame();downpour_frame();'));
+ assert.ok(adapter.includes('light_hud_reset(e);downpour_hud_reset(e);'));
+ assert.match(adapter,/void __cdecl deactivate\(\)\{deathmatch_close\(\);checkpoint_game_over_check\(\);[^\n]*downpour_map_changed\(\);/);
+ assert.ok(adapter.includes('qol2_disconnect(e);downpour_disconnect(e);'));
+ assert.ok(adapter.includes('std::strcmp(name,"RainData")==0&&bytes==16)rainDataMessage=id;')&&adapter.includes('std::strcmp(name,"SetFog")==0&&bytes==9)setFogMessage=id;'));
+ // The game's sounds only (the installed game has them), and no light style change (the renderer's bump lightmaps).
+ for(const s of ['thunder1','thunder2','thunder3','thunder4','loud_thunder','rain_urban','raingarage'])assert.ok(runtime.includes(`"ambience/${s}.wav"`));
+ assert.ok(!/eng<[^>]*>\(43\)/.test(runtime));
+});
+
+test('phase 2, the haunting: sounds of the game only (enemy calls slowed instead of the laugh), the slower for the shape, the ScreenShake message',()=>{
+ const adapter=read('native/rc4/adapter.cpp');
+ assert.ok(adapter.includes('std::strcmp(name,"ScreenShake")==0&&bytes==6)shakeMessage=id;'));
+ // client.cpp ClientPrecache (footsteps), weapon_mobile (phone_ringing) and W_Precache (slower3) load these on every map.
+ for(const s of ['player/footsteps/concrete1','player/footsteps/concrete4','player/footsteps/dirt1','player/footsteps/dirt4','phone/phone_ringing','slower3/slower_alert10','faceless/faceless_alert10','children/child_alert10','sewmo/sewmo_alert10','baby/b_alert1','taller/taller_alert'])assert.ok(runtime.includes(`"${s}.wav"`),s);
+ assert.ok(!/laugh/.test(runtime.replace(/instead of the laugh/g,'')));   // Katz: the laugh "is a joke"; enemy calls slowed and deepened instead
+ assert.ok(runtime.includes('int voicePitchLow=60,voicePitchHigh=76,voiceEchoLower=14;')&&runtime.includes('constexpr int DownpourVoicesLoaded=6;'));
+ // PrecacheSound (engine 1) only in the world spawn (thunder; rain beds; the six monster calls W_Precache does not load).
+ assert.equal((runtime.match(/eng<int\(__cdecl\*\)\(const char\*\)>\(1\)/g)||[]).length,3);
+ assert.ok(runtime.includes('for(int i=DownpourVoicesLoaded;i<12;++i)eng<int(__cdecl*)(const char*)>(1)(DownpourVoices[i]);'));
+ assert.ok(runtime.includes('const char* const DownpourShape="models/slower3.mdl";'));   // W_Precache: monster_slower3
+ assert.ok(runtime.includes('downpour_strikes(now,calm);downpour_cuts(now);downpour_haunt(now,calm);'));
+ // The game's own fades are watched: no screen flash over a story blackout.
+ assert.ok(adapter.includes('message_begin(int dest,int type,const float* origin,Edict* e){downpour_fade_begin(dest,type,e);')&&adapter.includes('write_short(int value){downpour_fade_short(value);'));
+});
+
+test('phase 3, enemies and the balance: the game\'s own darkening, the shared kept list, restored monsters, drops',()=>{
+ const qol2=read('native/rc4/qol2-runtime.hpp');
+ assert.ok(qol2.includes('void scale_restored(Edict* e){if(live(e))scaledMonsters[e]=serial(e);downpour_restored(e);}'));
+ assert.ok(qol2.includes('  if(scale_kept(e))continue;'));   // sc_scale and DownPour leave the same monsters alone
+ assert.ok(runtime.includes('int darkFx=33;float health=1.25f,healthSolo=1.1f,healthCap=2.3f,speed=1.1f'));
+ assert.ok(runtime.includes('if(load<int>(v,0x160)==0)store(v,0x160,t.darkFx);'));   // only a monster with no render effect of its own
+ assert.ok(runtime.includes('cls="weapon_syringe"')&&runtime.includes('for(const auto& b:AmmoBoxes)'));
+ assert.ok(runtime.includes('downpour_haunt(now,calm);downpour_monsters(now,calm);'));
+ assert.ok(!/\.mdl"/.test(runtime.replaceAll('models/slower3.mdl','')));   // no model copies: nothing every player would need to have
+});
+
+test('v0.10.10 package: DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
+ assert.ok(readMe('v0.10.10').includes('pop-ups and DownPour (from the next map: a storm with rain and')&&linuxReadMe('v0.10.10').includes('v0.10.10 sc_downpour (off;'));
+ assert.ok(read('docs/V01010_RELEASE.md').includes('## 3. DownPour (host option sc_downpour)')&&read('docs/V01010_START.md').includes('DownPour (v0.10.10'));
+ assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
+ const pack=read('scripts/package-state-rc4.mjs');
+ assert.ok(pack.includes("v01010=args[6]==='v01010',v0109=args[6]==='v0109'||v01010,")&&pack.includes("id:'v0.10.10',version:'v0.10.10',parentCatalog:V0109_PARENT"));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.10.10 developed by'));
+});
+
+test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
+ const r=audit([process.env.COF_SERVED_MAPS]);
+ assert.equal(r.maps,194);
+ const table=[...runtime.matchAll(/^ \{"(s4_[a-z0-9_]+)",(\d+)\},$/gm)].map(m=>({map:m[1],flags:Number(m[2])}));
+ assert.deepEqual(table,r.storm);
+ const n=f=>table.filter(m=>m.flags&f).length;
+ assert.deepEqual([table.length,n(1),n(2),n(4),n(8),table.filter(m=>(m.flags&3)===1).length],[126,116,25,30,14,98]);
+ assert.ok(table.every(m=>!(m.flags&1)||!UNDERGROUND.test(m.map)));
+ const flags=Object.fromEntries(table.map(m=>[m.map,m.flags]));
+ assert.deepEqual([flags.s4_start,flags.s4_start2,flags.s4_lake_e0,flags.s4_park_e0,flags.s4_asylum1_e0,flags.s4_hamn_e0],[1,1,3,5,11,1]);   // s4_start2 and the harbour: named rain_modify only
+});
+
+test('the rain for each player: the game\'s own message, from the sky over him or by his window, never into a room',()=>{
+ // Katz (first v0.10.10 build): no rain to see on s4_start; one height for the whole map was rock over the start area.
+ assert.ok(!/\bNoRain\b/.test(runtime)&&runtime.includes('void downpour_rain_scan(Edict* e,DownpourPlayer& s){')&&runtime.includes('float downpour_rain_pick(const std::array<float,3>& at,const std::vector<float>& heights,Edict* skip,float& height){'));
+ // Katz (second build): rain in some spots only. Most maps' sky is about 8 units thick under the solid shell, so the
+ // heights tried are 4 units into it (every 24 while it is sky) and the open air under it (every 32 down).
+ assert.ok(runtime.includes('for(float h=bottom+4.f;heights.size()<8&&h<4090.f&&downpour_contents({column[0],column[1],h})==-6;h+=24.f)heights.push_back(h);'));
+ assert.ok(runtime.includes('rainMinDistance=150.f,rainMargin=100.f,rainStep=160.f,rainDown=32.f,rainLowest=96.f,rainRescan=96.f')&&runtime.includes('s.rainReach=reach;s.scanAt=eye;s.scanned=true;s.scannedOutdoors=s.outdoors;'));
+ assert.ok(runtime.includes('eng<void(__cdecl*)(int)>(50)(downpour.snow?1:0);eng<void(__cdecl*)(float)>(53)(height);'));   // the map's snow stays snow
+ assert.ok(runtime.includes('d.ourRain=d.storm&&!(d.flags&MapOwnWeather)'));   // a map whose own weather falls in co-op keeps it
+ assert.ok(runtime.includes('downpour_screen_flash(p,s.outdoors?t.fadeOutdoors:t.fadeNear);')&&runtime.includes('{"rendercolor","170 185 235"}'));
+ assert.ok(runtime.includes('if(!engine[29])return;   // thunder on every map'));   // Katz: the sounds stopped at a map change
+});
+
+test('dark endings: the adapter, both installers and the package name the same ten day maps and the lighting step',()=>{
+ // Katz: "on the ending maps ... no day maps but rather turn them into rainy thundery and dark maps".
+ const names=[...runtime.matchAll(/constexpr const char\* DownpourDarkMaps\[10\]=\{([^}]*)\}/g)][0][1].match(/"([^"]+)"/g).map(s=>s.slice(1,-1));
+ assert.deepEqual(names,DARK_ENDINGS);
+ const adapter=read('native/rc4/adapter.cpp');
+ assert.ok(adapter.includes('const char* map_name(){return globals?downpour_base_name(string_at(load<int>(globals,0x0c))):"";}'));
+ assert.ok(adapter.includes('std::string routed=downpour_route(map);')&&adapter.includes('if(downpour_drop_spawn(e))return -1;'));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('return s+"map "+downpour_route(map.c_str())+"\\n";'));
+ assert.ok(read('scripts/install-story-package.ps1').includes('if ($null -ne $Plan.lighting) { Set-DarkLighting $output $Bytes $Plan.lighting }'));
+ assert.ok(read('linux/coop-linux.py').includes("    if plan.get('lighting') is not None:\n        dark_lighting(out, data, plan['lighting'])"));
+ assert.ok(read('scripts/package-state-rc4.mjs').includes("const {plan}=darkPlan(JSON.parse(base.encoded),fs.readFileSync(path.join(build,name+'.bsp')))"));
+ assert.deepEqual(DARK_SCALE,[87,95,118]);
+});
+
+test('dark endings: the lightmap blocks tile each map, the bump light directions are kept',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
+ for(const name of DARK_ENDINGS){
+  const bytes=fs.readFileSync(process.env.COF_SERVED_MAPS+'/'+name+'.bsp'),r=lightingRanges(bytes);
+  assert.ok(r.ranges.length>1000&&r.kept>1000,name);
+  const {plan,bytes:dark}=darkPlan({map:name,outputSha256:'x',fileBytes:0},bytes);
+  assert.equal(plan.map,name+'_dp');assert.equal(dark.length,bytes.length);
+  const [start,length]=r.ranges[0];assert.equal(dark[start],(bytes[start]*87)>>8);
+  const inside=new Uint8Array(bytes.length);for(const [s,l] of r.ranges)inside.fill(1,s,s+l);
+  let outside=0;for(let i=0;i<bytes.length;i++)if(dark[i]!==bytes[i]&&!inside[i])++outside;
+  assert.equal(outside,0,name);   // nothing outside the colour lightmaps changes
+ }
+});

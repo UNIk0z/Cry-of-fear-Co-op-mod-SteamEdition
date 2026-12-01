@@ -13,10 +13,11 @@ cvar_t norespawnCvar{const_cast<char*>("sc_norespawn"),const_cast<char*>("0"),0,
 cvar_t noteleportsCvar{const_cast<char*>("sc_noteleports"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.10.2
 cvar_t doorwaitCvar{const_cast<char*>("sc_doorwait"),const_cast<char*>("1"),0,1.f,nullptr};   // v0.10.3, on by default
 cvar_t loseitemsCvar{const_cast<char*>("sc_loseitems"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.10.9
+cvar_t downpourCvar{const_cast<char*>("sc_downpour"),const_cast<char*>("0"),0,0.f,nullptr};   // DownPour (downpour-runtime.hpp), read at each map start
 // Each player's own game (storycoop_comfort.cfg, SETTINGS in the launcher); sent to the host with sc_mdl.
 cvar_t noirCvar{const_cast<char*>("sc_noir"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t colourCvar{const_cast<char*>("sc_color"),const_cast<char*>("0"),0,0.f,nullptr};
-void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
+void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&downpourCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
 float cvar_value(const char* name){return engine[57]?eng<float(__cdecl*)(const char*)>(57)(name):0.f;}
 struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1,loseitems=0;float next=-1;} hostOptions;
 void host_options_frame(){
@@ -125,16 +126,23 @@ int party_size(){int n=0;for(auto e:connected_players())if(live(e))++n;return n<
 float scale_factor(int players){return 1.f+0.35f*static_cast<float>((players<1?1:players>4?4:players)-1);}
 // Review 2026-11-06: a map state or a save brings monsters back with the health they had (scaled once
 // already); state_activate marks them so a revisit or a load does not scale them again.
-void scale_restored(Edict* e){if(live(e))scaledMonsters[e]=serial(e);}
+void downpour_restored(Edict* e);   // downpour-runtime.hpp (phase 3): its health buff is not given twice either
+void scale_restored(Edict* e){if(live(e))scaledMonsters[e]=serial(e);downpour_restored(e);}
+void scale_read_bars(){if(scaleBarsRead)return;scaleBarsRead=true;Edict* b=nullptr;for(int n=0;n<8;++n){b=find_next(b,"classname","cof_bosshealthbar");if(!b)break;if(auto bv=vars(b)){const char* t=string_at(load<int>(bv,0x1d8));if(t&&*t)scaleBarTargets.insert(t);}}}
+// Monsters that keep their own health (and, in DownPour, their look and speed): bosses, boss bar targets, the
+// hunted Simon, monster_generic (scene actors, fight counters) and anything not monster_*.
+bool scale_kept(Edict* e){
+ scale_read_bars();const char* cls=classname(e);
+ return std::strncmp(cls,"monster_",8)||!std::strcmp(cls,"monster_booksimonsledgehammer")||!std::strcmp(cls,"monster_generic")||scaleBarTargets.count(targetname(e))||std::any_of(std::begin(BossClasses),std::end(BossClasses),[&](const char* b){return !std::strcmp(cls,b);});
+}
 void scale_frame(){
  if(!hostOptions.scale||!scoped()||!globals||!engine[72])return;const float now=load<float>(globals,0);if(now<scaleNext&&scaleNext-now<2.f)return;scaleNext=now+0.5f;
  const int players=party_size();const float f=scale_factor(players);if(f<=1.f)return;int count=0;
- if(!scaleBarsRead){scaleBarsRead=true;Edict* b=nullptr;for(int n=0;n<8;++n){b=find_next(b,"classname","cof_bosshealthbar");if(!b)break;if(auto bv=vars(b)){const char* t=string_at(load<int>(bv,0x1d8));if(t&&*t)scaleBarTargets.insert(t);}}}
  const int max=load<int>(globals,0x94);
  for(int i=load<int>(globals,0x90)+1;i<max;++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);auto v=vars(e);if(!v)continue;
   if(!(load<unsigned>(v,0x1a8)&0x20u)||load<float>(v,0x164)<=0||load<float>(v,0x170)==0.f||load<int>(v,0x174)!=0)continue;   // FL_MONSTER, alive, takes damage
   auto& seen=scaledMonsters[e];if(seen==serial(e))continue;seen=serial(e);
-  const char* cls=classname(e);if(std::strncmp(cls,"monster_",8)||!std::strcmp(cls,"monster_booksimonsledgehammer")||!std::strcmp(cls,"monster_generic")||scaleBarTargets.count(targetname(e))||std::any_of(std::begin(BossClasses),std::end(BossClasses),[&](const char* b){return !std::strcmp(cls,b);}))continue;
+  if(scale_kept(e))continue;
   store(v,0x164,load<float>(v,0x164)*f);if(load<float>(v,0x1b4)>0)store(v,0x1b4,load<float>(v,0x1b4)*f);++count;
  }
  if(count&&scaleLogged!=players){scaleLogged=players;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health x%.2f for %d players (%d monster(s) so far)\n",f,players,count);log(line);}
@@ -247,13 +255,15 @@ void noir_frame(Edict* e){
 }
 
 // --- Message hooks (adapter.cpp message_begin / write_byte / write_string) ----------------
-struct Qol2Wire {int kind=0;Edict* to=nullptr;int strings=0;} qol2Wire;   // 1 BlackWhite to a noir player, 2 Chapter, 3 Credits
+int downpour_grey(Edict* e);   // downpour-runtime.hpp
+struct Qol2Wire {int kind=0;Edict* to=nullptr;int strings=0;} qol2Wire;   // 1 BlackWhite to a noir player, 2 Chapter, 3 Credits, 4 BlackWhite under DownPour
 void qol2_wire_begin(int dest,int type,Edict* e){
  qol2Wire={};if(blackWhiteMessage>0&&type==blackWhiteMessage&&dest==1&&noir_for(e))qol2Wire.kind=1;
+ else if(blackWhiteMessage>0&&type==blackWhiteMessage&&downpour_grey(dest==1?e:nullptr)>0)qol2Wire.kind=4;   // to one player or to all
  else if(chapterMessage>0&&type==chapterMessage&&(dest==1||dest==2))qol2Wire.kind=2;else if(creditsMessage>0&&type==creditsMessage)qol2Wire.kind=3;
  qol2Wire.to=e;if(qol2Wire.kind==3)run_timer_credits();
 }
-int qol2_wire_byte(int value){return qol2Wire.kind==1?255:value;}
+int qol2_wire_byte(int value){return qol2Wire.kind==1?255:qol2Wire.kind==4?(std::max)(value,downpour_grey(qol2Wire.to)):value;}
 void qol2_wire_string(const char* s){if(qol2Wire.kind==2&&qol2Wire.strings++==0)run_timer_title(s);}
 
 // --- #10 / #30 Teammate outline in each player's colour ---------------------------------------

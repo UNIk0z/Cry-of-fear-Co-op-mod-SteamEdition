@@ -329,6 +329,13 @@ void checkpoint_save(Edict* actor){
   if(e!=actor&&(camera_view(e)||spawn_boxed(e)))p.hasPose=false;
   ++clients;auto it=std::find_if(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==p.identity;});if(it==next.end())next.push_back(p);else *it=p;
  }
+ // v0.10.10 (review): the bank keeps a record for everyone who left, so a fifth identity in one session (one player
+ // left, another joined) refused this save and every later save and autosave. A save holds four records: those of
+ // players who are not here now go first, the oldest first. Every connected player keeps his (a busy partner's too).
+ std::set<std::string> here=connected;for(auto q:connected_players()){const auto id=player_identity(q);if(!id.empty())here.insert(id);}
+ for(auto it=next.begin();next.size()>4&&it!=next.end();){
+  if(here.count(it->identity)){++it;continue;}
+  char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP] SAVE drops the record of a player who left (%u records, a save holds 4)\n",static_cast<unsigned>(next.size()));log(line);it=next.erase(it);}
  if((legacy&&clients>2)||clients>4||next.size()>4){checkpoint_notice(actor,"[STORYCOOP] Save refused: too many active players for the safe landings, or more than four retained identity records.\n");return;}
  // Retained records of players who are not connected now carry a pose from
  // another map (or none): they land beside the player who committed the save.
@@ -470,7 +477,14 @@ void checkpoint_player_frame(Edict* e){
  restoredPlayers[e]=serial(e);
  const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
  if(restore_player(e,*it)){restore(e,true);if(!loadedCheckpoint.music.empty())door_music(loadedCheckpoint.music.c_str(),loadedCheckpoint.musicLoop,0.f);SavedPlayer now;if(capture_player(e,now))checkpoint_summary("restored",index,now);checkpoint_notice(e,"[STORYCOOP] Player checkpoint restored and inventory read back. Verify gameplay/HUD/visibility.\n");}
- else {playerRestoreFailed=true;const std::string text="[STORYCOOP] Player RESTORE FAILED ("+checkpointFailure+"); other players continue; saving stays blocked so the checkpoint is not overwritten.\n";checkpoint_notice(e,text.c_str());}
+ else {playerRestoreFailed=true;const std::string text="[STORYCOOP] Player RESTORE FAILED ("+checkpointFailure+"); other players continue; saving stays blocked on this map so the checkpoint is not overwritten.\n";checkpoint_notice(e,text.c_str());}
+}
+// End of a map (ServerDeactivate). v0.10.10 (review): one failed player restore used to block every save for the
+// rest of the session, on every later map and every autosave too. It now holds on the map where it failed only:
+// what the next map carries is the game as it goes on, and a save there goes to the slot the host picks.
+void checkpoint_map_changed(){
+ loadingCheckpoint=false;restoredPlayers.clear();
+ if(playerRestoreFailed){playerRestoreFailed=false;log("[STORYCOOP] Saving allowed again: the map where a player restore failed is left\n");}
 }
 // --- Save slot choice (coop-fixes-012, user request) ---------------------------
 // A tape recorder no longer saves at once: the player who used it sees the

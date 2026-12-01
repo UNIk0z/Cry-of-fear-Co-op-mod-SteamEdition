@@ -124,3 +124,42 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 88. Any black box you still end up in: note the map, what happened just before (death, cutscene, join, load, door) and send the host log. K should get you out.
 89. Three or four players: the third (and fourth) joins while the others are in a cutscene (the prologue title, a chapter opening). He loads in without a crash and sees the cutscene once his game is in (host log `CAMERA join player=3 gets the running scene camera`).
 90. Three or four players on Chapter 1 (s4_start) and the prologue: players 3 and 4 start next to the others, not in a dark room (`SPAWN player=3: s4_start has no cof_coop_spawn3; moved beside cof_coop_spawn1`).
+
+## v0.10.10 (docs/V01010_RELEASE.md)
+
+91. Joiner: shoot moving crawlers and other monsters that walk or run at you (aim at the body as you see it). Hits should count as often as they do for the host. Host log: `UNLAG player=2 ping=...ms: N monster(s) put where his game drew them` once per map. Note the ping in that line if hits still miss.
+92. Host: the same with moving monsters. Hits should count at least as well as in v0.10.9. If anything feels worse, type `sv_unlag 0` in the host console, try again, and say which felt better.
+93. Melee (the switchblade, the hammer) on a moving monster from the joiner's PC: the swing lands where you see the monster.
+94. A monster killed by the joiner falls where it was on the host's screen as well; nothing jumps, slides or ends up in a wall after the shot.
+95. Saves after a player left: four players, one leaves, another person joins, then save at a tape recorder. The save works (host log `SAVE drops the record of a player who left` if it was needed). The map-arrival autosaves go on working too (`AUTOSAVE map arrival ... saved`).
+
+## DownPour phase 1 (docs/DOWNPOUR_DESIGN.md; branch claude/downpour)
+
+96. DownPour off (default): play a forest or village map. No new rain, fog or thunder; host log has no `DOWNPOUR` line.
+97. Turn on "DownPour: storm, haunting, meaner monsters (from the next map)" in the Create Server window (or `sc_downpour 1`). New game, first map (s4_start): rain falls around you outside, never inside; black fog closes in over a few minutes; thunder now and then, each with a bright flicker and a short white flash on screen. Host log: `DOWNPOUR on s4_start: storm on (4 lights), rain on where each player is`.
+98. Walk inside: the rain sound gets quieter, thunder is lower; by a window or an open door you still see rain outside and the flicker lights the room. Walk out: back to normal.
+99. Get hurt below 35 health or go down: host log `DOWNPOUR eases off`; the fog pulls back and strikes get rare for about a minute. Read a note or watch a scene: no thunder during it.
+100. Change map several times (s4_start, s4_start2, the basement): thunder and the rain sound go on after every change (quieter underground). On s4_start2 rain falls too. On s4_park and s4_city it snows (their own weather is snow). Say if anything feels too dark to play.
+
+## DownPour phase 2, the haunting (same branch)
+
+101. DownPour on, stay on one map a few minutes away from monsters: now and then footsteps come up behind you, a monster's call far behind you, slow and deep with a lower echo after it (it can be any monster of the game, not only the ones on that map), or a phone rings behind you. Host log `DOWNPOUR haunt: ...`. Say if one sound is silly rather than scary.
+102. Start a haunt, then let a monster come close: the sounds stop (`DOWNPOUR haunt stopped`). With a monster near or chasing you, no haunts at all.
+103. Outdoors near the storm peak (fog thick, strikes close together): sometimes a figure stands ahead of you for the length of the flash, then is gone. It cannot be shot or touched. Host log `DOWNPOUR a shape in the flash`. Say if it is too hard to see.
+104. Maglite on at a close strike (loud thunder right after the flash): the light flickers and comes back; switch it off during the flicker: it stays off. Outdoors the view shakes a little. No flicker with a monster near.
+105. Scenes, notes, codes and bosses: no haunts. Going down: no haunts until the storm eases back up.
+
+## DownPour phase 3, enemies and the balance (same branch)
+
+106. DownPour on: ordinary monsters look darker, a bit charred; bosses look as before. Host log `DOWNPOUR monsters: health x1.25, darker (render effect 33)`. Say if they are too dark to see in the fog.
+107. Fight a slower with the Glock: it takes a few more shots than with DownPour off, and walks a little faster while it chases you. Say if it feels unfair.
+108. Kill monsters while holding a gun: now and then an ammo box for that gun drops where one fell (`DOWNPOUR ammo_glock dropped by ...`). Pick it up with E.
+109. Get under 50 health (or go down so the log says `eases off`), then kill a monster: sometimes a syringe drops instead. Pick it up and use it.
+110. Turn on monster scaling too (sc_scale) with 3-4 players: monsters are tougher but not endless; boss fights unchanged.
+
+## DownPour after the fourth build
+
+111. DownPour on: walk around s4_start, the church yard of the asylum and the village. It rains wherever you stand outdoors, also next to buildings and under a tall church; never inside a room. Say where it stops.
+112. Maps with birds or crickets (the lake, the village, the parks): none to hear with DownPour on; with it off they are back.
+113. The picture is slightly grey all the time, also after a cutscene that goes black and white and back. With Noir on, full black and white as before.
+114. Play to an ending (or load a save just before one): the ending's daytime village is dark, a little blue, with a black sky, rain and lightning. Host log `DOWNPOUR s4_ending..: its dark copy s4_ending.._dp`. With DownPour off the ending is daytime as before.

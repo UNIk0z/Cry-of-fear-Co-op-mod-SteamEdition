@@ -178,10 +178,32 @@ def patched_bsp(data, plan):
                 struct.pack_into('<f', out, at + 12 + k * 4, hi)
                 struct.pack_into('<f', out, at + 24 + k * 4, 0.0)
         struct.pack_into('<ii', out, 116, new_model_offset, new_model_length)
+    if plan.get('lighting') is not None:
+        dark_lighting(out, data, plan['lighting'])
     out = bytes(out)
     if sha(out) != plan['outputSha256'] or len(out) != plan['fileBytes']:
         raise Stop('Generated BSP SHA256/size mismatch. Nothing installed.')
     return out
+
+
+def dark_lighting(out, source, lighting):
+    # v0.10.10 DownPour: a dark copy of a day ending dims its lightmaps (ranges of the original lighting lump, an RGB
+    # scale out of 256; scripts/dark-endings.mjs), as install-story-package.ps1 Set-DarkLighting.
+    start, length = struct.unpack_from('<ii', source, 68)
+    scale, ranges = lighting.get('scale'), lighting.get('ranges')
+    if not isinstance(scale, list) or len(scale) != 3 or any(not isinstance(s, int) or s < 0 or s > 256 for s in scale) \
+            or not isinstance(ranges, list) or not ranges or start < 124 or length < 0 or start + length > len(out):
+        raise Stop('Invalid lighting plan. Nothing installed.')
+    tables = [bytes((v * s) >> 8 for v in range(256)) for s in scale]
+    for pair in ranges:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise Stop('Invalid lighting plan. Nothing installed.')
+        at, n = pair
+        if not isinstance(at, int) or not isinstance(n, int) or n <= 0 or n % 3 or at < start or (at - start) % 3 or at + n > start + length:
+            raise Stop('Invalid lighting plan. Nothing installed.')
+        segment = bytes(out[at:at + n])
+        for c in range(3):
+            out[at + c:at + n:3] = segment[c::3].translate(tables[c])
 
 
 def xor_delta(original, delta):
@@ -431,14 +453,22 @@ def install_package(game, catalog, verify_only=False, progress=None):
             raise Stop('Invalid extra file catalog.')
         path = find(game, target)
         present = os.path.isfile(path)
-        setup_replace = False
+        setup_replace = root_stale = False
         if extra.get('mutable') and target == 'sc_setup.scr':
             # v0.9: an older one without the revive options is replaced once, like v0.7's Unlock extras (v0.10.3: the door wait).
             text = read(path).decode('latin-1') if present else ''
-            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text
+            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text and 'sc_downpour' in text and 'sc_noteleports' in text
             setup_replace = present and not keep
+            # v0.10.10: the window writes its copy in the game's root folder and reads that one first; an outdated
+            # root copy hid every option added since. It gets the same file, the old one kept as .storycoop-old.
+            root_setup = find(os.path.dirname(os.path.normpath(game)), 'sc_setup.scr')
+            root_text = read(root_setup).decode('latin-1') if os.path.isfile(root_setup) else None
+            root_stale = root_text is not None and not all(o in root_text for o in ('sc_extras', 'sv_coopcprtime', 'sc_hunted', 'sc_doorwait', 'sc_loseitems', 'sc_downpour', 'sc_noteleports'))
             if keep:
                 prepared.append(dict(path=path, exists=True))
+                if root_stale:
+                    kept = read(path)
+                    prepared.append(dict(path=root_setup, exists=False, data=kept, size=len(kept), keep=root_setup + '.storycoop-old'))
                 continue
         elif extra.get('mutable'):
             # v0.9: the host's storycoop_server.cfg and each player's storycoop_comfort.cfg are theirs once there.
@@ -535,6 +565,8 @@ def install_package(game, catalog, verify_only=False, progress=None):
         if sha(data) != extra['sha256'] or len(data) != extra['fileBytes']:
             raise Stop('Changed extra artifact. Nothing installed.')
         item = dict(path=path, exists=False, data=data, size=len(data))
+        if target == 'sc_setup.scr' and root_stale:
+            prepared.append(dict(path=root_setup, exists=False, data=data, size=len(data), keep=root_setup + '.storycoop-old'))
         if setup_replace:
             item['keep'] = path + '.storycoop-old'
         prepared.append(item)

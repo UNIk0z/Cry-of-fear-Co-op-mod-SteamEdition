@@ -4,6 +4,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "adapter.cpp"
 #include <cassert>
+#include <fstream>
 #include <map>
 namespace rc4 {struct Edict {std::array<unsigned char,0x400> data{};};}
 using namespace rc4;
@@ -40,7 +41,11 @@ int precache_(const char* s){precached.emplace_back(s);return static_cast<int>(p
 void sound_(Edict* e,int channel,const char* s,float,float,int,int){sounds.push_back(std::to_string(index(e))+":"+std::to_string(channel)+":"+s);}
 std::int32_t random_(std::int32_t low,std::int32_t){return low;}
 char* info_buffer(Edict* e){return reinterpret_cast<char*>(e);}
-char* info_value(char* buffer,char* key){static std::string out;out=std::strcmp(key,"name")?"":index(reinterpret_cast<Edict*>(buffer))==1?"Katz":"Bob";return const_cast<char*>(out.c_str());}
+std::string clLc;   // v0.10.10: the joiner's cl_lc
+char* info_value(char* buffer,char* key){static std::string out;out=!std::strcmp(key,"cl_lc")?clLc:std::strcmp(key,"name")?"":index(reinterpret_cast<Edict*>(buffer))==1?"Katz":"Bob";return const_cast<char*>(out.c_str());}
+int fakePing=0,originSets=0;float drawnX=-1;
+void stats_(const Edict*,int* ping,int* loss){*ping=fakePing;*loss=0;}
+void origin_(Edict* e,const float* o){for(int k=0;k<3;++k)store(ev(e),8+k*4,o[k]);++originSets;}
 void begin_(int dest,int type,const float*,Edict* e){building={};building.dest=dest;building.type=type;building.to=e;}
 void byte_(int v){building.bytes.push_back(v);}
 void coord_(float v){building.coords.push_back(v);}
@@ -466,6 +471,38 @@ int main(int argc,char** argv_){
   hull();store(ev(m),0x1a8,0x28u);monster_abs_box(m);assert(std::fabs(load<float>(ev(m),0xc8)+17.f)<0.01f);                   // a player: never
   engine[74]=before;store(m,0,1);}
 
+ // --- v0.10.10: monster lag compensation. During a player's PostThink, while he attacked in the last 1.5 s, a living
+ //     monster stands where his game drew it (between its last two thinks, by his clock: now minus his ping), then goes back.
+ {void* originBefore=engine[28];void* postBefore=original[24];engine[28]=reinterpret_cast<void*>(&origin_);engine[139]=reinterpret_cast<void*>(&stats_);
+  cvars["sv_unlag"]=1.f;cvars["sv_maxunlag"]=0.5f;clLc="1";lag_reset();player(2,0,0);Edict* joiner=&entities[2];
+  auto m=monster(22,"monster_crawler",50.f);store(ev(m),0x10c,3);
+  auto think=[&](float t,float x,int seq,float yaw){now(t);store(ev(m),8,x);store(ev(m),12,500.f);store(ev(m),16,36.f);store(ev(m),0x54,yaw);store(ev(m),0x12c,seq);store(ev(m),0x134,t*10.f);store(ev(m),0x138,t);};
+  auto x=[&](){return load<float>(ev(m),8);};auto seq=[&](){return load<int>(ev(m),0x12c);};auto yaw=[&](){return load<float>(ev(m),0x54);};
+  think(10.0f,0.f,1,350.f);lag_record_frame();think(10.1f,20.f,2,10.f);lag_record_frame();think(10.2f,40.f,3,30.f);lag_record_frame();
+  now(10.25f);fakePing=100;
+  assert(!lag_rewind(joiner)&&x()==40.f);                                                                             // no attack: nothing moves
+  std::array<unsigned char,56> cmd{};store(cmd.data(),30,static_cast<std::uint16_t>(1));lag_command(joiner,cmd.data());   // IN_ATTACK
+  // His game, 100 ms behind, drew it halfway from the think at 10.0 to the one at 10.1, turned the short way (350 -> 10).
+  lines.clear();assert(lag_rewind(joiner)&&std::fabs(x()-10.f)<0.01f&&seq()==2&&std::fabs(yaw()-360.f)<0.01f&&logged("UNLAG player=2 ping=100ms: 1 monster(s)"));
+  lag_restore();assert(x()==40.f&&seq()==3&&yaw()==30.f&&std::fabs(load<float>(ev(m),0x134)-102.f)<0.01f);
+  lines.clear();assert(lag_rewind(joiner)&&!logged("UNLAG"));lag_restore();                                         // logged once per player and map
+  fakePing=0;assert(lag_rewind(joiner)&&std::fabs(x()-30.f)<0.01f);lag_restore();                                     // no ping (the host): half a think back
+  think(10.3f,60.f,4,30.f);now(10.32f);assert(lag_rewind(joiner)&&std::fabs(x()-44.f)<0.01f);lag_restore();assert(x()==60.f);   // a think since StartFrame counts
+  // The shot kills it: its new sequence stays, its place goes back.
+  fakePing=100;now(10.35f);assert(lag_rewind(joiner)&&std::fabs(x()-30.f)<0.01f);store(ev(m),0x12c,9);store(ev(m),0x174,1);lag_restore();
+  assert(x()==60.f&&seq()==9);store(ev(m),0x174,0);store(ev(m),0x12c,4);
+  store(ev(m),0x174,2);assert(!lag_rewind(joiner)&&x()==60.f);store(ev(m),0x174,0);                                   // a dead one: never
+  cvars["sv_unlag"]=0.f;assert(!lag_rewind(joiner));cvars["sv_unlag"]=1.f;                                            // sv_unlag 0: off
+  clLc="0";assert(!lag_rewind(joiner));clLc="1";                                                                      // cl_lc 0: off for him
+  fakePing=400;cvars["sv_maxunlag"]=0.05f;assert(lag_rewind(joiner)&&std::fabs(x()-40.f)<0.01f);lag_restore();cvars["sv_maxunlag"]=0.5f;   // 400 ms capped at 50: at the think of 10.3, drawn from 40
+  // Through PlayerPostThink: the game's PostThink (where CoF fires) sees the drawn place; afterwards it is back.
+  struct Post{static void __cdecl think(Edict*){drawnX=load<float>(ev(&entities[22]),8);}};original[24]=reinterpret_cast<void*>(&Post::think);
+  fakePing=100;drawnX=-1;postthink(joiner);assert(std::fabs(drawnX-30.f)<0.01f&&x()==60.f);
+  now(12.f);drawnX=-1;postthink(joiner);assert(drawnX==60.f);                                                         // 1.5 s after his last attack: off
+  // A teleport between two thinks is not slid.
+  lag_command(joiner,cmd.data());think(12.1f,2000.f,4,30.f);now(12.15f);fakePing=0;assert(!lag_rewind(joiner)&&x()==2000.f);
+  original[24]=postBefore;engine[28]=originBefore;engine[139]=nullptr;store(m,0,1);lag_reset();cvars.erase("sv_unlag");cvars.erase("sv_maxunlag");clLc.clear();}
+
  // --- v0.10.9 (Katz): sc_loseitems (off by default): respawn unlocks after 60 s and the items are lost; off, 30 s and kept.
  //     A respawned player goes beside the nearest free partner, a revived one stays where he got up. A player in a
  //     spawn room whose one-shot trigger is gone goes beside a free partner after 2 s, else through the room's teleport.
@@ -524,6 +561,244 @@ int main(int argc,char** argv_){
    for(auto x:{start,s1,s2,p3})store(x,0,1);camera_reset();}
   store(tele,0,1);store(globals,0x0c,mapBefore);coop_map_changed();fallBacks.clear();qol2_map_changed();cvars["sc_loseitems"]=0;hostOptions.next=-1;host_options_frame();}
 
+
+ // --- DownPour phase 1 (Katz 2026-12-01; downpour-runtime.hpp): host option sc_downpour, read at the map start. A test
+ // world: the sky from z 1000 up; a roof at z 300 over x < -100. Upward traces stop at either. When asked, a tall
+ // hall at 400 <= x <= 600 reaches up into the sky's height: open to z 1200, its roof to 1232, sky above. And, when
+ // asked, a sky only 8 units thick (most maps: the map's solid shell right above it).
+ {using LineFn=void(*)(const float*,const float*,int,Edict*,Trace*);using ContentsFn=int(*)(const float*);static bool downpourWall=false,downpourHall=false,downpourThinSky=false;
+  LineFn up=[](const float* a,const float* b,int,Edict*,Trace* t){*t={};t->fraction=1;for(int k=0;k<3;++k)t->end[k]=b[k];
+   if(b[2]>a[2]){const bool hall=downpourHall&&a[0]>=400.f&&a[0]<=600.f&&a[2]<1200.f;const float roof=hall?1200.f:a[0]<-100.f&&a[2]<300.f?300.f:1000.f;if(b[2]>roof){t->fraction=(roof-a[2])/(b[2]-a[2]);t->end[2]=roof;}}
+   if(b[2]<a[2]&&b[2]<0.f){t->fraction=a[2]/(a[2]-b[2]);t->end[2]=0.f;}   // phase 2: the ground at z 0
+   if(downpourWall&&b[2]==a[2]&&a[0]>-150.f&&b[0]<-150.f){t->fraction=(a[0]+150.f)/(a[0]-b[0]);t->end[0]=-150.f;}};   // and a wall at x -150 when asked
+  ContentsFn sky=[](const float* p){if(downpourHall&&p[0]>=400.f&&p[0]<=600.f)return p[2]<1200.f?-1:p[2]<1232.f?-2:-6;if(downpourThinSky&&p[2]>=1008.f)return -2;return p[2]>=1000.f?-6:-1;};
+  void* lineBefore=engine[31];void* contentsBefore=engine[45];void* originBefore=engine[28];const int mapBefore=load<int>(globals,0x0c),fadeBefore=screenFadeMessage;
+  engine[31]=reinterpret_cast<void*>(up);engine[45]=reinterpret_cast<void*>(sky);engine[28]=reinterpret_cast<void*>(&origin_);
+  rainDataMessage=91;setFogMessage=92;screenFadeMessage=94;nextFree=40;
+  for(int i=40;i<48;++i)store(&entities[i],0,1);
+  player(1,0,0);player(2,-200,0);store(ev(p1),0x180,28.f);store(ev(p2),0x180,28.f);
+  auto fogs=[]{int n=0;for(const auto& s:sent)if(s.type==92)++n;return n;};
+  auto rains=[]{int n=0;for(const auto& s:sent)if(s.type==91)++n;return n;};
+  auto heard=[](const char* what){for(const auto& s:sounds)if(s.find(what)!=std::string::npos)return true;return false;};
+  // Off by default: nothing at all.
+  assert(cvars.count("sc_downpour")&&cvars["sc_downpour"]==0.f);
+  store(globals,0x0c,intern("s4_forest1_e0"));precached.clear();models.clear();sent.clear();sounds.clear();lines.clear();
+  downpour_world_spawned();now(1000.f);downpour_frame();assert(!downpour.on&&precached.empty()&&sent.empty()&&sounds.empty()&&nextFree==40);
+  // On, a map with sky (s4_forest1_e0): its sounds, six monster calls for the haunt and the flash sprite precached at world spawn.
+  cvars["sc_downpour"]=1;downpour_world_spawned();
+  assert(downpour.on&&downpour.storm&&downpour.ourRain&&!downpour.snow&&precached.size()==13&&precached.front()=="ambience/thunder1.wav"&&precached[7]=="faceless/faceless_alert10.wav"&&precached.back()=="taller/taller_alert.wav"&&(models==std::vector<std::string>{"sprites/null.spr","models/slower3.mdl"}));
+  // First frame: four flash lights made (the game's env_dynlight, as s4_start2's lightning), off; rain, fog and the rain bed sent.
+  now(1000.f);downpour_frame();
+  assert(nextFree==44&&logged("DOWNPOUR on s4_forest1_e0: storm on (4 lights), rain on where each player is, black fog on"));
+  for(int i=40;i<44;++i){auto l=&entities[i];assert(!std::strcmp(classname(l),"env_dynlight")&&helpers[l]["renderamt"]=="10000"&&helpers[l]["rendercolor"]=="170 185 235"&&helpers[l]["spawnflags"]=="1");}
+  // Player 1 outdoors: his drops start in the sky over him (z 1000 up; the highest of eight heights 24 apart). Player 2 under the roof: in the sky over
+  // the nearest column that sees it (x -72, 128 units away), so the rain falls outside; both out to 1000 units.
+  assert(downpour.players[p1].outdoors&&!downpour.players[p2].outdoors&&downpour.players[p2].outside&&downpour.players[p2].outsideAt[0]==-72.f);
+  assert(std::fabs(downpour.players[p1].skyBottom-1000.f)<1.5f&&std::fabs(downpour.players[p2].rainHeight-1172.f)<2.f&&downpour.players[p2].rainReach==1000.f);
+  {const Sent* r=last_type(91);assert(rains()==2&&r&&r->to==p2&&(r->bytes==std::vector<int>{800,0})&&r->coords.size()==6&&r->coords[0]==1000.f&&std::fabs(r->coords[1]-60.f)<0.01f&&std::fabs(r->coords[2])<0.01f&&r->coords[3]==20.f&&std::fabs(r->coords[5]-1172.f)<2.f);}
+  {const Sent* f=last_type(92);assert(fogs()==2&&f&&(f->bytes==std::vector<int>{0,0,0,0,150,2200}));}
+  assert(heard("1:6:ambience/rain_urban.wav")&&heard("2:6:ambience/raingarage.wav"));
+  sent.clear();sounds.clear();now(1001.f);downpour_frame();assert(sent.empty()&&sounds.empty());   // nothing new: nothing sent
+  now(1004.f);downpour_frame();assert(rains()==2);sent.clear();   // every 4 s again (the game sends its own at a spawn)
+  // A far strike after about half a gap: each light 400 units above its player's eye (z 64), player 2's above the column by his
+  // window; a screen flash, strong outdoors, faint by the window. A flicker: off at 0.1 s, on again at 0.17 s.
+  now(1023.f);downpour_frame();
+  for(int i:{40,41})assert(!(load<unsigned>(ev(&entities[i]),0x118)&0x80u)&&std::fabs(load<float>(ev(&entities[i]),16)-464.f)<0.01f);
+  assert(load<float>(ev(&entities[41]),8)==-72.f&&count_type(94)==2&&(last_type(94)->bytes==std::vector<int>{1433,0,0,200,215,255,30})&&last_type(94)->to==p2);
+  now(1023.15f);downpour_frame();assert(load<unsigned>(ev(&entities[40]),0x118)&0x80u);
+  now(1023.2f);downpour_frame();assert(!(load<unsigned>(ev(&entities[40]),0x118)&0x80u)&&count_type(94)==4);
+  now(1023.3f);downpour_frame();assert(load<unsigned>(ev(&entities[40]),0x118)&0x80u);
+  now(1023.9f);downpour_frame();assert(heard("1:6:ambience/thunder1.wav")&&heard("2:6:ambience/thunder1.wav")&&logged("DOWNPOUR far strike: ambience/thunder1.wav for 2 player(s)"));
+  // Calm while a player reads a note: no strike, the build-up waits.
+  readingDocs[p2]=serial(p2);sounds.clear();const float tension=downpour.tension;now(downpour.nextStrike+0.1f);downpour_frame();
+  assert(downpour.thunderAt<0&&downpour.flashes.empty()&&(load<unsigned>(ev(&entities[40]),0x118)&0x80u)&&downpour.tension==tension);readingDocs.clear();
+  // The peak: a close strike (two flashes, loud_thunder at once); the fog closes in and the rain grows.
+  downpour.tension=0.9f;downpour.phase=1;downpour.phaseEnd=load<float>(globals,0)+25.f;downpour.nextStrike=load<float>(globals,0);sent.clear();sounds.clear();
+  now(load<float>(globals,0)+0.05f);downpour_frame();assert(downpour.close&&downpour.flashes.size()==5);   // three flickers
+  {const Sent* f=last_type(92);const Sent* r=last_type(91);assert(f&&f->bytes.back()==1250&&r&&r->bytes[0]==2000);}
+  for(int i=0;i<5;++i){now(load<float>(globals,0)+0.1f);downpour_frame();}
+  assert(heard("1:6:ambience/loud_thunder.wav")&&logged("DOWNPOUR close strike")&&downpour.flashes.empty()&&(load<unsigned>(ev(&entities[40]),0x118)&0x80u));
+  // A player under 35 health: rest at once, capped for 45 s; the fog pulls back as the tension falls.
+  store(ev(p2),0x164,20.f);now(load<float>(globals,0)+0.1f);downpour_frame();assert(downpour.phase==2&&logged("DOWNPOUR eases off: a player is down or hurt"));
+  store(ev(p2),0x164,100.f);for(int i=0;i<40;++i){now(load<float>(globals,0)+0.5f);downpour_frame();}
+  assert(downpour.tension==downpourTuning.restLevel&&downpour.phase==2);
+  {const float eased=load<float>(globals,0);now(eased+60.f);downpour_frame();now(eased+60.5f);downpour_frame();assert(downpour.phase==0);}   // rest held, then build-up again
+  // A HUD reset (respawn): rain and fog again, the bed restarted.
+  sent.clear();sounds.clear();downpour_hud_reset(p1);now(load<float>(globals,0)+0.1f);downpour_frame();
+  assert(rains()==1&&fogs()==1&&last_type(91)->to==p1&&heard("1:6:ambience/rain_urban.wav"));
+  // A fade of the game's own (a story blackout that stays, FFADE_STAYOUT): no screen flash for that player until a
+  // later fade that does not stay is over; the light still flashes. The other player is not held.
+  message_begin(1,94,nullptr,p1);for(int x:{1024,0,5})write_short(x);for(int c:{0,0,0,255})write_byte(c);message_end();
+  sent.clear();downpour_flash(true);assert(count_type(94)==1&&last_type(94)->to==p2&&!(load<unsigned>(ev(&entities[40]),0x118)&0x80u));
+  now(load<float>(globals,0)+5.f);sent.clear();downpour_flash(true);assert(count_type(94)==1);
+  message_begin(1,94,nullptr,p1);for(int x:{1024,0,0})write_short(x);for(int c:{0,0,0,255})write_byte(c);message_end();
+  sent.clear();downpour_flash(true);assert(count_type(94)==1);   // 0.25 s and half a second more
+  now(load<float>(globals,0)+1.f);sent.clear();downpour_flash(true);assert(count_type(94)==2);downpour_flash(false);sent.clear();
+  downpourFadeUntil.clear();
+  // A game over on the map: the next try is capped at 0.6, a second at 0.35; a new map clears it.
+  gameOverMap="s4_forest1_e0";downpour_map_changed();downpour_world_spawned();assert(downpour.cap==0.6f);
+  downpour_map_changed();downpour_world_spawned();assert(downpour.cap==0.35f);
+  for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;now(load<float>(globals,0)+1.f);lines.clear();downpour_frame();assert(logged(", eased after a game over"));
+  gameOverMap.clear();downpour_map_changed();downpour_world_spawned();assert(downpour.cap==1.f);
+  // A map without sky (s4_apartment1_e0): no lights, no rain, but the storm is heard (Katz: the sounds stopped at a
+  // map change): the rain on the roof, quieter, and thunder. A map with its own env_fog keeps it.
+  for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;
+  store(globals,0x0c,intern("s4_apartment1_e0"));downpour_map_changed();precached.clear();sent.clear();sounds.clear();lines.clear();
+  downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();
+  assert(downpour.on&&!downpour.storm&&precached.size()==13&&nextFree==40&&rains()==0&&fogs()==2&&heard("1:6:ambience/raingarage.wav")&&heard("2:6:ambience/raingarage.wav")&&!heard("rain_urban"));
+  assert(logged("storm sounds only (no sky or underground) (0 lights), rain off (no sky or underground), black fog on"));
+  sounds.clear();downpour.nextStrike=load<float>(globals,0);now(load<float>(globals,0)+0.1f);downpour_frame();now(load<float>(globals,0)+2.6f);downpour_frame();
+  assert((heard("1:6:ambience/thunder")||heard("1:6:ambience/loud_thunder"))&&count_type(94)==0);   // thunder, no flash
+  auto fog=created(intern("env_fog"));downpour_map_changed();sent.clear();downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();assert(fogs()==0&&logged("black fog the map's own"));store(fog,0,1);
+  // s4_bridge_e0 had no rain with one height for the map: now each player's own.
+  store(globals,0x0c,intern("s4_bridge_e0"));downpour_map_changed();nextFree=40;sent.clear();lines.clear();downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();
+  assert(downpour.storm&&rains()==2&&logged("rain on where each player is"));
+  // s4_lake_e0: its own rain falls in co-op (an unnamed rain_modify): kept, no message of ours; our bed (no loop of its own).
+  store(globals,0x0c,intern("s4_lake_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();lines.clear();
+  downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();assert(downpour.storm&&!downpour.ourRain&&rains()==0&&logged("rain the map's own")&&heard("1:6:ambience/rain_urban.wav"));
+  // s4_park_e0: snow (its rain_modify is named, so the map's own never falls in co-op): our snow, half the drops, no rain bed.
+  store(globals,0x0c,intern("s4_park_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();lines.clear();
+  downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();
+  assert(downpour.snow&&rains()==2&&(last_type(91)->bytes==std::vector<int>{400,1})&&!heard("rain_urban")&&!heard("raingarage")&&logged("rain snow where each player is"));
+  // s4_asylum1_e0 plays its own rain loop: no bed of ours.
+  store(globals,0x0c,intern("s4_asylum1_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();
+  downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();assert(downpour.loops&&!heard("rain_urban")&&!heard("raingarage"));
+  // A tall hall 480 units away is open air under a roof at every height tried: the square stops 100 units short of it.
+  store(globals,0x0c,intern("s4_forest1_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();
+  downpourHall=true;downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();downpourHall=false;
+  assert(std::fabs(downpour.players[p1].rainHeight-1172.f)<2.f&&downpour.players[p1].rainReach==380.f);
+  // A sky only 8 units thick (Katz: rain on some spots only): the drops start 4 units into it, not in the shell above.
+  store(globals,0x0c,intern("s4_forest1_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();
+  downpourThinSky=true;downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();downpourThinSky=false;
+  assert(std::fabs(downpour.players[p1].rainHeight-1004.f)<2.f&&downpour.players[p1].rainReach==1000.f&&downpour.players[p1].scanned&&rains()==2);
+  // Moving under the roof with no sky near and the last height no longer safe: no drops.
+  {auto& s=downpour.players[p1];s.outdoors=false;s.rainHeight=200.f;s.rainReach=1000.f;store(ev(p1),8,-900.f);downpour_rain_scan(p1,s);assert(!s.outside&&s.rainReach==0.f);store(ev(p1),8,0.f);}
+  // No birds or crickets while DownPour is on (Katz: "so that the player always feels intense"); the crow stays.
+  assert(downpour_quiet_sample("ambience/birdsmorning.wav")&&downpour_quiet_sample("*Ambience/Cricketsnight.wav")&&downpour_quiet_sample("ambience/d_crickets.wav")&&!downpour_quiet_sample("ambience/crow2.wav"));
+  sounds.clear();emit_sound(p1,6,"ambience/d_crickets.wav",1.f,1.f,0,100);emit_sound(p1,6,"ambience/crow2.wav",1.f,1.f,0,100);assert(sounds.size()==1&&heard("ambience/crow2.wav"));
+  // Grey: BlackWhite 100 to each player once a map; the game's own "off" is held at 100.
+  sent.clear();downpour.players[p1].grey=false;now(load<float>(globals,0)+0.1f);downpour_frame();
+  {const Sent* g=last_type(81);assert(count_type(81)==1&&g->to==p1&&(g->bytes==std::vector<int>{100}));}
+  message_begin(1,81,nullptr,p1);write_byte(0);message_end();assert((last_type(81)->bytes==std::vector<int>{100}));
+  message_begin(1,81,nullptr,p1);write_byte(255);message_end();assert((last_type(81)->bytes==std::vector<int>{255}));   // a scene's full black and white stays
+  // A dark copy of a day ending: it answers to its own map's name, its 3D sky marker is not spawned; a level change or a
+  // "changelevel" to a day ending goes to the copy while sc_downpour is on and the copy is installed.
+  store(globals,0x0c,intern("s4_ending2_e0_dp"));assert(!std::strcmp(map_name(),"s4_ending2_e0"));
+  downpour_map_changed();downpour_world_spawned();assert(downpourDark&&downpour.on);
+  {auto marker=created(intern("envpos_sky"));assert(downpour_drop_spawn(marker)&&!downpour_drop_spawn(p1));store(marker,0,1);}
+  store(globals,0x0c,intern("s4_start_dp"));assert(!std::strcmp(map_name(),"s4_start_dp"));   // not a dark copy's name
+  {const auto copy=dir/"maps"/"s4_ending2_e0_dp.bsp";std::filesystem::create_directories(dir/"maps");{std::ofstream out(copy);out<<"bsp";}
+   assert(downpour_route("s4_ending2_e0")=="s4_ending2_e0_dp"&&downpour_route("s4_ending3_e0")=="s4_ending3_e0"&&downpour_route("s4_start")=="s4_start");   // s4_ending3_e0's copy not installed here
+   cvars["sc_downpour"]=0;assert(downpour_route("s4_ending2_e0")=="s4_ending2_e0");cvars["sc_downpour"]=1;
+   store(globals,0x0c,intern("s4_ending1_e0"));serverCommands.clear();char command[]="changelevel s4_ending2_e0 sc_land\n";server_command_hook(command);
+   assert(serverCommands.size()==1&&serverCommands[0]=="changelevel s4_ending2_e0_dp sc_land\n");
+   std::filesystem::remove(copy);}
+  store(globals,0x0c,intern("s4_forest1_e0"));downpour_map_changed();downpour_world_spawned();assert(!downpourDark);
+  // --- DownPour phase 2, the haunting: sounds behind a player, a shape in a flash, the Maglite flicker, a shake.
+  {using AmbientFn=void(*)(Edict*,float*,const char*,float,float,int,int);using ModelFn=void(*)(Edict*,const char*);
+   AmbientFn ambient=[](Edict*,float* p,const char* s,float,float,int,int){sounds.push_back("A:"+std::string(s)+"@"+std::to_string(std::lround(p[0]))+","+std::to_string(std::lround(p[1])));};
+   ModelFn setModel=[](Edict* e,const char* m){helpers[e]["model"]=m;};
+   engine[30]=reinterpret_cast<void*>(ambient);engine[2]=reinterpret_cast<void*>(setModel);shakeMessage=93;
+   auto heardAt=[](const char* what){for(const auto& s:sounds)if(s==what)return true;return false;};
+   auto haunts=[]{int n=0;for(const auto& s:sounds)if(s.rfind("A:",0)==0)++n;return n;};
+   for(int i=5;i<48;++i)if(lag_monster(ev(&entities[i])))store(&entities[i],0,1);   // no monster left from the blocks before
+   for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;
+   store(globals,0x0c,intern("s4_forest1_e0"));downpour_map_changed();models.clear();downpour_world_spawned();
+   assert((models==std::vector<std::string>{"sprites/null.spr","models/slower3.mdl"}));
+   // First frame: the shape made (an info_target with the slower), hidden; no haunt in the map's first 45 s.
+   sounds.clear();lines.clear();now(2000.f);downpour_frame();auto shape=&entities[44];
+   assert(nextFree==45&&downpour.shape==shape&&!std::strcmp(classname(shape),"info_target")&&helpers[shape]["model"]=="models/slower3.mdl"&&(load<unsigned>(ev(shape),0x118)&0x80u));
+   assert(downpour.nextHaunt==2045.f);now(2044.f);downpour_frame();assert(haunts()==0);
+   // At 45 s: footsteps behind player 1 (facing +x, so behind is -x), 420 units back, then 55 closer each step, on dirt outdoors.
+   now(2045.f);downpour_frame();
+   assert(logged("DOWNPOUR haunt: footsteps behind player 1 (420 units)")&&heardAt("A:player/footsteps/dirt1.wav@-420,0")&&haunts()==1&&downpour.haunt.kind==1);
+   for(int i=1;i<5;++i){now(2045.f+0.6f*static_cast<float>(i));downpour_frame();}
+   assert(haunts()==5&&heardAt("A:player/footsteps/dirt4.wav@-255,0")&&heardAt("A:player/footsteps/dirt1.wav@-200,0")&&downpour.haunt.kind==0&&downpour.nextHaunt>2060.f);
+   // A monster within 1200 units stops a haunt and holds the next one; so does one hunting a player from afar.
+   auto m=monster(5,"monster_slower",100.f);store(ev(m),0x10c,2);store(ev(m),8,500.f);store(ev(m),12,0.f);store(ev(m),16,36.f);
+   downpour_haunt_begin(3,p1,load<float>(globals,0));sounds.clear();lines.clear();now(load<float>(globals,0)+0.1f);downpour_frame();
+   assert(haunts()==0&&downpour.haunt.kind==0&&logged("DOWNPOUR haunt stopped"));
+   downpour.nextHaunt=load<float>(globals,0);now(load<float>(globals,0)+0.1f);downpour_frame();
+   assert(haunts()==0&&downpour.haunt.kind==0&&downpour.nextHaunt>load<float>(globals,0)+9.f);   // tried again in 10 s
+   store(ev(m),8,3000.f);alloc(m,0x200);store(pd(m),0x184,p2);store(pd(m),0x188,serial(p2));
+   assert(downpour_threat({0.f,0.f,36.f}));store(pd(m),0x184,static_cast<Edict*>(nullptr));assert(!downpour_threat({0.f,0.f,36.f}));
+   // A phone rings twice 260 units behind; an enemy voice 600 units behind (slowed and deepened, a lower echo 150 units
+   // further back 0.3 s later); a wall close behind turns footsteps into a voice beyond it.
+   sounds.clear();downpour_haunt_begin(3,p1,load<float>(globals,0));now(load<float>(globals,0)+0.1f);downpour_frame();
+   assert(heardAt("A:phone/phone_ringing.wav@-260,0")&&haunts()==1);
+   now(load<float>(globals,0)+3.1f);downpour_frame();assert(haunts()==2&&downpour.haunt.kind==0);
+   sounds.clear();downpour_haunt_begin(2,p1,load<float>(globals,0));now(load<float>(globals,0)+0.1f);downpour_frame();
+   assert(heardAt("A:slower3/slower_alert10.wav@-600,0")&&haunts()==1&&downpour.haunt.kind==2&&downpour.haunt.pitch==60);
+   now(load<float>(globals,0)+0.35f);downpour_frame();assert(heardAt("A:slower3/slower_alert10.wav@-750,0")&&haunts()==2&&downpour.haunt.kind==0);
+   downpourWall=true;lines.clear();downpour_haunt_begin(1,p1,load<float>(globals,0));downpourWall=false;
+   assert(downpour.haunt.kind==2&&logged("DOWNPOUR haunt: an enemy voice behind player 1 (600 units)"));downpour.haunt.kind=0;
+   // The rest is quiet: no haunt starts.
+   downpour.phase=2;downpour.nextHaunt=load<float>(globals,0);sounds.clear();now(load<float>(globals,0)+0.1f);downpour_frame();
+   assert(haunts()==0&&downpour.haunt.kind==0&&downpour.nextHaunt>load<float>(globals,0));
+   // A close strike at the peak: the shape stands 450 units in front of player 1 (outdoors) until the last flash; the
+   // Maglite flickers for player 1, not for player 2 (a monster 900 units from him); a shake for player 1 only (outdoors).
+   store(ev(p2),8,-1500.f);store(ev(m),8,-1500.f);store(ev(m),12,900.f);
+   for(auto p:{p1,p2}){store(pd(p),0x1ea8,1);store(pd(p),0x5d0,8u);}
+   downpour.tension=0.9f;downpour.phase=1;downpour.phaseEnd=load<float>(globals,0)+25.f;downpour.nextStrike=load<float>(globals,0);downpour.nextShape=0;downpour.nextHaunt=load<float>(globals,0)+100.f;
+   sent.clear();lines.clear();const float strike=load<float>(globals,0)+0.05f;now(strike);downpour_frame();
+   assert(downpour.close&&!(load<unsigned>(ev(shape),0x118)&0x80u)&&logged("DOWNPOUR a shape in the flash, 450 units from player 1"));
+   assert(std::fabs(load<float>(ev(shape),8)-422.86f)<0.1f&&std::fabs(load<float>(ev(shape),12)+153.91f)<0.1f&&load<float>(ev(shape),16)==0.f&&std::fabs(load<float>(ev(shape),0x54)-160.f)<0.1f);
+   assert(!(load<unsigned>(pd(p1),0x5d0)&8u)&&(load<unsigned>(pd(p2),0x5d0)&8u)&&logged("DOWNPOUR the Maglite flickers for 1 player(s)"));
+   {const Sent* s=last_type(93);assert(count_type(93)==1&&s&&s->to==p1&&(s->bytes==std::vector<int>{8192,3276,2560}));}
+   now(strike+0.13f);downpour_frame();assert(load<unsigned>(pd(p1),0x5d0)&8u);
+   now(strike+0.21f);downpour_frame();assert(!(load<unsigned>(pd(p1),0x5d0)&8u)&&!(load<unsigned>(ev(shape),0x118)&0x80u));
+   store(pd(p1),0x1ea8,0);   // the player switches the light off meanwhile: it stays off
+   now(strike+0.33f);downpour_frame();assert(!(load<unsigned>(ev(shape),0x118)&0x80u));   // the third flicker still to come
+   now(strike+0.46f);downpour_frame();assert(!(load<unsigned>(pd(p1),0x5d0)&8u)&&!downpour.players[p1].cut&&downpour.cuts.empty());
+   now(strike+0.5f);downpour_frame();assert(load<unsigned>(ev(shape),0x118)&0x80u);
+   // A map change in the middle of a flicker: the light comes back.
+   store(pd(p1),0x1ea8,1);store(pd(p1),0x5d0,8u);downpour_cut(p1,true);assert(!(load<unsigned>(pd(p1),0x5d0)&8u));
+   downpour_map_changed();assert(load<unsigned>(pd(p1),0x5d0)&8u);
+   store(m,0,1);free_(m);store(ev(p2),8,-200.f);for(auto p:{p1,p2}){store(pd(p),0x1ea8,0);store(pd(p),0x5d0,0u);}
+   engine[30]=nullptr;engine[2]=nullptr;shakeMessage=0;}
+  // --- DownPour phase 3: darker, tougher monsters, faster while hunting; ammo and syringes at kills.
+  {const int maxBefore=load<int>(globals,0x94);store(globals,0x94,200);store(globals,0x14,1.f);
+   for(int i=5;i<48;++i)if(load<unsigned>(ev(&entities[i]),0x1a8)&0x20u)store(&entities[i],0,1);
+   for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;
+   auto a=monster(5,"monster_slower",100.f),chief=monster(6,"monster_bosschainsaw",1000.f),tinted=monster(7,"monster_slower",100.f),corpse=monster(8,"monster_slower",0.f),back=monster(9,"monster_slower",80.f);
+   for(auto m:{a,chief,tinted,corpse,back})store(ev(m),0x10c,2);
+   store(ev(a),8,300.f);store(ev(a),16,36.f);store(ev(tinted),0x160,70);store(ev(corpse),0x174,2);
+   store(globals,0x0c,intern("s4_apartment1_e0"));downpour_map_changed();downpour_world_spawned();downpour_restored(back);
+   // First look: health x1.25 (two players, no sc_scale) and render effect 33; a boss (chief), a corpse and a monster with
+   // its own render effect (tinted) keep theirs; one a map state brought back is dark but not given the health again.
+   lines.clear();now(3000.f);downpour_frame();
+   assert(load<float>(ev(a),0x164)==125.f&&load<float>(ev(a),0x1b4)==125.f&&load<int>(ev(a),0x160)==33);
+   assert(load<float>(ev(chief),0x164)==1000.f&&load<int>(ev(chief),0x160)==0);
+   assert(load<float>(ev(tinted),0x164)==125.f&&load<int>(ev(tinted),0x160)==70);
+   assert(load<int>(ev(corpse),0x160)==0&&load<float>(ev(back),0x164)==80.f&&load<int>(ev(back),0x160)==33);
+   assert(logged("DOWNPOUR monsters: health x1.25, darker (render effect 33), faster while hunting"));
+   now(3000.3f);downpour_frame();assert(load<float>(ev(a),0x164)==125.f);   // once
+   {auto staged=monster(11,"monster_slower",100.f);store(ev(staged),0x10c,2);store(ev(staged),0x170,0.f);downpour.nextMonsters=0;now(3000.4f);downpour_frame();assert(load<float>(ev(staged),0x164)==100.f&&load<int>(ev(staged),0x160)==0);   // staged: no damage taken yet
+    store(ev(staged),0x170,1.f);downpour.nextMonsters=0;now(3000.5f);downpour_frame();assert(load<float>(ev(staged),0x164)==125.f&&load<int>(ev(staged),0x160)==33);store(staged,0,1);downpour.nextMonsters=0;}   // in play: buffed then
+   hostOptions.scale=1;{const float s=scale_factor(4);assert(s*(std::min)(1.25f,2.3f/s)<=2.3f+0.001f&&downpour_health_factor()*scale_factor(party_size())<=2.3f+0.001f);}hostOptions.scale=0;   // with sc_scale: x2.3 at most
+   // Hunting player 1: framerate 1.1 (again after a new sequence sets 1.0); not hunting: 1.0.
+   alloc(a,0x200);store(pd(a),0x184,p1);store(pd(a),0x188,serial(p1));store(ev(a),0x13c,1.f);
+   now(3000.6f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.1f);
+   store(ev(a),0x13c,1.f);now(3000.9f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.1f);
+   store(pd(a),0x184,static_cast<Edict*>(nullptr));now(3001.2f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.f);
+   // Eased (a player struggled): no speed, a new monster gets the look but not the health.
+   store(pd(a),0x184,p1);downpour.easeUntil=load<float>(globals,0)+45.f;auto late=monster(10,"monster_slower",100.f);store(ev(late),0x10c,2);
+   now(3001.5f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.f&&load<float>(ev(late),0x164)==100.f&&load<int>(ev(late),0x160)==33);
+   // A kill 300 units from player 1, who holds the Glock: a Glock box where it fell; once per kill.
+   auto gun=&entities[30];*gun={};store(gun,0,0);store(gun,4,630);store(ev(gun),0,intern("weapon_glock"));allocate(gun,0x200);store(pd(gun),0x1dc,2);
+   store(pd(p1),0x252c,static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(pd(gun))));
+   downpour.easeUntil=0;store(pd(a),0x184,static_cast<Edict*>(nullptr));lines.clear();
+   store(ev(a),0x164,0.f);store(ev(a),0x174,2);now(3001.8f);downpour_frame();
+   assert(nextFree==41&&!std::strcmp(classname(&entities[40]),"ammo_glock")&&helpers[&entities[40]]["origin"]=="300.0 0.0 52.0"&&downpour.drops==1&&logged("DOWNPOUR ammo_glock dropped by monster_slower for player 1"));
+   now(3002.1f);downpour_frame();assert(nextFree==41);
+   // Eased: a kill drops a syringe first.
+   downpour.easeUntil=load<float>(globals,0)+45.f;store(ev(late),0x164,0.f);store(ev(late),0x174,2);now(3002.4f);downpour_frame();
+   assert(nextFree==42&&!std::strcmp(classname(&entities[41]),"weapon_syringe")&&downpour.syringes==1&&logged("DOWNPOUR weapon_syringe dropped by monster_slower for player 1 (eased)"));
+   for(auto m:{a,chief,tinted,corpse,back,late,gun})store(m,0,1);free_(a);store(pd(p1),0x252c,0u);store(globals,0x94,maxBefore);}
+  for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;
+  downpour_map_changed();cvars["sc_downpour"]=0;store(globals,0x0c,mapBefore);downpour_world_spawned();assert(!downpour.on);
+  engine[31]=lineBefore;engine[45]=contentsBefore;engine[28]=originBefore;rainDataMessage=0;setFogMessage=0;screenFadeMessage=fadeBefore;}
+
  std::puts("PASS v0.10 fixture: options, hardcore, scaling, dodge, ping, scare removed (v0.10.8), run timer, black and white, outline, hunted, bosses");
  std::puts("PASS v0.10.2 fixture: co-op doors without the wait (sc_doorwait 0), ownerless touches, unblocking pickup copies, key inside a door, fuse sockets, phone for everyone, story facing, no teleports, arrival loop");
  std::puts("PASS v0.10.3 fixture: doors that change the map wait for every living player (co-op zones and plain doors, the ending door), sc_doorwait 0 as v0.10.2");
@@ -532,5 +807,7 @@ int main(int argc,char** argv_){
  std::puts("PASS v0.10.7 fixture: transit-carried players land beside the first one, outside exits (not on him); a second ChangeLevel in one frame keeps the first change and shuts player triggers for 1 s");
  std::puts("PASS v0.10.8 fixture: respawn unlocks 30 s after going down (countdown, the native lose-weapons notice held off, hardcore unchanged, cleared once up); monster abs boxes cover their sequence box and hitboxes grow once per model");
  std::puts("PASS v0.10.9 fixture: sc_loseitems (off: 30 s and items kept; on: 60 s and lost); a respawned player goes beside a free partner, a revived one stays; a player in a used spawn room goes beside a free partner or through the room teleport; a player whose slot has no co-op spawn on the map goes beside spawn 1-3 once his game is in");
+ std::puts("PASS v0.10.10 fixture: monster lag compensation (while a player attacked in the last 1.5 s his PostThink sees each living monster where his game drew it, by his ping; put back after, fields the PostThink changed kept; sv_unlag, sv_maxunlag, cl_lc; teleports not slid)");
+ std::puts("PASS DownPour fixture: sc_downpour off by default and read at the map start; every map precaches the storm sounds and six monster calls; no birds or crickets; grey (BlackWhite 100, the game's own off held at it); dark copies of the day endings answer to their maps' names, drop the 3D sky marker and are routed to while DownPour is on; maps with sky make four flash lights and send each player rain from the sky over him or over the column by his window (deeper past a tall hall, none where it would fall indoors), black fog and a rain bed (indoors quieter); strikes flicker the light above each player (by the window for one indoors) with a screen flash, none over a fade of the game's own; calm while busy; a hurt player sends the director to rest; a game over caps the next try; own fog, own working rain and own rain loops kept, snow on snow maps; no sky: thunder and the rain on the roof only; phase 2: footsteps, a slowed monster call with a lower echo and a phone behind a player (none with a monster near or hunting, none in the rest), a shape in a close flash, the Maglite flicker (kept off if switched off, restored at a map change), a shake outdoors; phase 3: monsters darker (render effect 33) and x1.25 health once (not bosses, corpses, own effects, restored ones; staged ones once in play; none while eased; x2.3 with sc_scale), faster while hunting a player, an ammo box of the nearest player's gun at a kill, a syringe first while eased");
  return 0;
 }

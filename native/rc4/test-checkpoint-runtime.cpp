@@ -307,6 +307,19 @@ int main(int argc,char** argv){
   // v0.5.6 NET_CADENCE: the 4th command came in the same host frame as the 3rd.
   assert(logged_line({"NET_CADENCE player=2 4 commands arrived in 3 host frames (up to 2 at once) in 11 s"})&&!logged_line({"NET_CADENCE player=1"}));
   store(ev(e),0x180,z);store(ev(e),0x0c,load<float>(ev(e),0x0c)-1.5f);store(g.data(),0,t0);idle_reset();}
+ // v0.10.10 (review): three players who left plus the two here are five records; a save holds four. It used to refuse
+ // this save and every later one; now the oldest record of a player who left goes, and both players here stay.
+ {fresh();store(g.data(),0x0c,2);carry_reset();for(const char* gone:{"profile:a","profile:b","profile:c"}){SavedPlayer s;s.identity=gone;s.health=50.f;playerBank.push_back(s);}
+  requestedRecorder=421;checkpointSlot=3;std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");logged.clear();checkpoint_save(&edicts[1]);
+  Checkpoint kept;bool keptBackup=false;assert(read_checkpoint(checkpoint_directory(),3,kept,keptBackup)&&kept.players.size()==4&&logged_line({"SAVE drops the record of a player who left (5 records"}));
+  auto has=[&](const char* id){return std::any_of(kept.players.begin(),kept.players.end(),[&](const SavedPlayer& s){return s.identity==id;});};
+  assert(has("auto:host")&&has("auto:guest")&&has("profile:b")&&has("profile:c")&&!has("profile:a"));
+  // One failed player restore blocks saving on that map only; leaving the map allows it again.
+  playerRestoreFailed=true;std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");logged.clear();checkpoint_save(&edicts[1]);
+  assert(!std::filesystem::exists(checkpoint_directory()/"slot3.cofsave")&&logged_line({"Checkpoint refused"}));
+  checkpoint_map_changed();assert(!playerRestoreFailed&&!loadingCheckpoint&&logged_line({"Saving allowed again"}));
+  checkpoint_save(&edicts[1]);assert(std::filesystem::exists(checkpoint_directory()/"slot3.cofsave"));
+  std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");std::filesystem::remove(checkpoint_directory()/"slot3.cofmap");checkpointSlot=1;playerBank.clear();}
  // v0.3 audit: the main menu map ends the game; a Continue prepared for the next map survives.
  {carryBank["auto:host"]=SavedPlayer{};mapStates["s4_apartment1"]=MapState{};checkpointRestoreFailed=true;gameOverMap="s4_start_e0";
   Checkpoint next;next.map="s4_start_e0";loadedCheckpoint=next;checkpointPrepared=true;checkpointSlot=2;

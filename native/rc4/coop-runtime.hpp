@@ -2493,4 +2493,90 @@ void monster_abs_box(Edict* e){
  for(int k=0;k<3;++k){const float o=load<float>(v,8+k*4),g=(std::max)(HitboxGrowMin,(hi[k]-lo[k])*HitboxGrow);
   store(v,0xc4+k*4,(std::min)(load<float>(v,0xc4+k*4),o+lo[k]-g-1.f));store(v,0xd0+k*4,(std::max)(load<float>(v,0xd0+k*4),o+hi[k]+g+1.f));}
 }
-void coop_map_changed(){levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+// v0.10.10: monster lag compensation (left open in v0.10.8: moving crawlers hard to hit). The engine rewinds only
+// players for a shooter (decomp sv_user.c SV_SetupMove). A game draws a monster (MOVETYPE_STEP) between the origin of
+// its last think but one and that of its last think, reaching the last one a think interval after it was set (decomp
+// cl_dll StudioModelRenderer.cpp StudioSetUpTransform; cl_ents.c takes a step origin as sent, without ex_interp), by
+// its own clock, the server time of the newest snapshot it has: about now minus its ping. CoF fires weapons in
+// PlayerPostThink (decomp player.cpp: ItemPostFrame, then the dual weapon), and a shot traces the hitboxes where the
+// server has the monster now (r_studio.c SV_HullForStudioModel: origin, angles, sequence, frame, controller,
+// blending). So during a player's PostThink, while he attacked in the last 1.5 s, each living monster is put where his
+// game drew it and put back right after; a field the PostThink changed (a death, a gib, a push) keeps its new value.
+// One pose per think (animtime), read at StartFrame (what the last snapshot carried) and again before a rewind.
+// sv_unlag 0 turns it off and sv_maxunlag caps it, as for players; nothing is rewound for a client with cl_lc 0.
+struct LagPose{float t=0,origin[3]{},angles[3]{},frame=0;int sequence=0;std::uint32_t controller=0;std::uint16_t blending=0;};
+struct LagTrack{int serial=-1,count=0;std::array<LagPose,16> poses{};};   // poses[0] is the newest think
+struct LagMoved{Edict* e=nullptr;int serial=-1;LagPose was,put;};
+constexpr float LagAttackWindow=1.5f,LagTeleport=128.f,LagMaxRewind=1.5f;
+std::vector<LagTrack> lagTracks;std::vector<LagMoved> lagMoved;std::unordered_map<Edict*,float> lagAttack;std::set<int> lagLogged;
+bool lag_monster(const void* v){const unsigned flags=load<unsigned>(v,0x1a8);return (flags&0x20u)&&!(flags&8u)&&load<int>(v,0x174)==0&&load<int>(v,0x10c)!=0;}
+LagPose lag_pose(const void* v,float t){
+ LagPose p;p.t=t;for(int k=0;k<3;++k){p.origin[k]=load<float>(v,8+k*4);p.angles[k]=load<float>(v,0x50+k*4);}
+ p.sequence=load<int>(v,0x12c);p.frame=load<float>(v,0x134);p.controller=load<std::uint32_t>(v,0x140);p.blending=load<std::uint16_t>(v,0x144);return p;
+}
+bool lag_same_place(const LagPose& a,const LagPose& b){for(int k=0;k<3;++k)if(a.origin[k]!=b.origin[k]||a.angles[k]!=b.angles[k])return false;return true;}
+bool lag_same(const LagPose& a,const LagPose& b){return lag_same_place(a,b)&&a.sequence==b.sequence&&a.frame==b.frame&&a.controller==b.controller&&a.blending==b.blending;}
+// The pose first, then SetOrigin: the engine relinks the monster and our SetAbsBox covers the sequence it now plays.
+void lag_put(Edict* e,void* v,const LagPose& p){
+ for(int k=0;k<3;++k)store(v,0x50+k*4,p.angles[k]);store(v,0x12c,p.sequence);store(v,0x134,p.frame);store(v,0x140,p.controller);store(v,0x144,p.blending);
+ eng<void(__cdecl*)(Edict*,const float*)>(28)(e,p.origin);
+}
+void lag_sample(LagTrack& track,Edict* e,const void* v,float now){
+ const int id=load<int>(e,4);if(track.serial!=id){track.serial=id;track.count=0;}
+ float t=load<float>(v,0x138);if(!(t>0.f&&t<=now))t=track.count?track.poses[0].t:now;   // no think time: the pose as it is
+ const LagPose p=lag_pose(v,t);
+ if(track.count&&track.poses[0].t==t){track.poses[0]=p;return;}   // moved without a think: the game shows it as sent
+ for(int k=(std::min)(track.count,15);k>0;--k)track.poses[k]=track.poses[k-1];
+ track.poses[0]=p;track.count=(std::min)(track.count+1,16);
+}
+void lag_record_frame(){
+ if(!globals||!scoped()||!engine[68]||!engine[72])return;
+ const int clients=load<int>(globals,0x90),max=load<int>(globals,0x94);const float now=load<float>(globals,0);
+ if(static_cast<int>(lagTracks.size())!=max)lagTracks.assign(max>0?max:0,LagTrack{});
+ for(int i=clients+1;i<max;++i){auto& track=lagTracks[i];Edict* e=eng<Edict*(__cdecl*)(int)>(72)(i);
+  const void* v=e&&load<int>(e,0)==0?eng<void*(__cdecl*)(Edict*)>(68)(e):nullptr;
+  if(!v||!lag_monster(v)){track.count=0;continue;}
+  lag_sample(track,e,v,now);}
+}
+// Where a game whose clock reads 'at' draws the monster.
+LagPose lag_shown(const LagTrack& track,float at){
+ int k=0;while(k+1<track.count&&track.poses[k].t>at)++k;   // the newest think that game had
+ const LagPose& cur=track.poses[k];if(k+1>=track.count)return cur;
+ const LagPose& prev=track.poses[k+1];const float span=cur.t-prev.t;LagPose p=cur;if(!(span>0.f))return p;
+ float d2=0;for(int a=0;a<3;++a){const float d=cur.origin[a]-prev.origin[a];d2+=d*d;}if(d2>LagTeleport*LagTeleport)return p;   // a teleport is not slid
+ const float f=(std::min)(1.f,(std::max)(0.f,(at-cur.t)/span));
+ for(int a=0;a<3;++a){p.origin[a]=prev.origin[a]+(cur.origin[a]-prev.origin[a])*f;float d=cur.angles[a]-prev.angles[a];if(d>180.f)d-=360.f;else if(d<-180.f)d+=360.f;p.angles[a]=prev.angles[a]+d*f;}
+ return p;
+}
+void lag_command(Edict* e,const void* command){if(command&&globals&&(load<std::uint16_t>(command,30)&(1u|2048u)))lagAttack[e]=load<float>(globals,0);}   // IN_ATTACK, IN_ATTACK2
+bool lag_rewind(Edict* player){
+ lagMoved.clear();
+ if(!globals||!scoped()||lagTracks.empty()||!engine[28]||!engine[57]||!engine[68]||!engine[72])return false;
+ const float now=load<float>(globals,0);auto attacked=lagAttack.find(player);
+ if(attacked==lagAttack.end()||now<attacked->second||now-attacked->second>LagAttackWindow)return false;
+ auto cvar=[](const char* n){return eng<float(__cdecl*)(const char*)>(57)(n);};if(cvar("sv_unlag")==0.f)return false;
+ if(engine[106]&&engine[107]){auto b=eng<char*(__cdecl*)(Edict*)>(106)(player);const char* lc=b?eng<char*(__cdecl*)(char*,char*)>(107)(b,const_cast<char*>("cl_lc")):nullptr;if(lc&&!std::strcmp(lc,"0"))return false;}
+ int ping=0,loss=0;if(engine[139])eng<void(__cdecl*)(const Edict*,int*,int*)>(139)(player,&ping,&loss);
+ float back=(std::min)(LagMaxRewind,(std::max)(0.f,ping/1000.f));const float cap=cvar("sv_maxunlag");if(cap>0.f)back=(std::min)(back,cap);
+ const int max=(std::min)(load<int>(globals,0x94),static_cast<int>(lagTracks.size()));
+ for(int i=load<int>(globals,0x90)+1;i<max;++i){auto& track=lagTracks[i];if(!track.count)continue;
+  Edict* e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!e||load<int>(e,0)!=0||load<int>(e,4)!=track.serial)continue;
+  void* v=eng<void*(__cdecl*)(Edict*)>(68)(e);if(!v||!lag_monster(v))continue;
+  lag_sample(track,e,v,now);   // a think since StartFrame is what the game got last
+  const LagPose was=lag_pose(v,now),put=lag_shown(track,now-back);if(lag_same(was,put))continue;
+  lagMoved.push_back({e,track.serial,was,put});lag_put(e,v,put);}
+ const int who=eng<int(__cdecl*)(Edict*)>(71)(player);
+ if(!lagMoved.empty()&&lagLogged.insert(who).second){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] UNLAG player=%d ping=%dms: %d monster(s) put where his game drew them for his shots\n",who,ping,static_cast<int>(lagMoved.size()));log(line);}
+ return !lagMoved.empty();
+}
+void lag_restore(){
+ for(const auto& m:lagMoved){if(serial(m.e)!=m.serial)continue;void* v=vars(m.e);if(!v)continue;
+  const LagPose now=lag_pose(v,0);LagPose back=now;   // only what the PostThink left as we put it goes back
+  if(lag_same_place(now,m.put)){std::memcpy(back.origin,m.was.origin,sizeof(back.origin));std::memcpy(back.angles,m.was.angles,sizeof(back.angles));}
+  if(now.sequence==m.put.sequence)back.sequence=m.was.sequence;if(now.frame==m.put.frame)back.frame=m.was.frame;
+  if(now.controller==m.put.controller)back.controller=m.was.controller;if(now.blending==m.put.blending)back.blending=m.was.blending;
+  lag_put(m.e,v,back);}
+ lagMoved.clear();
+}
+void lag_reset(){lagTracks.clear();lagMoved.clear();lagAttack.clear();lagLogged.clear();}
+void coop_map_changed(){lag_reset();levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

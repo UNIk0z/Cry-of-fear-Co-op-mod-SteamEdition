@@ -103,8 +103,34 @@ function New-PatchedBsp([byte[]]$Bytes,$Plan) {
         [Array]::Copy([BitConverter]::GetBytes([int]$newModelOffset),0,$output,116,4)
         [Array]::Copy([BitConverter]::GetBytes([int]$newModelLength),0,$output,120,4)
     }
+    # v0.10.10 DownPour: a dark copy of a day ending dims its lightmaps (ranges of the original lighting lump, an RGB
+    # scale out of 256; scripts\dark-endings.mjs). Checked against the plan's output SHA256 like every map.
+    if ($null -ne $Plan.lighting) { Set-DarkLighting $output $Bytes $Plan.lighting }
     if ((Get-PatchSha $output) -cne $Plan.outputSha256 -or $output.Length -ne $Plan.fileBytes) { throw 'Generated BSP SHA256/size mismatch. Nothing installed.' }
     return ,$output
+}
+function Set-DarkLighting([byte[]]$Output,[byte[]]$Source,$Lighting) {
+    if (-not ('StoryCoopDarkLighting' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+public static class StoryCoopDarkLighting {
+    public static void Apply(byte[] o,int start,int length,int[] ranges,int[] scale){
+        if(scale.Length!=3||ranges.Length%2!=0||start<124||length<0||(long)start+length>o.Length)throw new ArgumentException("lighting");
+        foreach(int s in scale)if(s<0||s>256)throw new ArgumentException("lighting scale");
+        for(int k=0;k<ranges.Length;k+=2){
+            int at=ranges[k],n=ranges[k+1];
+            if(n<=0||n%3!=0||at<start||(at-start)%3!=0||(long)at+n>(long)start+length)throw new ArgumentException("lighting range");
+            for(int i=0;i<n;++i)o[at+i]=(byte)((o[at+i]*scale[i%3])>>8);
+        }
+    }
+}
+'@
+    }
+    $ranges=@($Lighting.ranges); $scale=@($Lighting.scale)
+    if ($scale.Count -ne 3 -or $ranges.Count -lt 1) { throw 'Invalid lighting plan. Nothing installed.' }
+    $flat=New-Object int[] ($ranges.Count*2)
+    for ($i=0; $i -lt $ranges.Count; $i++) { $pair=@($ranges[$i]); if ($pair.Count -ne 2) { throw 'Invalid lighting plan. Nothing installed.' }; $flat[2*$i]=[int]$pair[0]; $flat[2*$i+1]=[int]$pair[1] }
+    try { [StoryCoopDarkLighting]::Apply($Output,[BitConverter]::ToInt32($Source,68),[BitConverter]::ToInt32($Source,72),$flat,[int[]]$scale) } catch { throw 'Invalid lighting plan. Nothing installed.' }
 }
 # coop-fixes-008: Simon's player model is built here from this PC's own
 # police1.mdl and cutscene\simon_clothes.mdl (see scripts\simon-model.mjs).
@@ -297,8 +323,15 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
     $extraPath=Join-Path $gameRoot ($extra.target.Replace('/','\'))
     $extraExists=[IO.File]::Exists($extraPath)
     # v0.7: a kept sc_setup.scr without the 'Unlock extras' option (sc_extras) is replaced once, so the option shows up.
-    # v0.9: the same for the revive options (sv_coopcprtime); v0.10 for its host options (sc_hunted); v0.10.3 for the door wait (sc_doorwait); v0.10.9 for the item loss on respawn (sc_loseitems).
-    if ($extra.mutable -and $extra.target -ceq 'sc_setup.scr') { $setupText=if ($extraExists) { [IO.File]::ReadAllText($extraPath) } else { '' }; $keepSetup=$extraExists -and $setupText -match 'sc_extras' -and $setupText -match 'sv_coopcprtime' -and $setupText -match 'sc_hunted' -and $setupText -match 'sc_doorwait' -and $setupText -match 'sc_loseitems'; $setupReplace=$extraExists -and -not $keepSetup; if ($Remove -or $keepSetup) { $prepared.Add(@{path=$extraPath; exists=$extraExists; extra=$true}); continue } }
+    # v0.9: the same for the revive options (sv_coopcprtime); v0.10 for its host options (sc_hunted); v0.10.3 for the door wait (sc_doorwait); v0.10.9 for the item loss on respawn (sc_loseitems); v0.10.10 DownPour (sc_downpour) and no teleports (sc_noteleports).
+    # v0.10.10 (Katz: "i dont see downpour options at all"): the window writes its copy in the game's root folder
+    # (GameUI OnApplyChanges, filesystem Open "wb") and reads that one first, so an outdated root copy hid every
+    # option added since. It gets the same file as cryoffear, the old one kept beside it as .storycoop-old.
+    if ($extra.mutable -and $extra.target -ceq 'sc_setup.scr') { $setupText=if ($extraExists) { [IO.File]::ReadAllText($extraPath) } else { '' }; $keepSetup=$extraExists -and $setupText -match 'sc_extras' -and $setupText -match 'sv_coopcprtime' -and $setupText -match 'sc_hunted' -and $setupText -match 'sc_doorwait' -and $setupText -match 'sc_loseitems' -and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports'; $setupReplace=$extraExists -and -not $keepSetup
+        $rootSetup=Join-Path ([IO.Path]::GetDirectoryName($gameRoot.TrimEnd('\'))) 'sc_setup.scr'; $rootText=if (-not $Remove -and [IO.File]::Exists($rootSetup)) { [IO.File]::ReadAllText($rootSetup) } else { $null }
+        $rootStale=$null -ne $rootText -and @('sc_extras','sv_coopcprtime','sc_hunted','sc_doorwait','sc_loseitems','sc_downpour','sc_noteleports' | Where-Object { $rootText -notmatch $_ }).Count -gt 0
+        if ($rootStale -and $keepSetup) { $rootBytes=(Read-CoopBytes $extraPath); $prepared.Add(@{path=$rootSetup; exists=$false; replace=($rootSetup+'.storycoop-old'); originalBytes=(Read-CoopBytes $rootSetup); artifactBytes=$rootBytes; fileBytes=$rootBytes.Length; extra=$true}) }
+        if ($Remove -or $keepSetup) { $prepared.Add(@{path=$extraPath; exists=$extraExists; extra=$true}); continue } }
     # v0.9: the host's storycoop_server.cfg and each player's storycoop_comfort.cfg are theirs once there.
     # v0.10: one still exactly as an earlier version installed it (oldDefaults) is replaced once (kept as .storycoop-old).
     elseif ($extra.mutable) { $setupReplace=$extraExists -and -not $Remove -and $null -ne $extra.oldDefaults -and (@($extra.oldDefaults) -contains (Get-PatchFileSha $extraPath)); if (-not $setupReplace -and ($Remove -or $extraExists)) { $prepared.Add(@{path=$extraPath; exists=$extraExists; extra=$true}); continue } }
@@ -360,6 +393,7 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
         $extraBytes=(Read-CoopBytes $copySource)
     }
     if ((Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) { throw 'Changed extra artifact. Nothing installed.' }
+    if ($extra.target -ceq 'sc_setup.scr' -and $rootStale) { $prepared.Add(@{path=$rootSetup; exists=$false; replace=($rootSetup+'.storycoop-old'); originalBytes=(Read-CoopBytes $rootSetup); artifactBytes=$extraBytes; fileBytes=$extraBytes.Length; extra=$true}) }
     if ($extra.mutable -and $setupReplace) { $prepared.Add(@{path=$extraPath; exists=$false; replace=($extraPath+'.storycoop-old'); originalBytes=(Read-CoopBytes $extraPath); artifactBytes=$extraBytes; fileBytes=$extraBytes.Length; extra=$true}); continue }
     $prepared.Add(@{path=$extraPath; exists=$extraExists; artifactBytes=$extraBytes; fileBytes=$extraBytes.Length; extra=$true})
 }
