@@ -125,7 +125,7 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 89. Three or four players: the third (and fourth) joins while the others are in a cutscene (the prologue title, a chapter opening). He loads in without a crash and sees the cutscene once his game is in (host log `CAMERA join player=3 gets the running scene camera`).
 90. Three or four players on Chapter 1 (s4_start) and the prologue: players 3 and 4 start next to the others, not in a dark room (`SPAWN player=3: s4_start has no cof_coop_spawn3; moved beside cof_coop_spawn1`).
 
-## v0.10.10 (docs/V01010_RELEASE.md)
+## v0.11.0 (test builds named v0.10.10; docs/V0110_RELEASE.md)
 
 91. Joiner: shoot moving crawlers and other monsters that walk or run at you (aim at the body as you see it). Hits should count as often as they do for the host. Host log: `UNLAG player=2 ping=...ms: N monster(s) put where his game drew them` once per map. Note the ping in that line if hits still miss.
 92. Host: the same with moving monsters. Hits should count at least as well as in v0.10.9. If anything feels worse, type `sv_unlag 0` in the host console, try again, and say which felt better.
@@ -170,3 +170,9 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 116. The second endings (s4_ending1b, 2b, 3b; load a save near one): rain where the sky is open.
 117. Maps that run underground for a while: the forest after the first sewer (fsewer1), the streets in the sewer chapters and the sick subway street: rain outdoors, none in the tunnels. The nightmare and the train ride stay without rain.
 118. The dark forest with the hanging bodies and the lantern (s4_forest5): rain falls from the black sky over the whole forest. Say if it looks wrong there.
+
+## After the sixth build
+
+119. DownPour on, s4_start: the trench where the chapter starts, under the grate: rain around you.
+120. s4_start_e0: skip the cash-desk scene after the slower dies (R), then climb the first ladder (press E once, then hold W). If it holds you again, send the host log: it has `LADDER trace` lines. Then try the same ladder without skipping the scene and say if it works.
+121. Every ladder (solo and with two players at once): press E, hold W to climb, S to go back down. Say if one still holds you.

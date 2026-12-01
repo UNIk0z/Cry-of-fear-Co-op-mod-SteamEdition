@@ -5,7 +5,7 @@
 // folder and reads that one first (Install moves an outdated root copy aside).
 // v0.10.3: doors that change the map wait for every living player (sc_doorwait,
 // on). v0.10.9: a respawn takes the items after 60 s (sc_loseitems, off).
-// v0.10.10: DownPour (sc_downpour, off) and no teleports (sc_noteleports, off,
+// v0.11.0: DownPour (sc_downpour, off) and no teleports (sc_noteleports, off,
 // v0.10.2, until now only in storycoop_server.cfg). v0.9: revive time (sv_coopcprtime)
 // and auto respawn (sv_auto_respawn_time) are the game's own cvars. v0.10: run
 // timer, outlines, scaling, hunted and the hardcore options; sv_coop_nosave,

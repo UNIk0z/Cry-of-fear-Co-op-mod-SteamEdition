@@ -76,13 +76,13 @@ test('phase 3, enemies and the balance: the game\'s own darkening, the shared ke
  assert.ok(!/\.mdl"/.test(runtime.replaceAll('models/slower3.mdl','')));   // no model copies: nothing every player would need to have
 });
 
-test('v0.10.10 package: DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
- assert.ok(readMe('v0.10.10').includes('pop-ups and DownPour (from the next map: a storm with rain and')&&linuxReadMe('v0.10.10').includes('v0.10.10 sc_downpour (off;'));
- assert.ok(read('docs/V01010_RELEASE.md').includes('## 3. DownPour (host option sc_downpour)')&&read('docs/V01010_START.md').includes('DownPour (v0.10.10'));
+test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
+ assert.ok(readMe('v0.11.0').includes('pop-ups and DownPour (from the next map: a storm with rain and')&&linuxReadMe('v0.11.0').includes('v0.11.0 sc_downpour (off;'));
+ assert.ok(read('docs/V0110_RELEASE.md').includes('## 3. DownPour (host option sc_downpour)')&&read('docs/V0110_START.md').includes('DownPour (v0.11.0'));
  assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v01010=args[6]==='v01010',v0109=args[6]==='v0109'||v01010,")&&pack.includes("id:'v0.10.10',version:'v0.10.10',parentCatalog:V0109_PARENT"));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.10.10 developed by'));
+ assert.ok(pack.includes("v0110=args[6]==='v0110',v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.11.0 developed by'));
 });
 
 test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
@@ -111,7 +111,9 @@ test('the rain for each player: the game\'s own message, from the sky over him o
  assert.ok(runtime.includes('eng<void(__cdecl*)(int)>(50)(downpour.snow?1:0);eng<void(__cdecl*)(float)>(53)(height);'));   // the map's snow stays snow
  // Katz (fifth build): "check for ceillings". A face textured sky with solid behind it is sky too (TraceTexture,
  // engine 36, the world's faces only); "black" only on a map flagged BlackSky.
- assert.ok(runtime.includes('if(!sky){if(!downpour_sky_face(from,t))return false;if(bottom)*bottom=t.end[2];return true;}')&&runtime.includes('return is("sky")||((downpour.flags&MapBlackSky)&&is("black"));'));
+ // Katz (sixth build, s4_start's spawn trench): a brush entity over a player (a grate) is no roof for where he stands.
+ assert.ok(runtime.includes('return downpour_sky_above(downpour_eye(v),e,&bottom,true);')&&runtime.includes('roofed=!downpour_sky_above(p,skip,nullptr);'));
+ assert.ok(runtime.includes('if(!sky){if(!downpour_sky_face(at,t))return false;if(bottom)*bottom=t.end[2];return true;}')&&runtime.includes('return is("sky")||((downpour.flags&MapBlackSky)&&is("black"));'));
  assert.ok(runtime.includes('d.ourRain=d.storm&&!(d.flags&MapOwnWeather)'));   // a map whose own weather falls in co-op keeps it
  assert.ok(runtime.includes('downpour_screen_flash(p,s.outdoors?t.fadeOutdoors:t.fadeNear);')&&runtime.includes('{"rendercolor","170 185 235"}'));
  assert.ok(runtime.includes('if(!engine[29])return;   // thunder on every map'));   // Katz: the sounds stopped at a map change

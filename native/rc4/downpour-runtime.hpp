@@ -378,17 +378,27 @@ bool downpour_sky_face(const std::array<float,3>& from,const Trace& t){
 }
 // Straight up from a point ends in the sky brush (hull-0 traces pass sky leaves in some engines and stop at them in
 // others: either side of the end point is sky) or at a face drawn as sky; bottom: where the sky starts over that point.
-bool downpour_sky_above(const std::array<float,3>& from,Edict* skip,float* bottom){
- const std::array<float,3> up{from[0],from[1],from[2]+8192.f};Trace t{};eng<DownpourLine>(31)(from.data(),up.data(),1,skip,&t);if(t.fraction>=1.f)return false;
+// pastEntities: a brush entity on the way (a grate, a fence, a tree; up to four) does not make a roof, the trace goes
+// on above it (Katz, sixth build, a screenshot of s4_start's spawn trench: no rain; func_wall *136, a see-through
+// grate 155 x 500 units, rendermode 4, 140 units over the spawn, sky above it). For where a player stands and for the
+// column by his window; the room test of the drop height (downpour_rain_pick) still counts them as roofs, and the
+// game's client stops each drop on them (rain.cpp EV_PlayerTrace).
+bool downpour_sky_above(const std::array<float,3>& from,Edict* skip,float* bottom,bool pastEntities=false){
+ std::array<float,3> at=from;Trace t{};
+ for(int hop=0;;++hop){
+  const std::array<float,3> up{at[0],at[1],at[2]+8192.f};t=Trace{};eng<DownpourLine>(31)(at.data(),up.data(),1,skip,&t);if(t.fraction>=1.f)return false;
+  if(!pastEntities||hop>=4||!t.hit||!engine[71]||eng<int(__cdecl*)(Edict*)>(71)(t.hit)==0)break;
+  at={at[0],at[1],t.end[2]};skip=t.hit;
+ }
  float hi=0;bool sky=false;for(float dz:{2.f,-2.f})if(!sky&&downpour_contents({t.end[0],t.end[1],t.end[2]+dz})==-6){hi=t.end[2]+dz;sky=true;}
- if(!sky){if(!downpour_sky_face(from,t))return false;if(bottom)*bottom=t.end[2];return true;}   // the drops start in the open air under the face
+ if(!sky){if(!downpour_sky_face(at,t))return false;if(bottom)*bottom=t.end[2];return true;}   // the drops start in the open air under the face
  if(!bottom)return true;   // only whether the sky is there
- float lo=from[2];for(int i=0;i<16&&hi-lo>1.f;++i){const float mid=(lo+hi)*0.5f;if(downpour_contents({from[0],from[1],mid})==-6)hi=mid;else lo=mid;}
+ float lo=at[2];for(int i=0;i<16&&hi-lo>1.f;++i){const float mid=(lo+hi)*0.5f;if(downpour_contents({at[0],at[1],mid})==-6)hi=mid;else lo=mid;}
  *bottom=hi;return true;
 }
 bool downpour_outdoors(Edict* e,float& bottom){
  auto v=vars(e);if(!v||!engine[31]||!engine[45])return false;
- return downpour_sky_above(downpour_eye(v),e,&bottom);
+ return downpour_sky_above(downpour_eye(v),e,&bottom,true);
 }
 // The game's client starts each drop at one height, anywhere in a square of +-distance around the local player, and
 // lets it fall to the first solid (cl_dll rain.cpp; the trace runs from that height, so the start it then lowers by
@@ -438,7 +448,7 @@ void downpour_rain_scan(Edict* e,DownpourPlayer& s){
   for(int i=-n;i<=n;++i)for(int j=-n;j<=n;++j){
    const float dx=static_cast<float>(i)*t.outsideStep,dy=static_cast<float>(j)*t.outsideStep,d2=dx*dx+dy*dy;if(d2>=best)continue;
    const std::array<float,3> p{eye[0]+dx,eye[1]+dy,eye[2]};float b=0;
-   if(downpour_contents(p)==-1&&downpour_sky_above(p,e,&b)){best=d2;bottom=b;column=p;found=true;}
+   if(downpour_contents(p)==-1&&downpour_sky_above(p,e,&b,true)){best=d2;bottom=b;column=p;found=true;}
   }
   if(found){s.outside=true;s.outsideAt=column;s.outsideSky=bottom;}
  }

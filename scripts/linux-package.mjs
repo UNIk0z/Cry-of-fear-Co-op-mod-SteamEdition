@@ -64,7 +64,7 @@ export function linuxReadMe(version){
   '  window and in cryoffear/storycoop_server.cfg, with the v0.10 options (all off:',
   '  run timer, outlines, monster scaling, hunted, hardcore, morphine time, hints)',
   '  and v0.10.9 sc_loseitems (off: respawn after 30 s with your items; on: after',
-  '  60 s, without them) and v0.10.10 sc_downpour (off; on, from the next map: a',
+  '  60 s, without them) and v0.11.0 sc_downpour (off; on, from the next map: a',
   '  storm, black fog, a haunting, darker and tougher monsters, drops at kills).',
   '',
   'UNINSTALL',

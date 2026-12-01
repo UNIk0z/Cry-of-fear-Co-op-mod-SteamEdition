@@ -80,7 +80,9 @@ struct LadderQueueScope {
 };
 void ladder_reset(){ladders.clear();ladderRelease.clear();ladderQueued.clear();}
 // ServerDeactivate: the next map records its own managers.
-void ladder_map_reset(){ladder_reset();ladderKeys.clear();}
+std::unordered_map<Edict*,float> ladderTraceAt;int ladderTraceLines=0;   // coop-runtime.hpp ladder_input_frame: the climb trace
+struct LadderInput {int serial=-1;bool usercmd=false;};std::unordered_map<Edict*,LadderInput> ladderInputs;   // climb camera -> its keys seen in the usercmd
+void ladder_map_reset(){ladder_reset();ladderKeys.clear();ladderTraceAt.clear();ladderTraceLines=0;ladderInputs.clear();}
 // KeyValue wrapper: every key a cof_ladder_manager is spawned with.
 void ladder_keyvalue(Edict* e,const KeyValue* kv){
  if(!kv||!kv->classname||!kv->key||!kv->value||std::strcmp(kv->classname,"cof_ladder_manager"))return;

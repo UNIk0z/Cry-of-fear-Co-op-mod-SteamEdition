@@ -125,9 +125,13 @@ int main(){
  // v0.10.8: the climb camera's forward/back bits follow the keys the climber holds (a lost forwardpressed/released
  // command left the climb still or moving by itself); each manager keeps its own queued 48-unit drop.
  {auto cam=camera(16,100.f,"models/ladder_climb.mdl");climb(a,2,cam);
-  store(ev(&entities[2]),0x184,8);store(ev(cam),0x184,16|1);ladder_input_frame(&entities[2]);assert(load<int>(ev(cam),0x184)==(8|1));
-  store(ev(&entities[2]),0x184,0);ladder_input_frame(&entities[2]);assert(load<int>(ev(cam),0x184)==1);
-  store(pd(&entities[1]),0x5ac,0u);store(ev(&entities[1]),0x184,8);ladder_input_frame(&entities[1]);assert(load<int>(ev(cam),0x184)==1);   // not climbing: nothing
+  // Seventh v0.10.10 build (Katz, solo: every ladder stuck): until the climb's usercmd shows a key, the game's own
+  // forwardpressed/backpressed bits stay (a frozen climber's buttons are empty after the native PreThink).
+  store(ev(cam),0x184,8|1);ladder_input_frame(&entities[2],0);assert(load<int>(ev(cam),0x184)==(8|1));
+  store(ev(cam),0x184,16|1);ladder_input_frame(&entities[2],8);assert(load<int>(ev(cam),0x184)==(8|1));
+  ladder_input_frame(&entities[2],0);assert(load<int>(ev(cam),0x184)==1);
+  store(ev(&entities[1]),0x184,8);assert(ladder_keys(&entities[1])==8);
+  store(pd(&entities[1]),0x5ac,0u);ladder_input_frame(&entities[1],8);assert(load<int>(ev(cam),0x184)==1);   // not climbing: nothing
   std::vector<unsigned char> image(LadderQueuedRva+16);HMODULE before=backend;backend=reinterpret_cast<HMODULE>(image.data());auto& flag=image[LadderQueuedRva];
   {LadderQueueScope s(a);assert(flag==0);flag=1;}assert(flag==0);   // a's drop is kept for a, 0 between thinks
   {LadderQueueScope s(b);assert(flag==0);}                            // b does not get it

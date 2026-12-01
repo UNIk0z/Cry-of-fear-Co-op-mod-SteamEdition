@@ -2153,10 +2153,29 @@ bool climbing(Edict* e){void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n)
 // a release after the view left it, never reached the camera: for the player whose AttachCam came late the climb
 // stood still, or went on by itself. The two bits now follow the keys the climber holds (his usercmd buttons, which
 // CL_ButtonBits always fills; pev->button +0x184), every frame while he climbs.
-void ladder_input_frame(Edict* e){
+// v0.10.10 (Katz, sixth build: "the very first ladder when it goes into the animation i can no longer move as if the
+// game is stuck", s4_start_e0 nerdclimb3 right after skipping multikasse; the host log only says "climbed by player=1"):
+// while a player climbs, his keys, the climb camera's keys, height, sequence and frame and his flags go to the host
+// log once a second (at most 40 lines a map), so the next report shows where the climb stops.
+// The trace (seventh build, s4_start_e0, solo): keys=0 on the player and on the camera for 40 s while Katz held W, the
+// start animation done (frame 255): the climb waited for IN_FORWARD that never came. A frozen climber's pev->button is
+// empty after the native PreThink, and the v0.10.8 copy wrote that 0 onto the camera every frame, wiping the IN_FORWARD
+// the game's own forwardpressed command had just set (decomp client.cpp 1441, cl_dll input.cpp 512): every ladder was
+// stuck since v0.10.8. The keys are now read before the native PreThink (ladder_keys), and the camera's bits follow them
+// only once that climb's usercmd has shown one (the case v0.10.8 was for); until then the game's commands own them.
+int ladder_keys(Edict* e){auto v=vars(e);return v?load<int>(v,0x184)&(8|16):0;}
+void ladder_input_frame(Edict* e,int held){
  void* p=nullptr;std::size_t n=0;auto v=vars(e);if(!scoped()||!v||!player_memory(e,p,n))return;
- auto cam=ladder_tracked(load<std::uint32_t>(p,PlayerScene));if(!cam||!ladder_is_camera(cam))return;auto cv=vars(cam);if(!cv)return;
- const int held=load<int>(v,0x184)&(8|16),was=load<int>(cv,0x184);if((was&24)!=held)store(cv,0x184,(was&~24)|held);
+ const auto handle=load<std::uint32_t>(p,PlayerScene);auto cam=ladder_tracked(handle);
+ if(handle&&globals&&ladderTraceLines<40&&(!cam||!ladder_is_camera(cam))){   // a camera that is no climb's while a climb holds him
+  for(const auto& l:ladders)if(serial(l.seat.e)==l.seat.serial&&l.seat.climber==eng<int(__cdecl*)(Edict*)>(71)(e)){const float now=load<float>(globals,0);auto& at=ladderTraceAt[e];
+   if(now>=at){at=now+1.f;++ladderTraceLines;char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER trace player=%d on %s: his camera is %s, not the climb's\n",l.seat.climber,l.seat.name.c_str(),cam?classname(cam):"gone");log(line);}}}
+ if(!cam||!ladder_is_camera(cam))return;auto cv=vars(cam);if(!cv)return;
+ auto& input=ladderInputs[cam];if(input.serial!=serial(cam))input={serial(cam),false};if(held)input.usercmd=true;
+ const int was=load<int>(cv,0x184);if(input.usercmd&&(was&24)!=held)store(cv,0x184,(was&~24)|held);
+ if(globals&&ladderTraceLines<40){const float now=load<float>(globals,0);auto& at=ladderTraceAt[e];
+  if(now>=at){at=now+1.f;++ladderTraceLines;char line[240]{};
+   std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER trace player=%d keys=%d camera=%d keys=%d z=%.0f sequence=%d frame=%.0f flags=0x%x\n",eng<int(__cdecl*)(Edict*)>(71)(e),held,eng<int(__cdecl*)(Edict*)>(71)(cam),load<int>(cv,0x184),load<float>(cv,16),load<int>(cv,0x12c),load<float>(cv,0x134),load<unsigned>(v,0x1a8));log(line);}}
 }
 void climb_follow_frame(){
  if(climbFollows.empty()||!globals)return;const float now=load<float>(globals,0);
