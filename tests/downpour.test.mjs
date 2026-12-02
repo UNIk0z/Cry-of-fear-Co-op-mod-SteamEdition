@@ -62,7 +62,7 @@ test('phase 2, the haunting: sounds of the game only (enemy calls slowed instead
  assert.ok(runtime.includes('const char* const DownpourShape="models/slower3.mdl";'));   // W_Precache: monster_slower3
  assert.ok(runtime.includes('downpour_strikes(now,calm);downpour_cuts(now);downpour_haunt(now,calm);'));
  // The game's own fades are watched: no screen flash over a story blackout.
- assert.ok(adapter.includes('message_begin(int dest,int type,const float* origin,Edict* e){downpour_fade_begin(dest,type,e);')&&adapter.includes('write_short(int value){downpour_fade_short(value);'));
+ assert.ok(adapter.includes('message_begin(int dest,int type,const float* origin,Edict* e){downpour_fade_begin(dest,type,e);')&&adapter.includes('write_short(int value){value=downpour_rain_short(value);downpour_fade_short(value);'));
 });
 
 test('phase 3, enemies and the balance: the game\'s own darkening, the shared kept list, restored monsters, drops',()=>{
@@ -81,8 +81,8 @@ test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the 
  assert.ok(read('docs/V0110_RELEASE.md').includes('## 3. DownPour (host option sc_downpour)')&&read('docs/V0110_START.md').includes('DownPour (v0.11.0'));
  assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v0110=args[6]==='v0110',v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.11.0 developed by'));
+ assert.ok(pack.includes("v0110=args[6]==='v0110'||v0111,v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.11.1 developed by'));   // v0.11.1 since 2026-12-03
 });
 
 test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
@@ -108,13 +108,14 @@ test('the rain for each player: the game\'s own message, from the sky over him o
  // heights tried are 4 units into it (every 24 while it is sky) and the open air under it (every 32 down).
  assert.ok(runtime.includes('for(float h=bottom+4.f;heights.size()<8&&h<4090.f&&downpour_contents({column[0],column[1],h})==-6;h+=24.f)heights.push_back(h);'));
  assert.ok(runtime.includes('rainMinDistance=150.f,rainMargin=100.f,rainStep=160.f,rainDown=32.f,rainLowest=96.f,rainRescan=96.f')&&runtime.includes('s.rainReach=reach;s.scanAt=eye;s.scanned=true;s.scannedOutdoors=s.outdoors;'));
- assert.ok(runtime.includes('eng<void(__cdecl*)(int)>(50)(downpour.snow?1:0);eng<void(__cdecl*)(float)>(53)(height);'));   // the map's snow stays snow
+ assert.ok(runtime.includes('eng<void(__cdecl*)(int)>(50)(0);eng<void(__cdecl*)(float)>(53)(height);'));   // rain, never snow (Katz, v0.11.0)
+ assert.ok(runtime.includes('d.ourRain=d.storm&&(!(d.flags&MapOwnWeather)||(d.flags&MapSnow));'));   // a map's own snow is taken over
+ assert.ok(read('native/rc4/adapter.cpp').includes('void __cdecl write_short(int value){value=downpour_rain_short(value);'));   // the game's own RainData asks for rain
  // Katz (fifth build): "check for ceillings". A face textured sky with solid behind it is sky too (TraceTexture,
  // engine 36, the world's faces only); "black" only on a map flagged BlackSky.
  // Katz (sixth build, s4_start's spawn trench): a brush entity over a player (a grate) is no roof for where he stands.
  assert.ok(runtime.includes('return downpour_sky_above(downpour_eye(v),e,&bottom,true);')&&runtime.includes('roofed=!downpour_sky_above(p,skip,nullptr);'));
  assert.ok(runtime.includes('if(!sky){if(!downpour_sky_face(at,t))return false;if(bottom)*bottom=t.end[2];return true;}')&&runtime.includes('return is("sky")||((downpour.flags&MapBlackSky)&&is("black"));'));
- assert.ok(runtime.includes('d.ourRain=d.storm&&!(d.flags&MapOwnWeather)'));   // a map whose own weather falls in co-op keeps it
  assert.ok(runtime.includes('downpour_screen_flash(p,s.outdoors?t.fadeOutdoors:t.fadeNear);')&&runtime.includes('{"rendercolor","170 185 235"}'));
  assert.ok(runtime.includes('if(!engine[29])return;   // thunder on every map'));   // Katz: the sounds stopped at a map change
 });

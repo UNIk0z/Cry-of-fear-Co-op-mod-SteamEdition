@@ -139,7 +139,7 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 97. Turn on "DownPour: storm, haunting, meaner monsters (from the next map)" in the Create Server window (or `sc_downpour 1`). New game, first map (s4_start): rain falls around you outside, never inside; black fog closes in over a few minutes; thunder now and then, each with a bright flicker and a short white flash on screen. Host log: `DOWNPOUR on s4_start: storm on (4 lights), rain on where each player is`.
 98. Walk inside: the rain sound gets quieter, thunder is lower; by a window or an open door you still see rain outside and the flicker lights the room. Walk out: back to normal.
 99. Get hurt below 35 health or go down: host log `DOWNPOUR eases off`; the fog pulls back and strikes get rare for about a minute. Read a note or watch a scene: no thunder during it.
-100. Change map several times (s4_start, s4_start2, the basement): thunder and the rain sound go on after every change (quieter underground). On s4_start2 rain falls too. On s4_park and s4_city it snows (their own weather is snow). Say if anything feels too dark to play.
+100. Change map several times (s4_start, s4_start2, the basement): thunder and the rain sound go on after every change (quieter underground). On s4_start2 rain falls too. On s4_park, s4_city, s4_stad, s4_buscity and the sewers it rains, not snows, with the rain sound (their own weather is snow; DownPour turns it to rain). Say if anything feels too dark to play.
 
 ## DownPour phase 2, the haunting (same branch)
 

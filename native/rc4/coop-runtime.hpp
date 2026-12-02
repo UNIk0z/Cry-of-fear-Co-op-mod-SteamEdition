@@ -2509,8 +2509,15 @@ void monster_abs_box(Edict* e){
  for(int corner=0;corner<4;++corner){const float x=load<float>(d,corner&1?0x6c:0x60)*scale,y=load<float>(d,corner&2?0x70:0x64)*scale;const float rx=x*c-y*s,ry=x*s+y*c;
   if(first){lo[0]=hi[0]=rx;lo[1]=hi[1]=ry;first=false;}else{lo[0]=(std::min)(lo[0],rx);hi[0]=(std::max)(hi[0],rx);lo[1]=(std::min)(lo[1],ry);hi[1]=(std::max)(hi[1],ry);}}
  lo[2]=load<float>(d,0x68)*scale;hi[2]=load<float>(d,0x74)*scale;
+ // v0.11.1 (Katz: turning the valves no longer hurt Mace): the engine also finds a monster's water with this box, at
+ // its centre, 1 unit above its bottom (engine sv_phys.c SV_CheckWaterTransition), and cof_cracker (the valves' shock)
+ // hurts only a sewer boss with waterlevel > 0. The wider box put that point under the floor (waterlevel 0, no shock)
+ // or beside the pool. So the bottom stays the game's and x/y grow by the same amount on both sides of its centre.
  for(int k=0;k<3;++k){const float o=load<float>(v,8+k*4),g=(std::max)(HitboxGrowMin,(hi[k]-lo[k])*HitboxGrow);
-  store(v,0xc4+k*4,(std::min)(load<float>(v,0xc4+k*4),o+lo[k]-g-1.f));store(v,0xd0+k*4,(std::max)(load<float>(v,0xd0+k*4),o+hi[k]+g+1.f));}
+  const float gameLo=load<float>(v,0xc4+k*4),gameHi=load<float>(v,0xd0+k*4);
+  float low=(std::min)(gameLo,o+lo[k]-g-1.f),high=(std::max)(gameHi,o+hi[k]+g+1.f);
+  if(k==2)low=gameLo;else{const float mid=(gameLo+gameHi)*0.5f,half=(std::max)(mid-low,high-mid);low=mid-half;high=mid+half;}
+  store(v,0xc4+k*4,low);store(v,0xd0+k*4,high);}
 }
 // v0.10.10: monster lag compensation (left open in v0.10.8: moving crawlers hard to hit). The engine rewinds only
 // players for a shooter (decomp sv_user.c SV_SetupMove). A game draws a monster (MOVETYPE_STEP) between the origin of

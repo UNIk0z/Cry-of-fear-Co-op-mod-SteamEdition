@@ -38,7 +38,7 @@ void story_reset();
 void rejoin_reset();
 void carry_reset();void give_reset();void give_owed_reset();void give_lookup(Edict*,const char*,const char*,Edict*);void regroup_lookup(Edict*,const char*,const char*,Edict*);void give_flush();bool hide_player_from(Edict*,Edict*);void door_music(const char*,int,float);
 void light_hud_reset(Edict* e);   // session-runtime.hpp (v0.10.8)
-void downpour_hud_reset(Edict* e);void downpour_fade_begin(int dest,int type,Edict* e);void downpour_fade_short(int value);bool downpour_quiet_sample(const char* sample);   // downpour-runtime.hpp
+void downpour_hud_reset(Edict* e);void downpour_fade_begin(int dest,int type,Edict* e);void downpour_fade_short(int value);int downpour_rain_short(int value);bool downpour_quiet_sample(const char* sample);   // downpour-runtime.hpp
 bool logo_begin(int,int,Edict*);bool logo_write(int);bool logo_end();bool score_begin(int,int,Edict*);bool score_write(int,int);bool score_end();void score_reset();void score_sync();extern int scoreInfoMessage;
 void fanout_lookup(Edict*,const char*,const char*,Edict*);void door_lock_lookup(Edict*,const char*,const char*,Edict*);bool ladder_find_override(Edict*,const char*,const char*,Edict*&);void strip_clear_arm(Edict*);void strip_clear_sent(int,Edict*);void deploy_guard(Edict*);void collision_hold(Edict*);bool collision_touch_blocked(Edict*,Edict*);void door_hide_frame(Edict*);void strip_clear_frame(Edict*);void bag_lookup(Edict*,const char*,const char*,Edict*);void evidence_sound(Edict*,const char*);void evidence_lookup(Edict*,const char*,const char*);
 void checkpoint_world_ready();
@@ -322,7 +322,7 @@ void __cdecl message_begin(int dest,int type,const float* origin,Edict* e){downp
 void __cdecl write_byte(int value){value=qol2_wire_byte(value);spray_wire_byte(value);value=credits_byte(value);value=inventory_quiet_byte(value);if(logo_write(value)||score_write(48,value))return;mirror_op(48,value,0,nullptr);if(recorder_write(48,value,0,nullptr))return;if(packet.active){switch(packet.bytes++){case 0:packet.slot=value;break;case 1:packet.meta.codeFlag=value;break;case 2:packet.meta.codeType=value;break;default:packet.valid=false;}}
  if(!note_buffer(48,value))eng<void(__cdecl*)(int)>(48)(value);
 }
-void __cdecl write_short(int value){downpour_fade_short(value);if(score_write(50,value))return;mirror_op(50,value,0,nullptr);if(recorder_write(50,value,0,nullptr))return;if(packet.active){if(packet.shorts++)packet.valid=false;packet.meta.codeValue=value;}
+void __cdecl write_short(int value){value=downpour_rain_short(value);downpour_fade_short(value);if(score_write(50,value))return;mirror_op(50,value,0,nullptr);if(recorder_write(50,value,0,nullptr))return;if(packet.active){if(packet.shorts++)packet.valid=false;packet.meta.codeValue=value;}
  if(!note_buffer(50,value))eng<void(__cdecl*)(int)>(50)(value);
 }
 void __cdecl write_string(const char* s){qol2_wire_string(s);hands_wire_string(s);s=inventory_quiet_text(s);mirror_op(54,0,0,s);if(recorder_write(54,0,0,s))return;s=language_wire_text(s);if(packet.active){if(packet.strings>=NoteFields.size()||!s)packet.valid=false;else{auto f=NoteFields[packet.strings];std::size_t n=0;while(n<f.capacity&&s[n])++n;if(n==f.capacity)packet.valid=false;else std::memcpy(packet.note.data()+f.offset,s,n+1);}++packet.strings;}

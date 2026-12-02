@@ -7,9 +7,10 @@
 //    ProcessRain), for each player (downpour_rain_scan): the drops start in the sky over him, or over the nearest
 //    column near him that sees the sky, out to 1000 units, less where a column at that height is a room (no drop
 //    falls indoors). The sky: sky contents or a world face textured sky (downpour_sky_face). One height per map (first v0.10.10 build) left most players with none (s4_start: rock over
-//    the start area). Snow where the map's own weather is snow; a map whose own rain or snow falls in co-op keeps
-//    it (StormMaps flags, scripts/audit-downpour.mjs); a named rain_modify never starts in co-op, so those maps
-//    get this rain;
+//    the start area). A map whose own rain falls in co-op keeps it (StormMaps flags, scripts/audit-downpour.mjs);
+//    a named rain_modify never starts in co-op, so those maps get this rain. Rain, never snow (Katz, v0.11.0: "on
+//    some levels instead of rain its snowing"): on the snow maps this rain falls, also where the map's own snow
+//    would fall in co-op, and every RainData the game sends while DownPour is on asks for rain (downpour_rain_short);
 //  - black fog: the game's SetFog message (effects.cpp CEnvFog; client tri.cpp draws it black); a map with its own
 //    env_fog keeps its fog; the client clears the fog at ResetHUD/InitHUD (hud_msg.cpp 401, 450): sent again;
 //  - flashes: one env_dynlight per player slot (effects.cpp CDynamicLight, client gl_renderer.cpp 1070, renderfx 71),
@@ -18,7 +19,7 @@
 //    with a short screen flash (the game's ScreenFade message);
 //  - sounds on every campaign map: the game's ambience/thunder1-4.wav and loud_thunder.wav (quieter under a roof,
 //    quieter still on maps without sky); rain_urban.wav (looped) outdoors and raingarage.wav (looped) under a
-//    roof, except on snow maps and maps that play their own rain loop.
+//    roof, except on maps that play their own rain loop.
 // No birds or crickets (Katz: "the maps that have birds chirping should not have them so that the player always feels
 // intense"): the maps' loops of them (ambient_generic: birdsmorning on asylum1day, forestday, fsewer1, lake and the
 // villages; cricketsnight and d_crickets on the bridge, the city, the parks, forest1 and the basement) are not played
@@ -210,7 +211,7 @@ constexpr StormMap StormMaps[]={
 struct DownpourTuning {
  float build=1.f/150.f,peakHold=25.f,rest=1.f/20.f,restLevel=0.15f,restHold=50.f;   // calm to peak in about 2.5 min
  float struggleHealth=35.f,struggleRest=45.f,struggleCap=0.3f,easeOne=0.6f,easeMore=0.35f;
- int dripsLow=600,dripsHigh=2200;float snowShare=0.5f,wind=60.f,windRandom=20.f;
+ int dripsLow=600,dripsHigh=2200;float wind=60.f,windRandom=20.f;
  // Where the drops start, for each player (downpour_rain_pick): out to 1000 units, less near a room at that height.
  float rainDistance=1000.f,rainMinDistance=150.f,rainMargin=100.f,rainStep=160.f,rainDown=32.f,rainLowest=96.f,rainRescan=96.f,rainResend=4.f;
  float outsideReach=640.f,outsideStep=128.f;
@@ -270,7 +271,7 @@ void downpour_world_spawned(){
  downpour=Downpour{};const char* map=map_name();downpourDark=globals&&map&&std::strcmp(map,string_at(load<int>(globals,0x0c)))!=0;
  if(!scoped()||!campaign_map()||!map||!std::strcmp(map,"cof_campaign_story4")||cvar_value("sc_downpour")==0)return;
  auto& d=downpour;d.on=true;const auto m=storm_map(map);d.flags=m?m->flags:0;
- d.storm=(d.flags&MapSky)!=0;d.ourRain=d.storm&&!(d.flags&MapOwnWeather);d.snow=(d.flags&MapSnow)!=0;d.loops=(d.flags&MapRainLoops)!=0;
+ d.storm=(d.flags&MapSky)!=0;d.ourRain=d.storm&&(!(d.flags&MapOwnWeather)||(d.flags&MapSnow));d.snow=(d.flags&MapSnow)!=0;d.loops=(d.flags&MapRainLoops)!=0;
  if(engine[1]){for(const char* s:DownpourThunder)eng<int(__cdecl*)(const char*)>(1)(s);for(const char* s:{"ambience/loud_thunder.wav",DownpourBeds[1],DownpourBeds[2]})eng<int(__cdecl*)(const char*)>(1)(s);
   for(int i=DownpourVoicesLoaded;i<12;++i)eng<int(__cdecl*)(const char*)>(1)(DownpourVoices[i]);}
  if(d.storm&&engine[0]){eng<int(__cdecl*)(const char*)>(0)("sprites/null.spr");eng<int(__cdecl*)(const char*)>(0)(DownpourShape);}   // env_dynlight Spawn precaches null.spr again at the first frame; W_Precache has the slower already
@@ -290,7 +291,11 @@ void downpour_cut(Edict* e,bool off){
 // it is over, nor after one that stays (FFADE_STAYOUT, 4) until a fade that does not.
 struct DownpourGameFade {bool active=false;int dest=0,shorts=0,duration=0,hold=0;Edict* to=nullptr;};
 DownpourGameFade downpourGameFade;std::unordered_map<Edict*,float> downpourFadeUntil;
-void downpour_fade_begin(int dest,int type,Edict* e){downpourGameFade={};downpourGameFade.active=screenFadeMessage>0&&type==screenFadeMessage;downpourGameFade.dest=dest;downpourGameFade.to=e;}
+// The game's own RainData (at a spawn, a rain_modify, a fade; decomp player.cpp 9731): its second short is the mode
+// (rain_settings m_iMode, 1 snow). While DownPour is on it asks for rain.
+int downpourGameRainShorts=-1;
+int downpour_rain_short(int value){if(downpourGameRainShorts<0)return value;return downpourGameRainShorts++==1?0:value;}
+void downpour_fade_begin(int dest,int type,Edict* e){downpourGameRainShorts=downpour.on&&rainDataMessage>0&&type==rainDataMessage?0:-1;downpourGameFade={};downpourGameFade.active=screenFadeMessage>0&&type==screenFadeMessage;downpourGameFade.dest=dest;downpourGameFade.to=e;}
 void downpour_fade_short(int value){
  auto& f=downpourGameFade;if(!f.active)return;if(f.shorts==0)f.duration=value&0xffff;else if(f.shorts==1)f.hold=value&0xffff;if(++f.shorts<3)return;f.active=false;
  const float now=globals?load<float>(globals,0):0.f,until=(value&4)?1e30f:now+static_cast<float>(f.duration+f.hold)/4096.f+0.5f;
@@ -358,7 +363,7 @@ void downpour_first_frame(float now){
  if(downpourDark&&engine[60])for(const auto& [cvar,value]:{std::pair<const char*,const char*>{"sv_skycolor_r","60"},{"sv_skycolor_g","66"},{"sv_skycolor_b","84"}})eng<void(__cdecl*)(const char*,const char*)>(60)(cvar,value);   // the sun on models: a dim storm light (the map's light_environment set 230 146 89)
  if(d.storm&&engine[23]&&engine[67]&&original[1]&&original[6]){downpour_lights();if(engine[2])downpour_shape_make();}
  int lights=0;for(auto l:d.light)if(l)++lights;
- const char* weather=!d.storm&&!(d.flags&MapOwnWeather)?"off (no sky or underground)":!d.ourRain?"the map's own":d.snow?"snow where each player is":"on where each player is";
+ const char* weather=!d.storm&&!(d.flags&MapOwnWeather)?"off (no sky or underground)":!d.ourRain?"the map's own":d.snow?"on where each player is (the map's snow turned to rain)":"on where each player is";
  char line[240]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR on %s%s: storm %s (%d lights), rain %s, black fog %s%s\n",map_name(),downpourDark?" (the dark copy)":"",d.storm?"on":"sounds only (no sky or underground)",lights,
   weather,d.ownFog?"the map's own":"on",d.cap<1.f?", eased after a game over":"");downpour_log(line);
 }
@@ -463,7 +468,7 @@ void downpour_send_rain(Edict* e,int drips,float reach,float height){
  if(rainDataMessage<=0||!engine[46])return;const auto& t=downpourTuning;
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,rainDataMessage,nullptr,e);eng<void(__cdecl*)(int)>(50)(drips);
  for(float c:{reach,downpour.windX,downpour.windY,t.windRandom,t.windRandom})eng<void(__cdecl*)(float)>(53)(c);
- eng<void(__cdecl*)(int)>(50)(downpour.snow?1:0);eng<void(__cdecl*)(float)>(53)(height);eng<void(__cdecl*)()>(47)();
+ eng<void(__cdecl*)(int)>(50)(0);eng<void(__cdecl*)(float)>(53)(height);eng<void(__cdecl*)()>(47)();
 }
 void downpour_send_fog(Edict* e,int distance){
  if(setFogMessage<=0||!engine[46])return;
@@ -482,11 +487,11 @@ void downpour_player(Edict* e,float now){
    const float dx=eye[0]-s.scanAt[0],dy=eye[1]-s.scanAt[1];
    if(!s.scanned||s.outdoors!=s.scannedOutdoors||dx*dx+dy*dy>t.rainRescan*t.rainRescan||std::fabs(eye[2]-s.scanAt[2])>96.f)downpour_rain_scan(e,s);}}
  if(d.ourRain){   // the game's own rain message; sent again every 4 s, as the game sends its own at a spawn
-  const float share=s.rainReach/t.rainDistance,base=downpour_mix(static_cast<float>(t.dripsLow),static_cast<float>(t.dripsHigh))*(d.snow?t.snowShare:1.f)*share*share;
+  const float share=s.rainReach/t.rainDistance,base=downpour_mix(static_cast<float>(t.dripsLow),static_cast<float>(t.dripsHigh))*share*share;
   const int drips=s.rainReach>0?(std::max)(100,static_cast<int>(base/100.f+0.5f)*100):0;
   if(drips!=s.drips||s.rainReach!=s.sentReach||s.rainHeight!=s.sentHeight||now>=s.nextRain){s.drips=drips;s.sentReach=s.rainReach;s.sentHeight=s.rainHeight;s.nextRain=now+t.rainResend;downpour_send_rain(e,drips,s.rainReach,s.rainHeight);}
  }
- if(!d.loops&&!d.snow){const int bed=d.storm&&s.outdoors?1:2;if(bed!=s.bed){if(s.bed)downpour_bed(e,s.bed,true);downpour_bed(e,bed,false);s.bed=bed;}}   // the rain heard on every map, unless the map plays its own
+ if(!d.loops){const int bed=d.storm&&s.outdoors?1:2;if(bed!=s.bed){if(s.bed)downpour_bed(e,s.bed,true);downpour_bed(e,bed,false);s.bed=bed;}}   // the rain heard on every map, unless the map plays its own
  if(!d.ownFog){const int distance=static_cast<int>(downpour_mix(t.fogFarCalm,t.fogFarPeak)/50.f+0.5f)*50;if(distance!=s.fogFar){s.fogFar=distance;downpour_send_fog(e,distance);}}
  if(!s.grey&&blackWhiteMessage>0&&engine[46]&&downpour_grey(e)>0){s.grey=true;eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(t.grey);eng<void(__cdecl*)()>(47)();}   // once a map: the client clears it at VidInit
 }

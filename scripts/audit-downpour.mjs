@@ -13,9 +13,9 @@
 //    no sky brush (scratch ceil.mjs: 1059 of its 1065 standing spots); its "black" faces count as sky. Other maps'
 //    black ceilings are rooms and void boxes (s4_ending1c-4b's credits box), so only by name;
 //  - OwnWeather: a rain_settings and a rain_modify without a name (the game makes those constant, effects.cpp
-//    CRainModify::Spawn) with drops: the map's own rain or snow falls in co-op, so it stays. A named rain_modify
+//    CRainModify::Spawn) with drops: the map's own rain falls in co-op, so it stays (own snow: DownPour's rain replaces it). A named rain_modify
 //    never starts in co-op (CRainModify::Use refuses multiplayer), so those maps get DownPour's rain;
-//  - Snow: the map's rain_settings asks for snow (m_iMode 1): DownPour's weather there is snow, as the map's;
+//  - Snow: the map's rain_settings asks for snow (m_iMode 1): DownPour rains there anyway, never snow (Katz, v0.11.0), and takes over the map's own snow;
 //  - RainLoops: an ambient_generic plays a rain loop from the start (not "start silent"): no DownPour rain bed.
 // coop-runtime.hpp has no copy: downpour-runtime.hpp StormMaps is this audit's table (tests/downpour.test.mjs).
 // Usage: audit-downpour.mjs SERVED_MAPS_DIR [OUTPUT_JSON]

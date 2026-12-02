@@ -469,6 +469,19 @@ int main(int argc,char** argv_){
   hull();lines.clear();monster_abs_box(m);assert(std::fabs(load<float>(mdl.data(),0x108)+12.4f)<0.01f&&!logged("HITBOX"));   // once per model
   hull();store(ev(m),0x174,2);monster_abs_box(m);assert(std::fabs(load<float>(ev(m),0xc8)+17.f)<0.01f);store(ev(m),0x174,0);   // a dead one: as the game makes it
   hull();store(ev(m),0x1a8,0x28u);monster_abs_box(m);assert(std::fabs(load<float>(ev(m),0xc8)+17.f)<0.01f);                   // a player: never
+  store(ev(m),0x1a8,0x20u);
+  // v0.11.1 (Katz: the valves' electricity no longer hurt Mace): the engine finds a monster's water at the centre of its
+  // abs box, 1 unit above the box's bottom (engine sv_phys.c SV_CheckWaterTransition), and cof_cracker shocks only a
+  // sewer boss with waterlevel > 0. A monster standing in a narrow pool (floor z 36, origin on it, game box from the
+  // origin 1 below the feet): with a sequence box reaching forward the box must keep its bottom and its centre there.
+  {auto in_water=[&](){const float x=(load<float>(ev(m),0xc4)+load<float>(ev(m),0xd0))*0.5f,y=(load<float>(ev(m),0xc8)+load<float>(ev(m),0xd4))*0.5f,z=load<float>(ev(m),0xcc)+1.f;
+    return x>=90.f&&x<=110.f&&y>=-10.f&&y<=10.f&&z>=36.f&&z<66.f;};
+   auto feet=[&](){store(ev(m),0xc4,83.f);store(ev(m),0xc8,-17.f);store(ev(m),0xcc,35.f);store(ev(m),0xd0,117.f);store(ev(m),0xd4,17.f);store(ev(m),0xd8,109.f);};
+   store(ev(m),0x54,0.f);store(mdl.data(),0x260,-20.f);store(mdl.data(),0x26c,60.f);   // yaw 0, the sequence reaches 60 forward, 20 back
+   feet();assert(in_water());monster_abs_box(m);
+   assert(in_water());                                                                             // still in its water: shocked
+   assert(load<float>(ev(m),0xcc)==35.f&&load<float>(ev(m),0xc4)<=100.f-20.f-9.6f-1.f&&load<float>(ev(m),0xd0)>=100.f+60.f+9.6f+1.f);   // bottom kept, sequence covered
+   store(ev(m),0x54,90.f);store(mdl.data(),0x260,-40.f);store(mdl.data(),0x26c,40.f);}
   engine[74]=before;store(m,0,1);}
 
  // --- v0.10.10: monster lag compensation. During a player's PostThink, while he attacked in the last 1.5 s, a living
@@ -657,10 +670,20 @@ int main(int argc,char** argv_){
   // s4_lake_e0: its own rain falls in co-op (an unnamed rain_modify): kept, no message of ours; our bed (no loop of its own).
   store(globals,0x0c,intern("s4_lake_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();lines.clear();
   downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();assert(downpour.storm&&!downpour.ourRain&&rains()==0&&logged("rain the map's own")&&heard("1:6:ambience/rain_urban.wav"));
-  // s4_park_e0: snow (its rain_modify is named, so the map's own never falls in co-op): our snow, half the drops, no rain bed.
+  // s4_park_e0: a snow map (its rain_modify is named, so the map's own never falls in co-op): rain, never snow (Katz,
+  // v0.11.0), all the drops, the rain bed; the game's own RainData (its snow switched on by a trigger) asks for rain too.
   store(globals,0x0c,intern("s4_park_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();lines.clear();
   downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();
-  assert(downpour.snow&&rains()==2&&(last_type(91)->bytes==std::vector<int>{400,1})&&!heard("rain_urban")&&!heard("raingarage")&&logged("rain snow where each player is"));
+  assert(downpour.snow&&rains()==2&&(last_type(91)->bytes==std::vector<int>{800,0})&&heard("1:6:ambience/rain_urban.wav")&&logged("rain on where each player is (the map's snow turned to rain)"));
+  message_begin(1,91,nullptr,p1);write_short(300);for(float c:{1000.f,0.f,0.f,0.f,0.f})write_coord(c);write_short(1);write_coord(900.f);message_end();
+  assert((last_type(91)->bytes==std::vector<int>{300,0}));
+  // s4_buscity_e0: its own snow falls in co-op (an unnamed rain_modify): taken over, our rain.
+  store(globals,0x0c,intern("s4_buscity_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();lines.clear();
+  downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();
+  assert(downpour.ourRain&&rains()==2&&(last_type(91)->bytes==std::vector<int>{800,0})&&logged("(the map's snow turned to rain)"));
+  // DownPour off: the game's own RainData is as the game sends it.
+  downpour_map_changed();downpour=Downpour{};message_begin(1,91,nullptr,p1);write_short(300);for(float c:{1000.f,0.f,0.f,0.f,0.f})write_coord(c);write_short(1);write_coord(900.f);message_end();
+  assert((last_type(91)->bytes==std::vector<int>{300,1}));
   // s4_asylum1_e0 plays its own rain loop: no bed of ours.
   store(globals,0x0c,intern("s4_asylum1_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();
   downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();assert(downpour.loops&&!heard("rain_urban")&&!heard("raingarage"));
@@ -832,6 +855,6 @@ int main(int argc,char** argv_){
  std::puts("PASS v0.10.8 fixture: respawn unlocks 30 s after going down (countdown, the native lose-weapons notice held off, hardcore unchanged, cleared once up); monster abs boxes cover their sequence box and hitboxes grow once per model");
  std::puts("PASS v0.10.9 fixture: sc_loseitems (off: 30 s and items kept; on: 60 s and lost); a respawned player goes beside a free partner, a revived one stays; a player in a used spawn room goes beside a free partner or through the room teleport; a player whose slot has no co-op spawn on the map goes beside spawn 1-3 once his game is in");
  std::puts("PASS v0.10.10 fixture: monster lag compensation (while a player attacked in the last 1.5 s his PostThink sees each living monster where his game drew it, by his ping; put back after, fields the PostThink changed kept; sv_unlag, sv_maxunlag, cl_lc; teleports not slid)");
- std::puts("PASS DownPour fixture: sc_downpour off by default and read at the map start; every map precaches the storm sounds and six monster calls; no birds or crickets; grey (BlackWhite 100, the game's own off held at it); dark copies of the day endings answer to their maps' names, drop the 3D sky marker and are routed to while DownPour is on; maps with sky make four flash lights and send each player rain from the sky over him or over the column by his window (deeper past a tall hall, none where it would fall indoors; a sky drawn by faces textured sky, black on s4_forest5, outdoors under a grate), black fog and a rain bed (indoors quieter); strikes flicker the light above each player (by the window for one indoors) with a screen flash, none over a fade of the game's own; calm while busy; a hurt player sends the director to rest; a game over caps the next try; own fog, own working rain and own rain loops kept, snow on snow maps; no sky: thunder and the rain on the roof only; phase 2: footsteps, a slowed monster call with a lower echo and a phone behind a player (none with a monster near or hunting, none in the rest), a shape in a close flash, the Maglite flicker (kept off if switched off, restored at a map change), a shake outdoors; phase 3: monsters darker (render effect 33) and x1.25 health once (not bosses, corpses, own effects, restored ones; staged ones once in play; none while eased; x2.3 with sc_scale), faster while hunting a player, an ammo box of the nearest player's gun at a kill, a syringe first while eased");
+ std::puts("PASS DownPour fixture: sc_downpour off by default and read at the map start; every map precaches the storm sounds and six monster calls; no birds or crickets; grey (BlackWhite 100, the game's own off held at it); dark copies of the day endings answer to their maps' names, drop the 3D sky marker and are routed to while DownPour is on; maps with sky make four flash lights and send each player rain from the sky over him or over the column by his window (deeper past a tall hall, none where it would fall indoors; a sky drawn by faces textured sky, black on s4_forest5, outdoors under a grate), black fog and a rain bed (indoors quieter); strikes flicker the light above each player (by the window for one indoors) with a screen flash, none over a fade of the game's own; calm while busy; a hurt player sends the director to rest; a game over caps the next try; own fog, own working rain and own rain loops kept, rain (never snow) on snow maps and over the game's own snow; no sky: thunder and the rain on the roof only; phase 2: footsteps, a slowed monster call with a lower echo and a phone behind a player (none with a monster near or hunting, none in the rest), a shape in a close flash, the Maglite flicker (kept off if switched off, restored at a map change), a shake outdoors; phase 3: monsters darker (render effect 33) and x1.25 health once (not bosses, corpses, own effects, restored ones; staged ones once in play; none while eased; x2.3 with sc_scale), faster while hunting a player, an ammo box of the nearest player's gun at a kill, a syringe first while eased");
  return 0;
 }
