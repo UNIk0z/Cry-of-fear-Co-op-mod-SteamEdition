@@ -1325,6 +1325,64 @@ Edict* drowned_index(int index,Edict* engineAnswer){
 // own think "the player" is its live player enemy (the same m_hEnemy), so it
 // fights whichever player it is after; without one, the engine answer.
 Edict* roofboss_enemy(Edict* e){return live(e)&&!std::strcmp(classname(e),"monster_roofboss")?drowned_enemy(e):nullptr;}
+// v0.11.2 (Katz 2026-12-04: "the bosses get confused between players ... they get stuck targeting one of them
+// without doing much"). The game's AI takes the nearest player it sees (decomp monsters.cpp BestVisibleEnemy) and,
+// each time that changes, a new enemy interrupts what it was doing (GetEnemy, bits_COND_NEW_ENEMY): with two players
+// at about the same distance a boss can start over think after think. The Doctor keeps the first player in pPlayer
+// (CDoctorBoss +0x368 in the 1.6a hl.dll: Spawn sets it once, MonsterThink aims and shoots at it, Killed's m_bKilled
+// is +0x36c) and the Carcass turns and attacks only at "the player" it sees (v0.3 gave it its own enemy): with the host
+// down or behind cover they stood there. Now each boss holds one target. During that boss's own think the other
+// players carry FL_NOTARGET, which Look skips (monsters.cpp 430), "the player" is the target, and the Doctor's pPlayer
+// is the target; all of it is undone right after. The target changes only when it is down or gone, after 3 s out of
+// sight while another player is in sight, or after 10 s while another player in sight is nearer by 64 units.
+// Alone, or with nobody up, nothing changes.
+constexpr float BossTargetUnseen=3.f,BossTargetHold=10.f,BossTargetNearer=64.f;
+struct BossTarget{int serial=-1;Edict* who=nullptr;int whoSerial=-1;float since=0,seen=-100;};
+std::unordered_map<Edict*,BossTarget> bossTargets;std::vector<std::pair<Edict*,int>> bossHidden;int bossTargetLines=0;
+bool boss_target_class(const char* cls){if(!std::strcmp(cls,"monster_booksimonsledgehammer"))return true;for(const char* b:BossClasses)if(!std::strcmp(cls,b))return true;return false;}
+bool boss_target_valid(Edict* p){return live(p)&&!std::strcmp(classname(p),"player")&&view_alive(p)&&client_ready(p);}
+std::array<float,3> eye_of(Edict* e){auto v=vars(e);return {load<float>(v,8)+load<float>(v,0x178),load<float>(v,12)+load<float>(v,0x17c),load<float>(v,16)+load<float>(v,0x180)};}
+bool boss_sees(Edict* boss,Edict* p){
+ if(!engine[31])return true;const auto a=eye_of(boss),b=eye_of(p);Trace t{};
+ eng<void(__cdecl*)(const float*,const float*,int,Edict*,Trace*)>(31)(a.data(),b.data(),1,boss,&t);return t.fraction>=1.f;   // walls only
+}
+float boss_distance(Edict* boss,Edict* p){auto a=vars(boss),b=vars(p);float d=0;for(int k=0;k<3;++k){const float x=load<float>(a,8+k*4)-load<float>(b,8+k*4);d+=x*x;}return std::sqrt(d);}
+Edict* boss_target_pick(Edict* boss){
+ auto v=vars(boss);if(!v||load<int>(v,0x174)!=0||load<float>(v,0x164)<=0)return nullptr;
+ const auto players=connected_players();if(players.size()<2)return nullptr;
+ const float now=load<float>(globals,0);auto& t=bossTargets[boss];if(t.serial!=serial(boss))t={serial(boss)};
+ Edict* best=nullptr;bool bestSeen=false;float bestDistance=0;
+ for(auto p:players){if(!boss_target_valid(p))continue;const bool seen=boss_sees(boss,p);const float d=boss_distance(boss,p);
+  if(!best||(seen&&!bestSeen)||(seen==bestSeen&&d<bestDistance)){best=p;bestSeen=seen;bestDistance=d;}}
+ const bool had=t.who&&serial(t.who)==t.whoSerial;bool keep=had&&boss_target_valid(t.who);const int old=had?eng<int(__cdecl*)(Edict*)>(71)(t.who):0;char why[96]{};
+ if(keep&&boss_sees(boss,t.who))t.seen=now;
+ if(keep&&bestSeen&&best!=t.who){
+  if(now-t.seen>BossTargetUnseen){keep=false;std::snprintf(why,sizeof(why),"lost sight of player=%d",old);}
+  else if(now-t.since>BossTargetHold&&boss_distance(boss,t.who)>bestDistance+BossTargetNearer){keep=false;std::snprintf(why,sizeof(why),"held player=%d 10 s, player=%d is nearer",old,eng<int(__cdecl*)(Edict*)>(71)(best));}}
+ else if(!keep&&had)std::snprintf(why,sizeof(why),"player=%d is down or gone",old);
+ if(keep)return t.who;
+ if(!had){Edict* own=drowned_enemy(boss);if(own&&boss_target_valid(own)&&boss_sees(boss,own)){best=own;bestSeen=true;std::snprintf(why,sizeof(why),"its own enemy");}}
+ if(!best){t.who=nullptr;return nullptr;}
+ if(!*why)std::snprintf(why,sizeof(why),bestSeen?"nearest in sight":"nearest");
+ t.who=best;t.whoSerial=serial(best);t.since=now;t.seen=bestSeen?now:-100.f;
+ if(bossTargetLines<200){++bossTargetLines;char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] BOSS %s targets player=%d (%s)\n",classname(boss),eng<int(__cdecl*)(Edict*)>(71)(best),why);log(line);}
+ return best;
+}
+// Around the boss's think (adapter.cpp think): returns the target, which "the player" answers with.
+Edict* boss_think_begin(Edict* boss){
+ bossHidden.clear();if(!scoped()||!globals||!live(boss)||!boss_target_class(classname(boss)))return nullptr;
+ Edict* target=boss_target_pick(boss);if(!target)return nullptr;
+ for(auto p:connected_players()){if(p==target)continue;auto v=vars(p);if(!v)continue;const unsigned f=load<unsigned>(v,0x1a8);if(f&FlNotarget)continue;store(v,0x1a8,f|FlNotarget);bossHidden.push_back({p,serial(p)});}
+ if(!std::strcmp(classname(boss),"monster_doctorboss")){void* d=eng<void*(__cdecl*)(Edict*)>(64)(boss);void* p=eng<void*(__cdecl*)(Edict*)>(64)(target);if(d&&p)store(d,0x368,p);}
+ // Ending 4b: the wheelchair Simon (CBookSimon, decomp CoF_SickSimon.cpp MonsterThink) caches the first player in
+ // pPlayer (+0x38c in the 1.6a hl.dll: one write, after the first-player lookup; Killed's pPlayerWhoKilledMe is +0x388)
+ // and turns to, traces to and shoots only that player's chair (player+0x390 m_pWheelchair). Every player rides one
+ // (pp-runtime.hpp), so the target is put there when it has a chair.
+ if(!std::strcmp(classname(boss),"monster_booksimon")){void* d=eng<void*(__cdecl*)(Edict*)>(64)(boss);void* p=nullptr;std::size_t n=0;
+  if(d&&player_memory(target,p,n)&&resolve(load<std::uint32_t>(p,0x390),load<int>(p,0x394)))store(d,0x38c,p);}
+ return target;
+}
+void boss_think_end(){for(const auto& [p,s]:bossHidden){auto v=live(p)&&serial(p)==s?vars(p):nullptr;if(v)store(v,0x1a8,load<unsigned>(v,0x1a8)&~FlNotarget);}bossHidden.clear();}
 void drowned_reset(){drownedThinker=nullptr;drownedVictims.clear();drownedLines=0;}
 // v0.5 (C2, the chapter 8 valves): CCoFStrangle::Use (decomp CoF_Strangle.cpp)
 // strangles the FIRST player, while the scene is started by whoever turned the
@@ -2188,9 +2246,18 @@ void climb_follow_frame(){
   char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STORYTELEPORT player=%d off the ladder: %s player=%d\n",eng<int(__cdecl*)(Edict*)>(71)(o),moved?"moved beside":"no free spot beside",eng<int(__cdecl*)(Edict*)>(71)(f.leader));log(line);
  }
 }
+// v0.11.2 (Katz 2026-12-04: "player a is down, player b initiates a cutscene, downed player gets tped and cannot be
+// revived"). find_landing gives a spot where a standing hull fits, up to 36 units above the floor (its lifted rings),
+// or above it where the floor beside the leader is lower. A living player falls from there; a body does not
+// (PlayerDeathThink made it MOVETYPE_NONE), and the engine takes FL_ONGROUND off it at its next command, from
+// pmove's ground test 2 units under it (pm_shared.c PM_CatagorizePosition, sv_user.c). CBasePlayer::Use revives
+// only a body with FL_ONGROUND (decomp player.cpp 14940): that body could never be revived. It now lies on the
+// floor under the spot (a body keeps the standing hull, player.cpp 2449), on the ground.
 void story_body_move(Edict* o,Edict* leader){
  auto a=vars(leader),q=vars(o);if(!a||!q)return;std::array<float,3> at{};if(!find_landing({load<float>(a,8),load<float>(a,12),load<float>(a,16)},o,at))return;
- for(int k=0;k<3;++k)store(q,0x20+k*4,0.f);eng<void(__cdecl*)(Edict*,const float*)>(28)(o,at.data());
+ const auto floor=hull_trace(at,{at[0],at[1],at[2]-160.f},false,o);if(floor.allSolid||floor.startSolid||floor.fraction>=1.f)return;
+ at[2]-=160.f*floor.fraction;
+ for(int k=0;k<3;++k)store(q,0x20+k*4,0.f);eng<void(__cdecl*)(Edict*,const float*)>(28)(o,at.data());store(q,0x1a8,load<unsigned>(q,0x1a8)|0x200u);   // FL_ONGROUND
 }
 int story_gather(Edict* leader,float atLeast,int& failed,float yaw=NoYaw){
  int moved=0;const float now=load<float>(globals,0);auto a=vars(leader);if(!a||teleports_off())return 0;
@@ -2605,4 +2672,4 @@ void lag_restore(){
  lagMoved.clear();
 }
 void lag_reset(){lagTracks.clear();lagMoved.clear();lagAttack.clear();lagLogged.clear();}
-void coop_map_changed(){lag_reset();levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void coop_map_changed(){lag_reset();bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

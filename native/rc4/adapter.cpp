@@ -473,7 +473,7 @@ int __cdecl spawn(Edict* e){
  return result;
 }
 void __cdecl think(Edict* e){crumb("think",e);LadderQueueScope ladderQueue(e);   // v0.10.8 (ladder-runtime.hpp)
- firstPlayerLookup=false;if(!scoped()){opening_think_evidence(e);native<void(__cdecl*)(Edict*)>(2)(e);return;}auto decision=puzzle_before_think(e);if(decision==PuzzleDecision::Block)return;drowned_begin(e);Edict* acting=barPlayer&&serial(barPlayer)==barPlayerSerial&&!std::strncmp(classname(e),"cof_puzzlebar",13)?barPlayer:roofboss_enemy(e);if(!acting)acting=strangle_activator(e);const bool bar=acting!=nullptr;if(bar)actingPlayer=acting;native<void(__cdecl*)(Edict*)>(2)(e);if(bar)actingPlayer=nullptr;drowned_end();door_ready_after_think(e);firstPlayerLookup=false;if(decision==PuzzleDecision::ForwardOwned)puzzle_after_think();give_flush();}
+ firstPlayerLookup=false;if(!scoped()){opening_think_evidence(e);native<void(__cdecl*)(Edict*)>(2)(e);return;}auto decision=puzzle_before_think(e);if(decision==PuzzleDecision::Block)return;drowned_begin(e);Edict* acting=barPlayer&&serial(barPlayer)==barPlayerSerial&&!std::strncmp(classname(e),"cof_puzzlebar",13)?barPlayer:boss_think_begin(e);if(!acting)acting=strangle_activator(e);const bool bar=acting!=nullptr;if(bar)actingPlayer=acting;native<void(__cdecl*)(Edict*)>(2)(e);if(bar)actingPlayer=nullptr;drowned_end();boss_think_end();door_ready_after_think(e);firstPlayerLookup=false;if(decision==PuzzleDecision::ForwardOwned)puzzle_after_think();give_flush();}
 void __cdecl put(Edict* e){crumb("putinserver",e);native<void(__cdecl*)(Edict*)>(18)(e);void* p=nullptr;std::size_t n=0;if(scoped()&&player_memory(e,p,n))puzzle_on_player_initialized(e,p,n);}
 void __cdecl client_command(Edict* e){
  crumb("command",e);

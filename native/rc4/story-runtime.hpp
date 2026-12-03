@@ -230,8 +230,18 @@ std::unordered_map<Edict*,int> storyApplied;
 // becomes the shared cap; every player, players who join later and every
 // level change get it, and checkpoints save it, until the story clears it.
 int capShared=0;std::unordered_map<Edict*,std::pair<int,int>> capSeen;   // serial, last value seen
-void story_reset(){endingShared=0;doctorShared=0;capShared=0;storyBank.clear();storyApplied.clear();capSeen.clear();}
-void story_map_changed(){storyApplied.clear();capSeen.clear();}
+// v0.11.2 (Katz: "make sure the ending flags are also properly saved"): a game over with no save of the map (saving
+// off, sv_coop_nosave) restarts it with what everyone had on entering it (carry_map_changed); the shared ending flags,
+// the doctor's weapon and the health cap kept what the failed try chose. They go back to their values on entering the
+// map too. A save of the map is loaded after this and wins (story_load).
+struct StoryArrival {int ending=0,doctor=0,cap=0;} storyArrival;
+void story_reset(){endingShared=0;doctorShared=0;capShared=0;storyArrival={};storyBank.clear();storyApplied.clear();capSeen.clear();}
+void story_map_changed(){
+ if(gameOverMap.empty())storyArrival={endingShared,doctorShared,capShared};
+ else{endingShared=storyArrival.ending;doctorShared=storyArrival.doctor;capShared=storyArrival.cap;
+  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] ENDING game over on %.40s: back to flags=%d doctor=%d as everyone entered the map\n",gameOverMap.c_str(),endingShared,doctorShared);log(line);}
+ storyApplied.clear();capSeen.clear();
+}
 int ending_bits(void* p){return (load<unsigned char>(p,0x4cd)?1:0)|(load<unsigned char>(p,0x4ce)?2:0)|(load<unsigned char>(p,0x4cf)?4:0);}
 int health_cap(void* p){const int cap=load<int>(p,0x60c);return cap>=0&&cap<=2?cap:0;}
 void send_health_cap(Edict* e,int cap){
@@ -276,6 +286,7 @@ void story_capture(Checkpoint& value){story_adopt();value.endingFlags=endingShar
 void story_load(const Checkpoint& value){
  endingShared=value.endingFlags;doctorShared=value.doctorWeapon;storyBank.clear();storyApplied.clear();
  capShared=0;capSeen.clear();for(const auto& p:value.players){storyBank[p.identity]={p.healthCap,p.nightVision};capShared=(std::max)(capShared,p.healthCap);}
+ storyArrival={endingShared,doctorShared,capShared};
 }
 
 // --- Coming back after a kick (coop-fixes-007) -----------------------------------

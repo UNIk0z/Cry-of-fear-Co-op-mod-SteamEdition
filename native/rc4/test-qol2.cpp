@@ -286,6 +286,14 @@ int main(int argc,char** argv_){
   // Facing after a story teleport: the destination's yaw, not the moved player's old view.
   store(ev(p1),0x54,10.f);store(ev(p2),8,1500.f);lastAngles.clear();int failed=0;assert(story_gather(p1,160.f,failed,90.f)==1&&lastAngles=="0 90.00 0");
   store(ev(p2),8,1500.f);lastAngles.clear();assert(story_gather(p1,160.f,failed)==1&&lastAngles=="0 10.00 0");   // no destination (a scene's end): the leader's
+  // v0.11.2: a downed partner's body goes with the story onto the floor, never in the air: a body never falls
+  // (MOVETYPE_NONE), the engine takes FL_ONGROUND off a body 2 units above the floor at its next command, and the
+  // game revives only a body on the ground. The leader stands 24 units up (a step, a jump): his spot is no floor.
+  {void* originBefore=engine[28];engine[28]=reinterpret_cast<void*>(&origin_);const float leaderZ=load<float>(ev(p1),16),bodyZ=load<float>(ev(p2),16),health=load<float>(ev(p2),0x164);const unsigned flags=load<unsigned>(ev(p2),0x1a8);
+   store(ev(p1),16,60.f);store(ev(p2),8,1500.f);store(ev(p2),16,36.f);store(ev(p2),0x164,0.f);store(ev(p2),0x174,2);store(ev(p2),0x108,0);store(ev(p2),0x1a8,flags&~0x200u);
+   failed=0;assert(story_gather(p1,160.f,failed)==0&&failed==0&&load<float>(ev(p2),8)!=1500.f);                                  // the body went (not counted as moved)
+   assert(std::fabs(load<float>(ev(p2),16)-36.f)<0.01f&&(load<unsigned>(ev(p2),0x1a8)&0x200u));                                  // on the floor, on the ground: revivable
+   store(ev(p1),16,leaderZ);store(ev(p2),16,bodyZ);store(ev(p2),0x164,health);store(ev(p2),0x174,0);store(ev(p2),0x1a8,flags);engine[28]=originBefore;}
   // sc_noteleports 1: nobody is gathered.
   cvars["sc_noteleports"]=1;hostOptions.next=-1;host_options_frame();assert(teleports_off());store(ev(p2),8,1500.f);assert(story_gather(p1,160.f,failed,90.f)==0&&load<float>(ev(p2),8)==1500.f);
   cvars["sc_noteleports"]=0;hostOptions.next=-1;host_options_frame();assert(!teleports_off());
@@ -515,6 +523,46 @@ int main(int argc,char** argv_){
   // A teleport between two thinks is not slid.
   lag_command(joiner,cmd.data());think(12.1f,2000.f,4,30.f);now(12.15f);fakePing=0;assert(!lag_rewind(joiner)&&x()==2000.f);
   original[24]=postBefore;engine[28]=originBefore;engine[139]=nullptr;store(m,0,1);lag_reset();cvars.erase("sv_unlag");cvars.erase("sv_maxunlag");clLc.clear();}
+
+ // --- v0.11.2 (Katz): a boss fights one player at a time. The game's AI takes the nearest player it sees and starts over
+ //     each time that changes; the Doctor and the Carcass took "the player" (the host). During a boss's own think the
+ //     other players are out of its sight (FL_NOTARGET, which Look skips) and "the player" is its target; the Doctor's
+ //     cached player (+0x368) is the target. The target changes when it is down or gone, after 3 s out of sight while
+ //     another player is in sight, or after 10 s while another player in sight is nearer.
+ {const Edict keep3=entities[3],keep4=entities[4];store(&entities[3],0,1);store(&entities[4],0,1);void* thinkBefore=original[2];
+  static Edict* seenAs=nullptr;static unsigned hid1=0,hid2=0;
+  struct Boss{static void __cdecl think(Edict*){seenAs=rc4::find(nullptr,"classname","player");hid1=load<unsigned>(ev(&entities[1]),0x1a8)&0x80u;hid2=load<unsigned>(ev(&entities[2]),0x1a8)&0x80u;}};
+  original[2]=reinterpret_cast<void*>(&Boss::think);
+  player(1,0,0);player(2,200,0);auto saw=monster(20,"monster_bosschainsaw",1000.f);store(ev(saw),8,150.f);store(ev(saw),12,300.f);store(ev(saw),16,36.f);
+  auto run=[&](Edict* b,float t){now(t);seenAs=nullptr;hid1=hid2=0;rc4::think(b);};
+  lines.clear();run(saw,300.f);assert(seenAs==p2&&hid1&&!hid2&&logged("BOSS monster_bosschainsaw targets player=2 (nearest in sight)"));   // p2 is nearer
+  assert(!(load<unsigned>(ev(p1),0x1a8)&0x80u));                                                                                         // visible again after its think
+  store(ev(p1),8,150.f);store(ev(p1),12,260.f);run(saw,301.f);assert(seenAs==p2&&hid1);                                                 // p1 now nearer: no flip
+  store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);lines.clear();run(saw,302.f);assert(seenAs==p1&&hid2&&logged("targets player=1 (player=2 is down or gone)"));
+  store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);run(saw,303.f);assert(seenAs==p1);                                                   // up again: the target stays
+  store(ev(p1),8,700.f);run(saw,304.f);assert(seenAs==p1);                                                                               // behind the wall for 1 s: still him
+  lines.clear();run(saw,307.5f);assert(seenAs==p2&&logged("targets player=2 (lost sight of player=1)"));                                // 3.5 s unseen, p2 in sight
+  store(ev(p1),8,150.f);store(ev(p1),12,280.f);run(saw,312.f);assert(seenAs==p2);                                                       // p1 nearer, within 10 s
+  lines.clear();run(saw,318.f);assert(seenAs==p1&&logged("targets player=1 (held player=2 10 s, player=1 is nearer)"));                 // 10.5 s on p2
+  // A player the game already keeps out of sight (the load wait) stays so after the think.
+  store(ev(p2),0x1a8,load<unsigned>(ev(p2),0x1a8)|0x80u);run(saw,319.f);assert(load<unsigned>(ev(p2),0x1a8)&0x80u);store(ev(p2),0x1a8,load<unsigned>(ev(p2),0x1a8)&~0x80u);
+  // The Doctor keeps the host in +0x368 for the fight: the target is put there before each of his thinks.
+  auto doc=monster(21,"monster_doctorboss",400.f);allocate(doc,0x3a8);store(ev(doc),8,150.f);store(ev(doc),12,300.f);store(ev(doc),16,36.f);store(pd(doc),0x368,pd(p1));
+  store(ev(p1),0x174,2);store(ev(p1),0x164,0.f);run(doc,320.f);assert(load<void*>(pd(doc),0x368)==pd(p2)&&seenAs==p2);
+  store(ev(p1),0x174,0);store(ev(p1),0x164,100.f);
+  // Ending 4b: the wheelchair Simon keeps the host in +0x38c and aims only at that player's chair (player+0x390). The
+  // target is put there when it has a chair; a target without one leaves it as it was.
+  auto chair=monster(23,"wheelchair",100.f);auto simon=monster(24,"monster_booksimon",300.f);allocate(simon,0x390);
+  store(ev(simon),8,150.f);store(ev(simon),12,300.f);store(ev(simon),16,36.f);store(pd(simon),0x38c,pd(p1));
+  store(pd(p2),0x390,static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(chair)));store(pd(p2),0x394,323);
+  store(ev(p1),0x174,2);store(ev(p1),0x164,0.f);run(simon,323.f);assert(load<void*>(pd(simon),0x38c)==pd(p2));
+  store(ev(p1),0x174,0);store(ev(p1),0x164,100.f);
+  store(pd(p2),0x390,0u);store(pd(simon),0x38c,pd(p1));run(simon,324.f);assert(load<void*>(pd(simon),0x38c)==pd(p1));
+  store(chair,0,1);store(simon,0,1);
+  // Alone, or a monster that is no boss: the game's own way.
+  store(p2,0,1);store(pd(doc),0x368,pd(p1));run(doc,321.f);assert(load<void*>(pd(doc),0x368)==pd(p1)&&!hid1);store(p2,0,0);
+  auto plain=monster(22,"monster_zombie",100.f);store(ev(plain),8,150.f);store(ev(plain),12,300.f);store(ev(plain),16,36.f);run(plain,322.f);assert(!hid1&&!hid2);
+  store(saw,0,1);store(doc,0,1);store(plain,0,1);original[2]=thinkBefore;entities[3]=keep3;entities[4]=keep4;player(1,0,0);player(2,200,0);}
 
  // --- v0.10.9 (Katz): sc_loseitems (off by default): respawn unlocks after 60 s and the items are lost; off, 30 s and kept.
  //     A respawned player goes beside the nearest free partner, a revived one stays where he got up. A player in a

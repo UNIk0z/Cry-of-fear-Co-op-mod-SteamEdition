@@ -177,6 +177,16 @@ int main(int argc,char** argv_){
  // Checkpoint schema 4 carries them; a new campaign clears them.
  {Checkpoint value;story_capture(value);assert(value.endingFlags==3);story_reset();assert(endingShared==0);story_load(value);assert(endingShared==3);
   reset_players();story_reset();story_frame();assert(!load<unsigned char>(pd(e),0x4cd));}
+ // v0.11.2: a game over with no save of the map (saving off) restarts it as everyone entered it: a choice made in the
+ // failed try (P345 given, the doctor's weapon) is undone; the flags carried in stay. A save of the map then wins.
+ reset_players();story_reset();story_map_changed();store<unsigned char>(pd(e),0x4cd,1);story_frame();
+ reset_players();story_map_changed();story_frame();assert(endingShared==1);
+ store<unsigned char>(pd(e),0x4ce,1);store(pd(e),0x5b0,1);story_frame();assert(endingShared==3&&doctorShared==1);
+ lines.clear();gameOverMap="s4_asylum1";story_adopt();reset_players();story_map_changed();gameOverMap.clear();story_frame();
+ assert(endingShared==1&&doctorShared==0&&load<unsigned char>(pd(e),0x4cd)==1&&!load<unsigned char>(pd(e),0x4ce)&&load<int>(pd(e),0x5b0)==0);
+ assert(logged("ENDING game over on s4_asylum1: back to flags=1 doctor=0 as everyone entered the map"));
+ {Checkpoint v;v.endingFlags=7;v.doctorWeapon=2;story_load(v);gameOverMap="s4_asylum1";story_map_changed();gameOverMap.clear();assert(endingShared==7&&doctorShared==2);}
+ story_reset();
 
  // v0.7: the Doctor's shot (one player's health cap) becomes every player's; night vision stays per player.
  reset_players();story_reset();messages.clear();register_message("HealthCap",1);assert(healthCapMessage==77);
