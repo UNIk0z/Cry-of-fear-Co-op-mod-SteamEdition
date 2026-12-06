@@ -39,7 +39,7 @@ void __cdecl native_noop(Edict*){}
 void __cdecl free_private(Edict*){}
 std::vector<std::string> stuffed;
 void __cdecl stuff_(Edict* e,const char* format,...){va_list a;va_start(a,format);const char* text=va_arg(a,const char*);va_end(a);stuffed.push_back(std::to_string(index(e))+":"+text);}
-int listen(){return 0;}
+int listen_(){return 0;}
 int fakePing=0;
 void __cdecl fake_ping(const Edict*,int* ping,int* loss){*ping=fakePing;*loss=0;}
 bool logged(const char* part){for(const auto& l:lines)if(l.find(part)!=std::string::npos)return true;return false;}
@@ -285,7 +285,7 @@ int main(int argc,char** argv_){
  departedPlayers["profile:x"].hasPose=true;rejoin_map_changed();assert(fanouts.empty()&&!departedPlayers["profile:x"].hasPose);rejoin_reset();profileBindings.clear();original[3]=nullptr;original[16]=nullptr;engine[14]=nullptr;
 
  // coop-fixes-007 smoother movers: each client once per campaign map.
- engine[41]=reinterpret_cast<void*>(&stuff_);engine[115]=reinterpret_cast<void*>(&listen);reset_players();netTuned.clear();
+ engine[41]=reinterpret_cast<void*>(&stuff_);engine[115]=reinterpret_cast<void*>(&listen_);reset_players();netTuned.clear();
  net_tune(e);net_tune(e);net_tune(other);
  assert(stuffed.size()==2&&stuffed[0]=="1:cl_updaterate 100\nex_interp 0.01\nsc_report\n"&&stuffed[1]=="2:rate 100000\ncl_updaterate 100\ncl_cmdrate 100\nex_interp 0.06\nsc_report\n"&&logged("NET tuned player=1"));
  netTuned.clear();store(globals,0x0c,10);net_tune(e);assert(stuffed.size()==2);store(globals,0x0c,1);engine[41]=nullptr;

@@ -1,0 +1,103 @@
+// relay.hpp over a fake Steam network and real loopback UDP sockets (v0.12.0): a host, a friend, a stranger in the
+// lobby and a friend on another version; the game packets go friend game -> friend relay -> "Steam" -> host relay ->
+// host server and back. No Steam, no game.
+#include "relay.hpp"
+#include <cassert>
+#include <cstdio>
+#include <algorithm>
+#include <deque>
+
+struct FakeNet;
+struct FakeLobby {std::uint64_t owner=0;std::vector<std::uint64_t> members;std::map<std::string,std::string> data;};
+struct FakeNet {
+ std::map<std::uint64_t,std::deque<steamrelay::Message>> queues[2];
+ std::set<std::pair<std::uint64_t,std::uint64_t>> friends;
+ std::map<std::uint64_t,FakeLobby> lobbies;std::uint64_t nextLobby=900;
+ std::map<std::string,std::uint64_t> games;   // who plays in which lobby (friends_in_game)
+ bool befriend(std::uint64_t a,std::uint64_t b){friends.insert({a,b});friends.insert({b,a});return true;}
+};
+struct FakeSteam : steamrelay::RelaySteam {
+ FakeNet& net;std::uint64_t id;std::map<std::uint64_t,std::pair<int,std::uint64_t>> calls;std::uint64_t nextCall=1;int sent=0;
+ FakeSteam(FakeNet& n,std::uint64_t i):net(n),id(i){}
+ std::uint64_t me() override {return id;}
+ bool send(std::uint64_t to,const void* d,int n,bool,int ch) override {steamrelay::Message m;m.from=id;m.data.assign(static_cast<const char*>(d),static_cast<const char*>(d)+n);net.queues[ch][to].push_back(m);++sent;return true;}
+ void receive(int ch,std::vector<steamrelay::Message>& out) override {auto& q=net.queues[ch][id];while(!q.empty()){out.push_back(q.front());q.pop_front();}}
+ void accept(std::uint64_t) override {}
+ void close(std::uint64_t peer) override {for(auto& q:net.queues){auto& d=q[peer];d.erase(std::remove_if(d.begin(),d.end(),[&](const steamrelay::Message& m){return m.from==id;}),d.end());}}
+ bool is_friend(std::uint64_t other) override {return net.friends.count({id,other})>0;}
+ std::string name(std::uint64_t other) override {return "player"+std::to_string(other);}
+ int scans=0;std::set<std::uint64_t> asked,known;
+ std::vector<steamrelay::FriendGame> friends_in_game() override {++scans;std::vector<steamrelay::FriendGame> out;for(auto& [lobbyId,l]:net.lobbies)if(is_friend(l.owner))out.push_back({l.owner,lobbyId});return out;}
+ std::uint64_t create_lobby(int) override {const auto c=nextCall++;calls[c]={1,0};return c;}
+ std::uint64_t join_lobby(std::uint64_t lobby) override {const auto c=nextCall++;calls[c]={2,lobby};return c;}
+ int created(std::uint64_t call,std::uint64_t& lobby) override {auto& c=calls.at(call);if(c.first!=1)return -1;lobby=net.nextLobby++;net.lobbies[lobby].owner=id;net.lobbies[lobby].members={id};c.first=0;return 1;}
+ int entered(std::uint64_t call,std::uint64_t& lobby) override {auto& c=calls.at(call);if(c.first!=2||!net.lobbies.count(c.second))return -1;lobby=c.second;net.lobbies[lobby].members.push_back(id);c.first=0;return 1;}
+ void leave_lobby(std::uint64_t lobby) override {auto it=net.lobbies.find(lobby);if(it==net.lobbies.end())return;if(it->second.owner==id){net.lobbies.erase(it);return;}auto& m=it->second.members;m.erase(std::remove(m.begin(),m.end(),id),m.end());}
+ void set_lobby(std::uint64_t lobby,const char* k,const char* v) override {net.lobbies[lobby].data[k]=v;}
+ std::string lobby_data(std::uint64_t lobby,const char* k) override {if(!known.count(lobby))return {};auto it=net.lobbies.find(lobby);if(it==net.lobbies.end())return {};auto d=it->second.data.find(k);return d==it->second.data.end()?"":d->second;}
+ void request_lobby(std::uint64_t lobby) override {if(asked.count(lobby))known.insert(lobby);asked.insert(lobby);}
+ std::vector<std::uint64_t> lobby_members(std::uint64_t lobby) override {auto it=net.lobbies.find(lobby);return it==net.lobbies.end()?std::vector<std::uint64_t>{}:it->second.members;}
+ std::uint64_t lobby_owner(std::uint64_t lobby) override {auto it=net.lobbies.find(lobby);return it==net.lobbies.end()?0:it->second.owner;}
+};
+
+static std::uint64_t clock_ms=1000;
+static void run(std::initializer_list<steamrelay::Relay*> relays,int rounds=6,std::uint64_t stepMs=100){for(int i=0;i<rounds;++i){clock_ms+=stepMs;for(auto r:relays)r->step(clock_ms);Sleep(1);}}
+static bool logged(const steamrelay::Relay& r,const char* text){for(const auto& l:r.lines)if(l.find(text)!=std::string::npos)return true;return false;}
+static int drain(SOCKET s,std::vector<std::string>& got,sockaddr_in* from=nullptr){int n=0;char b[9000];for(;;){sockaddr_in f{};int len=sizeof(f);const int k=recvfrom(s,b,sizeof(b),0,reinterpret_cast<sockaddr*>(&f),&len);if(k<=0)break;got.emplace_back(b,k);if(from)*from=f;++n;}return n;}
+static void send_to(SOCKET s,unsigned short port,const std::string& data){sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);a.sin_port=htons(port);sendto(s,data.data(),static_cast<int>(data.size()),0,reinterpret_cast<sockaddr*>(&a),sizeof(a));}
+
+// The relay thread in a DLL that is unloaded (the engine quits): parked by DllMain, the process goes on.
+static void unload_check(const char* dll){
+ HMODULE m=LoadLibraryA(dll);assert(m);
+ auto start=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(m,"worker_start"));auto ticks=reinterpret_cast<LONG(__cdecl*)()>(GetProcAddress(m,"worker_ticks"));
+ assert(start&&ticks&&start()==1);Sleep(50);assert(ticks()>0);
+ assert(FreeLibrary(m));assert(!GetModuleHandleA(dll));Sleep(200);   // a thread still running in the DLL would crash here
+}
+int main(int argc,char** argv){
+ if(argc>1)unload_check(argv[1]);
+ WSADATA w{};assert(WSAStartup(MAKEWORD(2,2),&w)==0);
+ FakeNet net;net.befriend(1,2);net.befriend(1,4);   // 1 hosts; 2 and 4 are his friends; 3 is nobody's
+ FakeSteam hs(net,1),fs(net,2),ss(net,3),os(net,4);steamrelay::Relay host(hs),buddy(fs),stranger(ss),other(os);
+ SOCKET server=steamrelay::udp_local(0);assert(server!=INVALID_SOCKET);const unsigned short serverPort=steamrelay::udp_port(server);
+ // The host opens a friends-only lobby with what the Join list shows.
+ host.start_host(serverPort,4,"v0.12.0");host.set_info({{"sc","1"},{"map","s4_park_e0"},{"version","v0.12.0"},{"players","1"},{"max","4"}});
+ run({&host},3);assert(host.hosting()&&host.lobby()&&logged(host,"lobby open")&&net.lobbies.at(host.lobby()).data.at("map")=="s4_park_e0");
+ // The friend's list shows him; the stranger's does not (not a friend).
+ buddy.listing(true,"v0.12.0");stranger.listing(true,"v0.12.0");run({&buddy,&stranger},1);assert(buddy.rows().empty());run({&buddy,&stranger},6);
+ assert(buddy.rows().size()==1&&buddy.rows()[0].name=="player1"&&buddy.rows()[0].map=="s4_park_e0"&&buddy.rows()[0].players==1&&buddy.rows()[0].sameVersion&&!buddy.rows()[0].full&&stranger.rows().empty());
+ // Join: lobby, link, ready; the friend's game gets a local port.
+ buddy.join(host.lobby(),"v0.12.0");const int scansBefore=fs.scans;run({&host,&buddy},12);assert(fs.scans==scansBefore);
+ assert(buddy.join_state()==steamrelay::JoinState::Ready&&buddy.local_port()>=steamrelay::FriendPortBase&&host.friends_linked()==1&&logged(host,"a friend linked"));
+ // The friend's game talks to the host's server and back, unchanged.
+ SOCKET game=steamrelay::udp_local(0);send_to(game,buddy.local_port(),"\xff\xff\xff\xffgetchallenge steam\n");run({&host,&buddy},4,10);
+ std::vector<std::string> atServer;sockaddr_in client{};assert(drain(server,atServer,&client)==1&&atServer[0]=="\xff\xff\xff\xffgetchallenge steam\n"&&client.sin_addr.s_addr==htonl(INADDR_LOOPBACK));
+ sendto(server,"\xff\xff\xff\xff" "A00000000 12345",19,0,reinterpret_cast<sockaddr*>(&client),sizeof(client));run({&host,&buddy},4,10);
+ std::vector<std::string> atGame;assert(drain(game,atGame)==1&&atGame[0]==std::string("\xff\xff\xff\xff" "A00000000 12345",19));
+ // A packet bigger than any GoldSrc packet is dropped; so is a flood past 3000 a second.
+ {std::string big(steamrelay::MaxGamePacket+1,'x');fs.send(1,big.data(),static_cast<int>(big.size()),false,0);run({&host},1,1);atServer.clear();assert(drain(server,atServer)==0);
+  for(int i=0;i<3100;++i)fs.send(1,"p",1,false,0);host.step(clock_ms);Sleep(20);atServer.clear();drain(server,atServer);assert(atServer.size()<=3000&&atServer.size()>2900);}
+ // A stranger in the lobby is never linked; packets from him go nowhere.
+ stranger.join(host.lobby(),"v0.12.0");run({&host,&stranger},12);
+ assert(stranger.join_state()==steamrelay::JoinState::Refused&&stranger.join_problem().find("not on your Steam friends")!=std::string::npos&&host.friends_linked()==1);
+ auto inLobby=[&](std::uint64_t who){const auto& m=net.lobbies.at(host.lobby()).members;return std::find(m.begin(),m.end(),who)!=m.end();};
+ assert(!inLobby(3)&&stranger.local_port()==0);
+ // A stranger who stays in the lobby (a modified game) and says hello anyway: the host still refuses him.
+ net.lobbies.at(host.lobby()).members.push_back(3);run({&host},6);
+ ss.send(1,"SCR1 hello v0.12.0",18,true,1);ss.send(1,"sneaky",6,false,0);run({&host},6);atServer.clear();assert(drain(server,atServer)==0&&host.friends_linked()==1&&logged(host,"not a Steam friend"));
+ // A friend on another co-op version is told so and not linked.
+ other.join(host.lobby(),"v0.11.0");run({&host,&other},12);
+ assert(other.join_state()==steamrelay::JoinState::Refused&&other.join_problem()=="The host has co-op v0.12.0, you have v0.11.0."&&host.friends_linked()==1&&!inLobby(4)&&other.local_port()==0);
+ // A friend silent for 30 s is dropped; one who says bye at once.
+ run({&host},2,16000);assert(host.friends_linked()==0&&logged(host,"timed out"));
+ buddy.stop_join();buddy.join(host.lobby(),"v0.12.0");run({&host,&buddy},12);assert(buddy.join_state()==steamrelay::JoinState::Ready&&host.friends_linked()==1);
+ buddy.stop_join();run({&host},2);assert(host.friends_linked()==0&&logged(host,"left"));
+ // The host stops: the lobby closes and a linked friend learns it.
+ buddy.join(host.lobby(),"v0.12.0");run({&host,&buddy},12);assert(buddy.join_state()==steamrelay::JoinState::Ready);
+ other.listing(true,"v0.12.0");run({&other},1);const int otherScans=os.scans;other.start_host(serverPort,4,"v0.12.0");run({&other},40);assert(os.scans==otherScans);other.stop_host();
+ host.stop_host();run({&buddy},2);assert(buddy.join_state()==steamrelay::JoinState::Lost&&buddy.join_problem()=="The host stopped hosting."&&net.lobbies.empty());
+ // Nothing a relay logs names a player or an ID.
+ for(const auto* r:{&host,&buddy,&stranger,&other})for(const auto& l:r->lines)assert(l.find("player")==std::string::npos||l.find("player in the lobby")!=std::string::npos);
+ closesocket(game);closesocket(server);WSACleanup();
+ std::puts("PASS relay fixture: friends-only lobby with the Join list data, friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded. No Steam or game.");
+ return 0;
+}

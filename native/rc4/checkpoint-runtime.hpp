@@ -42,25 +42,90 @@ int user_id(Edict* e){return engine[113]?eng<int(__cdecl*)(Edict*)>(113)(e):0;}
 std::string auth_id(Edict* e){if(!engine[143]||!live(e))return {};const char* id=eng<const char*(__cdecl*)(Edict*)>(143)(e);return id?id:"";}
 std::string steam_identity(Edict* e){std::string s=auth_id(e);if(!checkpoint_identity(s)||s.rfind("STEAM_",0)!=0||s=="STEAM_ID_LAN"||s=="STEAM_ID_PENDING")return {};return s;}
 std::vector<Edict*> connected_players(){std::vector<Edict*> out;if(!globals)return out;for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(e)&&std::strcmp(classname(e),"player")==0)out.push_back(e);}return out;}
-bool unique_steam(Edict* e,const std::vector<Edict*>& players){
- const auto s=steam_identity(e);if(s.empty())return false;int n=0;
- for(auto q:players)if(!profileBindings.count(user_id(q))&&steam_identity(q)==s)++n;return n==1;
+// v0.12.0 (Katz: "every first run of our mod generates a unique ID that players dont see but stays there and we use
+// that as the determined key for the save files"): each game's adapter keeps a random ID in cryoffear/storycoop_id.txt,
+// made on its first run (install_id_local), and sets it at GameInit as the userinfo key "_sc". The engine sends a
+// "_" key to the server but strips it from what the other clients get (SV_FullClientUpdate), so players never see
+// it. A game reached through the Steam relay runs sv_lan 1, where every Steam ID reads STEAM_ID_LAN; this ID still
+// tells the players apart. 12 characters of base32 (60 bits), "\_sc\" and all: 17 bytes of the 256 a userinfo holds.
+constexpr const char* InstallKey="_sc";
+bool install_id_valid(const std::string& s){return s.size()==12&&std::all_of(s.begin(),s.end(),[](char c){return (c>='a'&&c<='z')||(c>='2'&&c<='7');});}
+std::string install_identity(Edict* e){
+ if(!live(e)||!engine[106]||!engine[107])return {};char* info=eng<char*(__cdecl*)(Edict*)>(106)(e);
+ const char* v=info?eng<char*(__cdecl*)(char*,char*)>(107)(info,const_cast<char*>(InstallKey)):nullptr;const std::string s=v?v:"";
+ return install_id_valid(s)?"id:"+s:std::string{};
+}
+bool unique_install(Edict* e,const std::vector<Edict*>& players){
+ const auto s=install_identity(e);if(s.empty())return false;int n=0;
+ for(auto q:players)if(!profileBindings.count(user_id(q))&&install_identity(q)==s)++n;return n==1;
+}
+// This game's own ID: read from storycoop_id.txt, or made and written there on the first run.
+std::string install_id_local(const std::filesystem::path& dir){
+ if(dir.empty())return {};const auto file=dir/L"storycoop_id.txt";
+ {std::ifstream in(file);std::string s;if(in&&std::getline(in,s)){while(!s.empty()&&(s.back()=='\r'||s.back()==' '))s.pop_back();if(install_id_valid(s))return s;}}
+ static const char* const alphabet="abcdefghijklmnopqrstuvwxyz234567";std::random_device random;std::string s;
+ for(int i=0;i<12;++i)s+=alphabet[random()&31u];
+ std::ofstream out(file,std::ios::binary|std::ios::trunc);out<<s<<"\r\n";out.close();
+ return out?s:std::string{};
+}
+// GameInit (adapter.cpp game_init), before the command line's +connect runs: this game's ID into its own userinfo.
+std::string game_dir_path_string(){char dir[MAX_PATH]{};if(!engine[99])return {};eng<void(__cdecl*)(char*)>(99)(dir);return dir[0]&&std::memchr(dir,0,MAX_PATH)?std::string(dir):std::string{};}
+void install_id_announce(){
+ const std::string dir=game_dir_path_string();const std::string id=dir.empty()?std::string{}:install_id_local(std::filesystem::path(dir));
+ if(id.empty()||!engine[39]){log("[STORYCOOP_RC4] ID none: storycoop_id.txt could not be read or written; saves use the Steam ID\n");return;}
+ eng<void(__cdecl*)(const char*)>(39)((std::string("setinfo ")+InstallKey+" "+id+"\n").c_str());log("[STORYCOOP_RC4] ID set for this game\n");
+}
+// v0.12.0 (Katz 2026-12-06: "make sure that save files from previous versions are somehow brought over ... is there no
+// real way to bring steamID?"): saves key players by their Steam ID again, in the form every save before 0.12 used
+// ("STEAM_0:Y:Z"), so old saves find everyone as they are. A game reached through the Steam relay runs sv_lan 1, where
+// the engine reads every Steam ID as STEAM_ID_LAN; the ID then comes from elsewhere:
+//  - verified: the engine's (a direct join; the host runs sv_lan 0 then), or the host's Steam relay: each friend's game
+//    reaches the server from its own local port (127.0.0.1:<port>, ClientConnect's address) and Valve's relay names
+//    the Steam account behind it (relay-runtime.hpp relay_peer_for_port); the host's own (his game set it);
+//  - reported: each game reads its own account's Steam ID from the running Steam client and sets it at GameInit as
+//    the hidden userinfo key "_sid" (relay-runtime.hpp steam_id_announce; "_" keys never reach the other clients).
+//    This is what a LAN game without the relay has. Nothing checks it, so a verified ID of the same account wins.
+// Two games on one Steam account (a test PC): neither ID is unique; the install ID tells them apart.
+constexpr const char* SteamKey="_sid";
+std::uint64_t relay_peer_for_port(unsigned short port);   // relay-runtime.hpp
+std::map<Edict*,std::string> clientAddresses;              // ClientConnect's address (adapter.cpp client_connect)
+std::string steam_text(unsigned long long id){const unsigned long long low=id&0xffffffffull;if((id>>32)!=0x01100001ull||!low)return {};return "STEAM_0:"+std::to_string(low&1u)+":"+std::to_string(low>>1);}
+std::string relay_steam(Edict* e){
+ auto it=clientAddresses.find(e);if(it==clientAddresses.end()||it->second.rfind("127.0.0.1:",0)!=0)return {};
+ const int port=std::atoi(it->second.c_str()+10);return port>0&&port<65536?steam_text(relay_peer_for_port(static_cast<unsigned short>(port))):std::string{};
+}
+std::string reported_steam(Edict* e){
+ if(!live(e)||!engine[106]||!engine[107])return {};char* info=eng<char*(__cdecl*)(Edict*)>(106)(e);
+ const char* v=info?eng<char*(__cdecl*)(char*,char*)>(107)(info,const_cast<char*>(SteamKey)):nullptr;if(!v||!*v)return {};
+ unsigned long long id=0;for(const char* c=v;*c;++c){if(*c<'0'||*c>'9'||c-v>=20)return {};id=id*10+static_cast<unsigned>(*c-'0');}
+ return steam_text(id);
+}
+std::string verified_steam(Edict* e){auto s=steam_identity(e);if(s.empty())s=relay_steam(e);if(s.empty()&&checkpoint_host(e))s=reported_steam(e);return s;}
+// The Steam ID this player goes by: a verified one held by nobody else, or a reported one nobody else has (verified or reported).
+bool steam_claim(Edict* e,const std::vector<Edict*>& players,std::string& out){
+ const auto unbound=[](Edict* q){return !profileBindings.count(user_id(q));};
+ const auto v=verified_steam(e);
+ if(!v.empty()){int n=0;for(auto q:players)if(unbound(q)&&verified_steam(q)==v)++n;if(n!=1)return false;out=v;return true;}
+ if(auth_id(e)=="STEAM_ID_PENDING")return false;
+ const auto r=reported_steam(e);if(r.empty())return false;int n=0;
+ for(auto q:players){if(!unbound(q))continue;const auto qv=verified_steam(q);if(qv==r||(qv.empty()&&reported_steam(q)==r))++n;}
+ if(n!=1)return false;out=r;return true;
 }
 // Automatic identity, no console binding required:
 // 1. host-assigned profile key (advanced fallback, unchanged);
-// 2. a valid Steam ID that is unique among connected players (user evidence:
-//    the Steam host and Sandboxie client exposed two distinct IDs);
-// 3. when IDs are LAN/duplicate (one account in two clients) the listen-server
-//    host is "auto:host" and ONE remaining unresolved player is "auto:guest".
-// PENDING waits for Steam. More than one unresolved guest stays refused, so
-// records are never merged or silently swapped.
+// 2. v0.12.0: the Steam ID (steam_claim above: engine, relay or the game's own), when it is this player's alone;
+// 3. the game's install ID ("id:..."), when unique among connected players (one Steam account in two games);
+// 4. when neither tells them apart the listen-server host is "auto:host" and ONE remaining unresolved player is
+//    "auto:guest". PENDING waits for Steam. More than one unresolved guest stays refused, so records are never merged
+//    or silently swapped.
 std::string player_identity(Edict* e){
  auto binding=profileBindings.find(user_id(e));if(binding!=profileBindings.end())return binding->second;
- if(!live(e))return {};const auto players=connected_players();
- if(unique_steam(e,players))return steam_identity(e);
+ if(!live(e))return {};const auto players=connected_players();std::string steam;
+ if(steam_claim(e,players,steam))return steam;
+ if(unique_install(e,players))return install_identity(e);
  if(auth_id(e)=="STEAM_ID_PENDING")return {};
  if(checkpoint_host(e))return "auto:host";
- int unresolved=0;for(auto q:players)if(!checkpoint_host(q)&&!profileBindings.count(user_id(q))&&!unique_steam(q,players))++unresolved;
+ int unresolved=0;for(auto q:players){std::string s;if(!checkpoint_host(q)&&!profileBindings.count(user_id(q))&&!unique_install(q,players)&&!steam_claim(q,players,s))++unresolved;}
  return unresolved==1?"auto:guest":std::string{};
 }
 std::filesystem::path checkpoint_directory(){char dir[MAX_PATH]{};if(!engine[99])return {};eng<void(__cdecl*)(char*)>(99)(dir);if(!dir[0]||!std::memchr(dir,0,MAX_PATH))return {};return std::filesystem::path(dir)/L"storycoop_saves";}
@@ -460,6 +525,26 @@ std::vector<SavedPlayer>::iterator checkpoint_role_record(Edict* e){
  return candidates==1?found:none;
 }
 void checkpoint_wait(Edict* e,const char* reason){auto& old=checkpointWait[e];if(old!=reason){old=reason;checkpoint_notice(e,reason);}}
+// The save's record for this player. v0.12.0: a save made before the install IDs holds him under his Steam ID: the
+// record moves to his install ID (and the owner with it), so the next save keys him by the ID.
+// A save keys each player as he was known then. When this player is known by another key now, his record moves to it:
+//  - a save made during the 0.12 tests keyed him by his install ID; he now has his Steam ID;
+//  - he plays a second game on one Steam account (his install ID now) and the save has that account's Steam ID;
+//  - a save from two games on one account (or LAN IDs) has "auto:guest": the first guest without a record takes it.
+std::vector<SavedPlayer>::iterator checkpoint_record_for(Edict* e,const std::string& identity){
+ const auto find=[&](const std::string& key){return key.empty()?playerBank.end():std::find_if(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& p){return p.identity==key;});};
+ auto it=find(identity);if(it!=playerBank.end()||identity.empty())return it;
+ const char* why=nullptr;
+ if(identity.rfind("STEAM_",0)==0){it=find(install_identity(e));why="his install ID (a 0.12 test save)";}
+ else if(identity.rfind("id:",0)==0){std::string s=verified_steam(e);if(s.empty())s=reported_steam(e);it=find(s);why="the Steam ID of his account";}
+ if(it==playerBank.end()&&!checkpoint_host(e)&&identity!="auto:guest"){
+  bool taken=false;for(auto q:connected_players())if(q!=e&&player_identity(q)=="auto:guest")taken=true;
+  if(!taken){it=find("auto:guest");why="the save's one guest record";}}
+ if(it==playerBank.end())return it;
+ if(loadedCheckpoint.owner==it->identity)loadedCheckpoint.owner=identity;it->identity=identity;
+ char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP] RESTORE record moved to this player's %s from %s\n",identity.rfind("STEAM_",0)==0?"Steam ID":"key",why);log(line);
+ return it;
+}
 void checkpoint_player_frame(Edict* e){
  if(!loadingCheckpoint||checkpointRestoreFailed||!checkpoint_map(map_name())||!live(e))return;auto restored=restoredPlayers.find(e);if(restored!=restoredPlayers.end()&&restored->second==serial(e))return;
  auto host=eng<Edict*(__cdecl*)(int)>(72)(1);const auto identity=player_identity(e);
@@ -468,7 +553,7 @@ void checkpoint_player_frame(Edict* e){
  // preferred; otherwise the host role selects the owner record.
  if(!hostConfirmed){if(checkpoint_host(host)){hostConfirmed=true;if(player_identity(host)!=loadedCheckpoint.owner)log("[STORYCOOP] RESTORE host matched by role (identity changed or unavailable)\n");}else {checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: listen-server host not ready.\n");return;}}
  if(identity.empty()){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: stable player identity unavailable (Steam pending or several unidentified guests).\n");return;}int duplicates=0;for(int i=1;i<=load<int>(globals,0x90);++i){auto other=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(other)&&identity==player_identity(other))++duplicates;}if(duplicates!=1){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: duplicate identities; assign distinct saved profiles.\n");return;}
- auto it=std::find_if(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& p){return p.identity==identity;});
+ auto it=checkpoint_record_for(e,identity);
  if(it==playerBank.end()){it=checkpoint_role_record(e);if(it!=playerBank.end())log(checkpoint_host(e)?"[STORYCOOP] RESTORE host record matched by role\n":"[STORYCOOP] RESTORE guest record matched by role (single unmatched guest and record)\n");}
  if(it==playerBank.end()){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: no saved inventory matches this identity or role.\n");return;}
  // Mark before touching the inventory: a failed partial restore must never

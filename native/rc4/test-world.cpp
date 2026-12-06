@@ -87,7 +87,7 @@ Edict* manager(int slot,const char* name,std::initializer_list<std::pair<const c
 }
 int uid(Edict* e){return index(e)+10;}
 const char* auth(Edict*){return "STEAM_ID_LAN";}
-int listen(){return 0;}
+int listen_(){return 0;}
 void dir_(char* p){std::strcpy(p,gameDir.c_str());}
 std::array<std::string,3> argv_{};const char* arg(int i){return i>=0&&i<3?argv_[i].c_str():"";}
 std::vector<std::string> wire;
@@ -120,7 +120,7 @@ int main(int argc,char** argv){
  engine[46]=reinterpret_cast<void*>(&begin_);engine[47]=reinterpret_cast<void*>(&end_);engine[48]=reinterpret_cast<void*>(&byte_);engine[50]=reinterpret_cast<void*>(&short_);engine[54]=reinterpret_cast<void*>(&string_);
  engine[63]=reinterpret_cast<void*>(&alloc);engine[64]=reinterpret_cast<void*>(&pd);engine[65]=reinterpret_cast<void*>(&free_);engine[66]=reinterpret_cast<void*>(&str);engine[67]=reinterpret_cast<void*>(&intern);engine[68]=reinterpret_cast<void*>(&ev);
  engine[71]=reinterpret_cast<void*>(&index);engine[72]=reinterpret_cast<void*>(&byindex);engine[80]=reinterpret_cast<void*>(&client_print);engine[81]=reinterpret_cast<void*>(&print);engine[83]=reinterpret_cast<void*>(&arg);
- engine[99]=reinterpret_cast<void*>(&dir_);engine[113]=reinterpret_cast<void*>(&uid);engine[115]=reinterpret_cast<void*>(&listen);engine[143]=reinterpret_cast<void*>(&auth);
+ engine[99]=reinterpret_cast<void*>(&dir_);engine[113]=reinterpret_cast<void*>(&uid);engine[115]=reinterpret_cast<void*>(&listen_);engine[143]=reinterpret_cast<void*>(&auth);
  original[2]=reinterpret_cast<void*>(&think_);original[1]=reinterpret_cast<void*>(&spawn_);original[3]=reinterpret_cast<void*>(&use_);original[6]=reinterpret_cast<void*>(&key_);original[12]=reinterpret_cast<void*>(&save_);original[7]=reinterpret_cast<void*>(&entity_save_);original[13]=reinterpret_cast<void*>(&restore_);original[25]=reinterpret_cast<void*>(&empty);
  configure_puzzle({&scoped,&player_memory,&serial,&classname,&resolve,&solved});
  for(auto& e:entities)store(&e,0,1);store(&entities[0],0,0);store(ev(&entities[0]),0,intern("worldspawn"));

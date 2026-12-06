@@ -153,7 +153,7 @@ void scale_frame(){
 // with dodge on. The choice is kept per player (Steam ID, else slot) and put back when he is ready.
 constexpr std::size_t PlayerDodgeDisabled=0x1ee9;
 std::map<std::string,unsigned char> dodgeChoice;std::unordered_map<Edict*,int> dodgeApplied;
-std::string pref_key(Edict* e){std::string k=steam_identity(e);return k.empty()?"slot"+std::to_string(eng<int(__cdecl*)(Edict*)>(71)(e)):k;}
+std::string pref_key(Edict* e){std::string k=install_identity(e);if(k.empty())k=steam_identity(e);return k.empty()?"slot"+std::to_string(eng<int(__cdecl*)(Edict*)>(71)(e)):k;}
 void dodge_noted(Edict* e){void* p=nullptr;std::size_t n=0;if(player_memory(e,p,n)){dodgeChoice[pref_key(e)]=load<unsigned char>(p,PlayerDodgeDisabled);dodgeApplied[e]=serial(e);}}
 void dodge_frame(Edict* e){
  auto& done=dodgeApplied[e];if(done==serial(e)||!client_ready(e))return;done=serial(e);

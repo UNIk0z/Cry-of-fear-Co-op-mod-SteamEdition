@@ -376,8 +376,9 @@ bool menu_slot_usable(const std::filesystem::path& dir,int slot,Checkpoint& valu
  std::error_code mapError;return std::filesystem::is_regular_file(std::filesystem::path(dir).parent_path()/L"maps"/(std::wstring(value.map.begin(),value.map.end())+L".bsp"),mapError);
 }
 std::string downpour_route(const char* map);   // downpour-runtime.hpp: a day ending's dark copy while DownPour is on
+float cvar_value(const char* name);   // qol2-runtime.hpp
 std::string host_start_command(const SessionOptions& o,int difficulty,const std::string& map){
- std::string s="disconnect;maxplayers "+std::to_string(o.maxPlayers<2?2:o.maxPlayers>4?4:o.maxPlayers)+";mp_footsteps 1;sv_maxupdaterate 100;sv_lan 0;";   // v0.6.2: joins over the internet/VPN ("LAN servers are restricted to local clients (class C)")
+ std::string s="disconnect;maxplayers "+std::to_string(o.maxPlayers<2?2:o.maxPlayers>4?4:o.maxPlayers)+";mp_footsteps 1;sv_maxupdaterate 100;"+std::string(cvar_value("sc_friends")!=0?"sv_lan 1;":"sv_lan 0;");   // v0.6.2: sv_lan 0 for joins over the internet/VPN ("LAN servers are restricted to local clients (class C)"); v0.12.0: sv_lan 1 while sc_friends lets Steam friends in through the relay (they arrive from 127.0.0.1; a Steam ticket for 127.0.0.1 fails validation on sv_lan 0, CoFLink's notes), and the install IDs tell the players apart
  if(difficulty>=1&&difficulty<=4)s+="difficulty "+std::to_string(difficulty)+";";return s+"map "+downpour_route(map.c_str())+"\n";
 }
 std::string menu_host_command(int mode,std::string& notice){

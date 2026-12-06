@@ -26,8 +26,12 @@ Edict* soundFrom=nullptr;std::string soundSample;int soundCount=0;void save_soun
 std::vector<std::pair<Edict*,std::string>> played;void __cdecl stuff_(Edict* e,const char* format,...){char text[256]{};va_list a;va_start(a,format);std::vsnprintf(text,sizeof(text),format,a);va_end(a);played.emplace_back(e,text);}
 const char* arg(int i){return i>=0&&i<3?args[i].c_str():"";}
 int uid(Edict* e){return idx(e)+10;}
-const char* auth(Edict*){return "STEAM_ID_LAN";}
-int listen(){return 0;}
+std::map<Edict*,std::string> authIds,installIds;const char* auth(Edict* e){auto it=authIds.find(e);return it!=authIds.end()?it->second.c_str():"STEAM_ID_LAN";}
+char* info_buffer(Edict* e){return reinterpret_cast<char*>(e);}   // v0.12.0: the userinfo "_sc" of each player
+std::map<Edict*,std::string> reportedIds;   // v0.12.0: the userinfo "_sid" each game sets (its own account's Steam ID)
+char* info_value(char* buffer,char* key){static std::string v;const auto& m=!std::strcmp(key,"_sc")?installIds:reportedIds;auto it=m.find(reinterpret_cast<Edict*>(buffer));v=(!std::strcmp(key,"_sc")||!std::strcmp(key,"_sid"))&&it!=m.end()?it->second:"";return v.data();}
+std::vector<std::string> serverCommands;void server_command(const char* c){serverCommands.emplace_back(c?c:"");}
+int listen_(){return 0;}
 std::string coopMusic;void cvar_set(const char* n,const char* value){if(n&&!std::strcmp(n,"sv_coop_music"))coopMusic=value?value:"";}
 void dir_(char* p){std::strcpy(p,gameDir.c_str());}
 void begin_(int,int,const float*,Edict*){}void end_(){++menuMessages;}void byte_(int){}void string_(const char*){}
@@ -56,7 +60,8 @@ void player(int index,float hp){auto e=&edicts[index];store(e,0,0);store(e,4,ind
 void entity_save_(Edict*,SaveData*){}
 int main(int argc,char** argv){
  assert(argc==2);gameDir=argv[1];globals=g.data();verified=true;store(g.data(),0x90,2);store(g.data(),0x94,64);store(g.data(),0x0c,2);
- engine[14]=reinterpret_cast<void*>(&find_);engine[22]=reinterpret_cast<void*>(&remove_);engine[23]=reinterpret_cast<void*>(&named);engine[63]=reinterpret_cast<void*>(&alloc_);engine[64]=reinterpret_cast<void*>(&priv);engine[65]=reinterpret_cast<void*>(&free_);engine[66]=reinterpret_cast<void*>(&str_);engine[67]=reinterpret_cast<void*>(&intern);engine[68]=reinterpret_cast<void*>(&ev);engine[71]=reinterpret_cast<void*>(&idx);engine[72]=reinterpret_cast<void*>(&at);engine[80]=reinterpret_cast<void*>(&client_print);engine[29]=reinterpret_cast<void*>(&save_sound);engine[41]=reinterpret_cast<void*>(&stuff_);engine[81]=reinterpret_cast<void*>(&print_);engine[83]=reinterpret_cast<void*>(&arg);engine[99]=reinterpret_cast<void*>(&dir_);engine[113]=reinterpret_cast<void*>(&uid);engine[115]=reinterpret_cast<void*>(&listen);engine[143]=reinterpret_cast<void*>(&auth);engine[60]=reinterpret_cast<void*>(&cvar_set);
+ engine[14]=reinterpret_cast<void*>(&find_);engine[22]=reinterpret_cast<void*>(&remove_);engine[23]=reinterpret_cast<void*>(&named);engine[63]=reinterpret_cast<void*>(&alloc_);engine[64]=reinterpret_cast<void*>(&priv);engine[65]=reinterpret_cast<void*>(&free_);engine[66]=reinterpret_cast<void*>(&str_);engine[67]=reinterpret_cast<void*>(&intern);engine[68]=reinterpret_cast<void*>(&ev);engine[71]=reinterpret_cast<void*>(&idx);engine[72]=reinterpret_cast<void*>(&at);engine[80]=reinterpret_cast<void*>(&client_print);engine[29]=reinterpret_cast<void*>(&save_sound);engine[41]=reinterpret_cast<void*>(&stuff_);engine[81]=reinterpret_cast<void*>(&print_);engine[83]=reinterpret_cast<void*>(&arg);engine[99]=reinterpret_cast<void*>(&dir_);engine[113]=reinterpret_cast<void*>(&uid);engine[115]=reinterpret_cast<void*>(&listen_);engine[143]=reinterpret_cast<void*>(&auth);engine[60]=reinterpret_cast<void*>(&cvar_set);
+ engine[106]=reinterpret_cast<void*>(&info_buffer);engine[107]=reinterpret_cast<void*>(&info_value);engine[39]=reinterpret_cast<void*>(&server_command);
  engine[46]=reinterpret_cast<void*>(&begin_);engine[47]=reinterpret_cast<void*>(&end_);engine[48]=reinterpret_cast<void*>(&byte_);engine[54]=reinterpret_cast<void*>(&string_);
  original[1]=reinterpret_cast<void*>(&spawn_);original[3]=reinterpret_cast<void*>(&use_);original[6]=reinterpret_cast<void*>(&key_);original[12]=reinterpret_cast<void*>(&save_);original[7]=reinterpret_cast<void*>(&entity_save_);original[13]=reinterpret_cast<void*>(&restore_);original[25]=reinterpret_cast<void*>(&empty);original[39]=reinterpret_cast<void*>(&pack_);
  for(auto& e:edicts)store(&e,0,1);player(1,83);player(2,41);store(&edicts[62],0,0);store(&edicts[62],4,999);store(ev(&edicts[62]),0,3);store(&edicts[61],0,0);store(&edicts[61],4,998);store(ev(&edicts[61]),0,intern("info_teleport_destination"));store(ev(&edicts[61]),8,64.0f);for(int i:{1,2,62}){store(ev(&edicts[i]),8,1778.6f);store(ev(&edicts[i]),12,-3259.05f);store(ev(&edicts[i]),16,-775.0f);}
@@ -65,7 +70,19 @@ int main(int argc,char** argv){
  SavedPlayer p;assert(capture_player(&edicts[1],p)&&p.identity=="auto:host"&&player_identity(&edicts[2])=="auto:guest");
  // A second unidentified guest is ambiguous: nobody gets a guessed guest record.
  store(g.data(),0x90,60);player(60,50);assert(player_identity(&edicts[2]).empty()&&player_identity(&edicts[60]).empty()&&player_identity(&edicts[1])=="auto:host");
- allocations.erase(&edicts[60]);store(&edicts[60],0,1);store(g.data(),0x90,2);
+ // v0.12.0: install IDs tell the three apart even with LAN Steam IDs (relay games run sv_lan 1).
+ installIds={{&edicts[1],"aaaaaaaaaaaa"},{&edicts[2],"bbbbbbbbbbbb"},{&edicts[60],"cccccccccccc"}};
+ assert(player_identity(&edicts[1])=="id:aaaaaaaaaaaa"&&player_identity(&edicts[2])=="id:bbbbbbbbbbbb"&&player_identity(&edicts[60])=="id:cccccccccccc");
+ // The same ID twice (one game copied to another PC): neither is trusted, the roles decide as before.
+ installIds[&edicts[60]]="bbbbbbbbbbbb";assert(player_identity(&edicts[1])=="id:aaaaaaaaaaaa"&&player_identity(&edicts[2]).empty()&&player_identity(&edicts[60]).empty());
+ installIds[&edicts[60]]="BAD-ID";assert(player_identity(&edicts[60])=="auto:guest"&&player_identity(&edicts[2])=="id:bbbbbbbbbbbb");
+ installIds.clear();allocations.erase(&edicts[60]);store(&edicts[60],0,1);store(g.data(),0x90,2);
+ // This game's own ID: made once, kept in storycoop_id.txt, set into its userinfo at GameInit.
+ {const auto file=std::filesystem::path(gameDir)/"storycoop_id.txt";std::filesystem::remove(file);
+  const auto made=install_id_local(gameDir);assert(install_id_valid(made)&&std::filesystem::exists(file)&&install_id_local(gameDir)==made);
+  {std::ofstream bad(file,std::ios::trunc);bad<<"not an id\n";}const auto again=install_id_local(gameDir);assert(install_id_valid(again)&&again!=made);
+  serverCommands.clear();logged.clear();install_id_announce();assert(serverCommands.size()==1&&serverCommands[0]=="setinfo _sc "+again+"\n"&&logged_line({"ID set for this game"}));
+  for(const auto& line:logged)assert(line.find(again)==std::string::npos);std::filesystem::remove(file);}
  args={"sc_checkpoint_bind","11","host"};assert(checkpoint_command(&edicts[1],args[0].c_str()));args={"sc_checkpoint_bind","12","guest"};assert(checkpoint_command(&edicts[1],args[0].c_str()));
  assert(capture_player(&edicts[1],p)&&p.identity=="profile:host"&&p.weapons[0].clip==7&&p.ammo[1]==28);
  // Native action is an internal active placeholder, not a missing real weapon.
@@ -320,11 +337,48 @@ int main(int argc,char** argv){
   checkpoint_map_changed();assert(!playerRestoreFailed&&!loadingCheckpoint&&logged_line({"Saving allowed again"}));
   checkpoint_save(&edicts[1]);assert(std::filesystem::exists(checkpoint_directory()/"slot3.cofsave"));
   std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");std::filesystem::remove(checkpoint_directory()/"slot3.cofmap");checkpointSlot=1;playerBank.clear();}
+ // v0.12.0 (Katz: old saves must find every player): saves key players by the Steam ID again, the key of every save
+ // before 0.12. A v0.11 save (host STEAM_0:0:7, guest STEAM_0:1:42) finds both however they join: relay (sv_lan 1:
+ // the engine reads STEAM_ID_LAN; the guest's port tells his account; the host's own game set his), direct (the
+ // engine's) or LAN without the relay (each game's own "_sid"). Install IDs are set in every case.
+ {const auto oldSave=[&]{playerBank.clear();SavedPlayer old;old.identity="STEAM_0:1:42";old.health=55;playerBank.push_back(old);SavedPlayer owner;owner.identity="STEAM_0:0:7";owner.health=80;playerBank.push_back(owner);loadedCheckpoint.owner="STEAM_0:0:7";};
+  const auto both=[&](const char* host,const char* guest){return player_identity(&edicts[1])==host&&player_identity(&edicts[2])==guest;};
+  assert(steam_text(76561197960265742ull)=="STEAM_0:0:7"&&steam_text(76561197960265813ull)=="STEAM_0:1:42"&&steam_text(0)==""&&steam_text(0x0110000200000005ull)=="");
+  installIds={{&edicts[1],"aaaaaaaaaaaa"},{&edicts[2],"bbbbbbbbbbbb"}};oldSave();logged.clear();
+  // Relay: before this change the guest was id:bbbbbbbbbbbb and found nothing.
+  reportedIds={{&edicts[1],"76561197960265742"}};clientAddresses[&edicts[2]]="127.0.0.1:50001";relayRuntime.ports={{static_cast<unsigned short>(50001),76561197960265813ull}};
+  assert(both("STEAM_0:0:7","STEAM_0:1:42"));
+  auto it=checkpoint_record_for(&edicts[2],player_identity(&edicts[2]));assert(it!=playerBank.end()&&it->health==55&&it->identity=="STEAM_0:1:42"&&!logged_line({"record moved"}));
+  assert(checkpoint_record_for(&edicts[1],player_identity(&edicts[1]))->health==80);
+  relayRuntime.ports={{static_cast<unsigned short>(50002),76561197960265813ull}};assert(both("STEAM_0:0:7","id:bbbbbbbbbbbb"));   // another port: not his
+  relayRuntime.ports.clear();clientAddresses.clear();
+  // Direct join: the engine's IDs.
+  reportedIds.clear();authIds={{&edicts[1],"STEAM_0:0:7"},{&edicts[2],"STEAM_0:1:42"}};assert(both("STEAM_0:0:7","STEAM_0:1:42"));authIds.clear();
+  // LAN without the relay: each game's own.
+  reportedIds={{&edicts[1],"76561197960265742"},{&edicts[2],"76561197960265813"}};assert(both("STEAM_0:0:7","STEAM_0:1:42"));
+  // A guest claiming the host's account gets nothing of it: the host's is verified, the guest falls back to his install ID.
+  reportedIds[&edicts[2]]="76561197960265742";assert(both("STEAM_0:0:7","id:bbbbbbbbbbbb"));
+  authIds={{&edicts[1],"STEAM_0:0:7"}};reportedIds.erase(&edicts[1]);assert(both("STEAM_0:0:7","id:bbbbbbbbbbbb"));authIds.clear();
+  // Bad values are ignored.
+  reportedIds={{&edicts[1],"76561197960265742"},{&edicts[2],"7656119796026581x"}};assert(both("STEAM_0:0:7","id:bbbbbbbbbbbb"));
+  // Two games on one Steam account: the install IDs tell them apart; the account's record goes to the first that asks.
+  reportedIds={{&edicts[1],"76561197960265813"},{&edicts[2],"76561197960265813"}};assert(both("STEAM_0:1:42","id:bbbbbbbbbbbb"));
+  reportedIds={{&edicts[2],"76561197960265813"}};authIds={{&edicts[1],"STEAM_0:1:42"},{&edicts[2],"STEAM_0:1:42"}};assert(both("id:aaaaaaaaaaaa","id:bbbbbbbbbbbb"));
+  oldSave();logged.clear();it=checkpoint_record_for(&edicts[2],player_identity(&edicts[2]));assert(it!=playerBank.end()&&it->health==55&&it->identity=="id:bbbbbbbbbbbb"&&logged_line({"record moved to this player's key from the Steam ID of his account"}));
+  authIds.clear();
+  // A save from the 0.12 tests keyed the guest by his install ID: it moves to his Steam ID.
+  reportedIds={{&edicts[1],"76561197960265742"},{&edicts[2],"76561197960265813"}};playerBank.clear();{SavedPlayer t;t.identity="id:bbbbbbbbbbbb";t.health=33;playerBank.push_back(t);}
+  logged.clear();it=checkpoint_record_for(&edicts[2],player_identity(&edicts[2]));assert(it!=playerBank.end()&&it->health==33&&it->identity=="STEAM_0:1:42"&&logged_line({"record moved to this player's Steam ID from his install ID"}));
+  // A save from two games on one account (auto:host/auto:guest): the host by his role, the guest takes the one guest record.
+  playerBank.clear();{SavedPlayer h;h.identity="auto:host";playerBank.push_back(h);SavedPlayer gst;gst.identity="auto:guest";gst.health=21;playerBank.push_back(gst);}
+  logged.clear();it=checkpoint_record_for(&edicts[2],player_identity(&edicts[2]));assert(it!=playerBank.end()&&it->health==21&&it->identity=="STEAM_0:1:42"&&logged_line({"the save's one guest record"}));
+  assert(checkpoint_record_for(&edicts[1],player_identity(&edicts[1]))==playerBank.end());   // the host's own record goes by the owner (role)
+  authIds.clear();installIds.clear();reportedIds.clear();playerBank.clear();loadedCheckpoint={};}
  // v0.3 audit: the main menu map ends the game; a Continue prepared for the next map survives.
  {carryBank["auto:host"]=SavedPlayer{};mapStates["s4_apartment1"]=MapState{};checkpointRestoreFailed=true;gameOverMap="s4_start_e0";
   Checkpoint next;next.map="s4_start_e0";loadedCheckpoint=next;checkpointPrepared=true;checkpointSlot=2;
   store(g.data(),0x0c,intern("c_game_menu1"));menu_reset();
   assert(carryBank.empty()&&mapStates.empty()&&!checkpointRestoreFailed&&gameOverMap.empty()&&checkpointPrepared&&checkpointSlot==2&&loadedCheckpoint.map=="s4_start_e0");
   checkpointPrepared=false;loadedCheckpoint={};store(g.data(),0x0c,2);}
- std::puts("PASS owned checkpoint runtime: card-path inventory restore with soft equipped/teleport always applied, automatic host/guest identities without console binding, ambiguous-guest refusal, role-matched and exact-profile restores, save blocked while a role-matched guest awaits restore, Continue request file (exact map, menu boot, malformed, stale map), host-only recorder slot list (1/2/3, list again on reuse, timeout, walk away), partner shown 'Only host can save the game' while at a recorder, save sound on every client, native menu/fade interception, SDK reconstruction, readback, no repeated grants, reason-coded diagnostics without identities, inventory/phone carried across map changes with game-over revert, busy-partner saves, story weapons for every player, player models packed but not drawn (EF_NODRAW) in scene cameras, own player always sent, v0.1 carry read at the level change (frozen players included, dead keep their record), story weapons owed to a dead player, Simon actors drawn only in scene views. NOT Cry of Fear gameplay verification.");
+ std::puts("PASS owned checkpoint runtime: card-path inventory restore with soft equipped/teleport always applied, automatic host/guest identities without console binding, v0.12.0 install IDs (unique ones key the player, a copied or bad one falls back to the roles; made once in storycoop_id.txt and set as the private userinfo _sc; a Steam-ID record of an older save moves to the ID), ambiguous-guest refusal, role-matched and exact-profile restores, save blocked while a role-matched guest awaits restore, Continue request file (exact map, menu boot, malformed, stale map), host-only recorder slot list (1/2/3, list again on reuse, timeout, walk away), partner shown 'Only host can save the game' while at a recorder, save sound on every client, native menu/fade interception, SDK reconstruction, readback, no repeated grants, reason-coded diagnostics without identities, inventory/phone carried across map changes with game-over revert, busy-partner saves, story weapons for every player, player models packed but not drawn (EF_NODRAW) in scene cameras, own player always sent, v0.1 carry read at the level change (frozen players included, dead keep their record), story weapons owed to a dead player, Simon actors drawn only in scene views. NOT Cry of Fear gameplay verification.");
 }

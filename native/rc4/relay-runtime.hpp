@@ -1,0 +1,244 @@
+// Included in adapter.cpp after downpour-runtime.hpp. The Steam relay in the game (v0.12.0): relay.hpp is the core
+// (adapted from CoFLink by Mhdshehri, MIT; the credits are there). This file binds it to the Steam client the game
+// already runs, runs it on its own thread, opens the host's lobby when he hosts and connects a friend's game when his
+// link is up.
+//
+// The Steam client: Cry of Fear's steam_api.dll is from 2013 (SteamClient012, no networking messages), but it is only
+// the doorway: its SteamClient() is the running Steam client's ISteamClient012, whose GetISteamGenericInterface
+// (slot 12) hands out the client's current interfaces by version. The classes below declare those interfaces' slots
+// in the order of the Steamworks SDK 1.57 headers (isteamclient.h, isteamuser.h, isteamfriends.h, isteammatchmaking.h,
+// isteamutils.h, isteamnetworkingmessages.h, isteamnetworkingutils.h); the slots the relay never calls are pads.
+// SteamId has a constructor like CSteamID, so MSVC passes and returns it the way the client's own build does.
+// Struct layouts are Windows' (VALVE_CALLBACK_PACK_LARGE, pack 8; SteamNetworkingIdentity pack 1, 136 bytes): a
+// message's data at +0, size +4, sender identity +12 (CoFLink found +12 between two real accounts), m_pfnRelease +180.
+namespace steamabi {
+struct SteamId {std::uint64_t value;SteamId():value(0){}SteamId(std::uint64_t v):value(v){}};
+#pragma pack(push,1)
+struct Identity {int type=16,size=8;std::uint64_t id=0;std::uint32_t reserved[30]{};};   // k_ESteamNetworkingIdentityType_SteamID
+#pragma pack(pop)
+static_assert(sizeof(Identity)==136,"SteamNetworkingIdentity");
+struct FriendGameInfo {std::uint64_t game;std::uint32_t ip;std::uint16_t port,queryPort;std::uint64_t lobby;};
+static_assert(sizeof(FriendGameInfo)==24&&offsetof(FriendGameInfo,lobby)==16,"FriendGameInfo_t");
+struct LobbyCreated {int result;std::uint64_t lobby;};   // callback 513
+static_assert(sizeof(LobbyCreated)==16&&offsetof(LobbyCreated,lobby)==8,"LobbyCreated_t");
+struct LobbyEnter {std::uint64_t lobby;std::uint32_t permissions;bool locked;std::uint32_t response;};   // callback 504; response 1 = success
+static_assert(sizeof(LobbyEnter)==24&&offsetof(LobbyEnter,response)==16,"LobbyEnter_t");
+#define SC_PAD(n) virtual void pad##n()=0;
+class Client012 {public:
+ SC_PAD(0)SC_PAD(1)SC_PAD(2)SC_PAD(3)SC_PAD(4)
+ virtual void* GetISteamUser(int user,int pipe,const char* version)=0;                       // 5
+ SC_PAD(6)SC_PAD(7)
+ virtual void* GetISteamFriends(int user,int pipe,const char* version)=0;                    // 8
+ virtual void* GetISteamUtils(int pipe,const char* version)=0;                               // 9
+ virtual void* GetISteamMatchmaking(int user,int pipe,const char* version)=0;                // 10
+ SC_PAD(11)
+ virtual void* GetISteamGenericInterface(int user,int pipe,const char* version)=0;           // 12
+};
+class User023 {public: SC_PAD(0)SC_PAD(1) virtual SteamId GetSteamID()=0;};                     // 2
+class Friends017 {public:
+ SC_PAD(0)SC_PAD(1)SC_PAD(2)
+ virtual int GetFriendCount(int flags)=0;                                                    // 3
+ virtual SteamId GetFriendByIndex(int index,int flags)=0;                                    // 4
+ SC_PAD(5)SC_PAD(6)
+ virtual const char* GetFriendPersonaName(SteamId id)=0;                                     // 7
+ virtual bool GetFriendGamePlayed(SteamId id,FriendGameInfo* info)=0;                        // 8
+ SC_PAD(9)SC_PAD(10)SC_PAD(11)SC_PAD(12)SC_PAD(13)SC_PAD(14)SC_PAD(15)SC_PAD(16)
+ virtual bool HasFriend(SteamId id,int flags)=0;                                             // 17
+};
+class Matchmaking009 {public:
+ SC_PAD(0)SC_PAD(1)SC_PAD(2)SC_PAD(3)SC_PAD(4)SC_PAD(5)SC_PAD(6)SC_PAD(7)SC_PAD(8)SC_PAD(9)SC_PAD(10)SC_PAD(11)SC_PAD(12)
+ virtual std::uint64_t CreateLobby(int type,int maxMembers)=0;                               // 13
+ virtual std::uint64_t JoinLobby(SteamId lobby)=0;                                           // 14
+ virtual void LeaveLobby(SteamId lobby)=0;                                                   // 15
+ SC_PAD(16)
+ virtual int GetNumLobbyMembers(SteamId lobby)=0;                                            // 17
+ virtual SteamId GetLobbyMemberByIndex(SteamId lobby,int index)=0;                           // 18
+ virtual const char* GetLobbyData(SteamId lobby,const char* key)=0;                          // 19
+ virtual bool SetLobbyData(SteamId lobby,const char* key,const char* value)=0;               // 20
+ SC_PAD(21)SC_PAD(22)SC_PAD(23)SC_PAD(24)SC_PAD(25)SC_PAD(26)SC_PAD(27)
+ virtual bool RequestLobbyData(SteamId lobby)=0;                                             // 28
+ SC_PAD(29)SC_PAD(30)SC_PAD(31)SC_PAD(32)SC_PAD(33)SC_PAD(34)
+ virtual SteamId GetLobbyOwner(SteamId lobby)=0;                                             // 35
+};
+class Utils010 {public:
+ SC_PAD(0)SC_PAD(1)SC_PAD(2)SC_PAD(3)SC_PAD(4)SC_PAD(5)SC_PAD(6)SC_PAD(7)SC_PAD(8)SC_PAD(9)SC_PAD(10)
+ virtual bool IsAPICallCompleted(std::uint64_t call,bool* failed)=0;                         // 11
+ SC_PAD(12)
+ virtual bool GetAPICallResult(std::uint64_t call,void* out,int size,int callback,bool* failed)=0;   // 13
+};
+class NetMessages002 {public:
+ virtual int SendMessageToUser(const Identity& to,const void* data,std::uint32_t size,int flags,int channel)=0;   // 0
+ virtual int ReceiveMessagesOnChannel(int channel,void** out,int max)=0;                     // 1
+ virtual bool AcceptSessionWithUser(const Identity& from)=0;                                 // 2
+ virtual bool CloseSessionWithUser(const Identity& peer)=0;                                  // 3
+};
+class NetUtils004 {public:
+ SC_PAD(0)SC_PAD(1)SC_PAD(2)SC_PAD(3)SC_PAD(4)SC_PAD(5)SC_PAD(6)
+ virtual bool CheckPingDataUpToDate(float maxAge)=0;                                         // 7 (InitRelayNetworkAccess calls it with 1e10)
+ SC_PAD(8)SC_PAD(9)SC_PAD(10)SC_PAD(11)SC_PAD(12)SC_PAD(13)SC_PAD(14)SC_PAD(15)
+ virtual bool SetConfigValue(int value,int scope,std::intptr_t object,int type,const void* argument)=0;   // 16
+};
+#undef SC_PAD
+}  // namespace steamabi
+
+constexpr const char* CoopVersion="v0.12.0";
+constexpr std::uint32_t CofAppId=223710;
+constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
+cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
+
+class SteamClientRelay : public steamrelay::RelaySteam {
+public:
+ bool bind(std::string& why){
+  HMODULE api=GetModuleHandleW(L"steam_api.dll");if(!api||!module_pinned(api,SteamApiPin)){why="steam_api.dll missing or a different build";return false;}
+  auto client=reinterpret_cast<steamabi::Client012*(__cdecl*)()>(GetProcAddress(api,"SteamClient"));
+  auto userHandle=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(api,"SteamAPI_GetHSteamUser"));auto pipeHandle=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(api,"SteamAPI_GetHSteamPipe"));
+  if(!client||!userHandle||!pipeHandle){why="steam_api.dll has no SteamClient";return false;}
+  auto c=client();const int user=userHandle(),pipe=pipeHandle();if(!c||!user||!pipe){why="Steam is not running for this game";return false;}
+  pipe_=pipeHandle;
+  user_=static_cast<steamabi::User023*>(c->GetISteamUser(user,pipe,"SteamUser023"));friends_=static_cast<steamabi::Friends017*>(c->GetISteamFriends(user,pipe,"SteamFriends017"));
+  utils_=static_cast<steamabi::Utils010*>(c->GetISteamUtils(pipe,"SteamUtils010"));mm_=static_cast<steamabi::Matchmaking009*>(c->GetISteamMatchmaking(user,pipe,"SteamMatchMaking009"));
+  net_=static_cast<steamabi::NetMessages002*>(c->GetISteamGenericInterface(user,pipe,"SteamNetworkingMessages002"));netUtils_=static_cast<steamabi::NetUtils004*>(c->GetISteamGenericInterface(user,pipe,"SteamNetworkingUtils004"));
+  if(!user_||!friends_||!utils_||!mm_||!net_||!netUtils_){why="the Steam client did not hand out its networking interfaces";return false;}
+  const int zero=0;netUtils_->SetConfigValue(104,1,0,1,&zero);   // k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, global, int32 0: relay only, no IP shared
+  netUtils_->CheckPingDataUpToDate(1e10f);                      // InitRelayNetworkAccess
+  me_=user_->GetSteamID().value;if(!me_){why="not logged on to Steam";return false;}
+  return true;
+ }
+ // False once the game has shut Steam down (SteamAPI_Shutdown clears the pipe): the relay thread stops calling it.
+ bool alive() const {return pipe_&&pipe_()!=0;}
+ std::uint64_t me() override {return me_;}
+ bool send(std::uint64_t to,const void* data,int size,bool reliable,int channel) override {steamabi::Identity id;id.id=to;return net_->SendMessageToUser(id,data,static_cast<std::uint32_t>(size),(reliable?SendReliable:SendUnreliableNoNagle)|SendAutoRestart,channel)==1;}
+ void receive(int channel,std::vector<steamrelay::Message>& out) override {
+  void* got[64]{};const int n=net_->ReceiveMessagesOnChannel(channel,got,64);
+  for(int i=0;i<n&&i<64;++i){auto m=static_cast<unsigned char*>(got[i]);if(!m)continue;const char* data=*reinterpret_cast<char**>(m);const int size=*reinterpret_cast<int*>(m+4);
+   const auto* from=reinterpret_cast<const steamabi::Identity*>(m+12);
+   if(data&&size>0&&size<=steamrelay::MaxGamePacket+1&&from->type==16){steamrelay::Message msg;msg.from=from->id;msg.data.assign(data,data+size);out.push_back(std::move(msg));}
+   release(m);}
+ }
+ void accept(std::uint64_t from) override {steamabi::Identity id;id.id=from;net_->AcceptSessionWithUser(id);}
+ void close(std::uint64_t peer) override {steamabi::Identity id;id.id=peer;net_->CloseSessionWithUser(id);}
+ bool is_friend(std::uint64_t id) override {return friends_->HasFriend(id,FriendFlagImmediate);}
+ std::string name(std::uint64_t id) override {const char* n=friends_->GetFriendPersonaName(id);return n?std::string(n).substr(0,32):std::string{};}
+ std::vector<steamrelay::FriendGame> friends_in_game() override {
+  std::vector<steamrelay::FriendGame> out;const int n=friends_->GetFriendCount(FriendFlagImmediate);
+  for(int i=0;i<n&&i<500;++i){const auto id=friends_->GetFriendByIndex(i,FriendFlagImmediate).value;steamabi::FriendGameInfo info{};
+   if(id&&friends_->GetFriendGamePlayed(id,&info)&&(info.game&0xffffffull)==CofAppId&&info.lobby)out.push_back({id,info.lobby});}
+  return out;
+ }
+ std::uint64_t create_lobby(int maxMembers) override {return mm_->CreateLobby(LobbyFriendsOnly,maxMembers);}
+ std::uint64_t join_lobby(std::uint64_t lobby) override {return mm_->JoinLobby(lobby);}
+ int created(std::uint64_t call,std::uint64_t& lobby) override {steamabi::LobbyCreated r{};const int s=result(call,&r,sizeof(r),513);if(s>0){if(r.result!=1)return -1;lobby=r.lobby;}return s;}
+ int entered(std::uint64_t call,std::uint64_t& lobby) override {steamabi::LobbyEnter r{};const int s=result(call,&r,sizeof(r),504);if(s>0){if(r.response!=1)return -1;lobby=r.lobby;}return s;}
+ void leave_lobby(std::uint64_t lobby) override {mm_->LeaveLobby(lobby);}
+ void set_lobby(std::uint64_t lobby,const char* key,const char* value) override {mm_->SetLobbyData(lobby,key,value);}
+ std::string lobby_data(std::uint64_t lobby,const char* key) override {const char* v=mm_->GetLobbyData(lobby,key);return v?std::string(v).substr(0,64):std::string{};}
+ void request_lobby(std::uint64_t lobby) override {mm_->RequestLobbyData(lobby);}
+ std::vector<std::uint64_t> lobby_members(std::uint64_t lobby) override {std::vector<std::uint64_t> out;const int n=mm_->GetNumLobbyMembers(lobby);for(int i=0;i<n&&i<16;++i)out.push_back(mm_->GetLobbyMemberByIndex(lobby,i).value);return out;}
+ std::uint64_t lobby_owner(std::uint64_t lobby) override {return mm_->GetLobbyOwner(lobby).value;}
+ bool releaseBroken=false;
+private:
+ steamabi::User023* user_=nullptr;steamabi::Friends017* friends_=nullptr;steamabi::Utils010* utils_=nullptr;steamabi::Matchmaking009* mm_=nullptr;
+ steamabi::NetMessages002* net_=nullptr;steamabi::NetUtils004* netUtils_=nullptr;std::uint64_t me_=0;int(__cdecl* pipe_)()=nullptr;void* releaseChecked_=nullptr;
+ int result(std::uint64_t call,void* out,int size,int callback){bool failed=false;if(!call)return -1;if(!utils_->IsAPICallCompleted(call,&failed))return failed?-1:0;if(failed)return -1;return utils_->GetAPICallResult(call,out,size,callback,&failed)&&!failed?1:-1;}
+ // m_pfnRelease (+180): only called when it points into a loaded module, so a wrong layout leaks instead of crashing.
+ // The check runs once per release function (it is always the same one), not once per message.
+ void release(unsigned char* m){
+  auto fn=*reinterpret_cast<void(__cdecl**)(void*)>(m+180);HMODULE owner=nullptr;
+  if(fn&&reinterpret_cast<void*>(fn)!=releaseChecked_&&GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(fn),&owner)&&owner)releaseChecked_=reinterpret_cast<void*>(fn);
+  if(fn&&reinterpret_cast<void*>(fn)==releaseChecked_)fn(m);else releaseBroken=true;
+ }
+};
+
+// The relay thread steps the core every millisecond; the game thread talks to it under the lock. The core is never
+// deleted: at the end of the process its destructor would call a Steam that is already shut down (and DllMain parks
+// the thread first, steamrelay::Worker).
+struct RelayRuntime {
+ std::mutex lock;SteamClientRelay steam;steamrelay::Relay* core=nullptr;steamrelay::Worker worker;bool tried=false,ready=false,connectSent=false,shownProblem=false;std::string why;
+ float nextInfo=0;steamrelay::JoinState lastState=steamrelay::JoinState::Off;
+ std::map<unsigned short,std::uint64_t> ports;   // copied each frame from the core while hosting (relay_peer_for_port)
+};
+RelayRuntime relayRuntime;
+void relay_step(void*){
+ if(relayRuntime.steam.alive()){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->step(GetTickCount64());}
+ Sleep(1);
+}
+// Made on first use (hosting with sc_friends, the Join list, a join). False without Steam: the relay stays off.
+bool relay_ready(){
+ auto& r=relayRuntime;if(r.tried)return r.ready;r.tried=true;
+ WSADATA w{};if(WSAStartup(MAKEWORD(2,2),&w)!=0){r.why="Windows sockets unavailable";log("[STORYCOOP_RC4] RELAY off: Windows sockets unavailable\n");return false;}
+ if(!r.steam.bind(r.why)){log(("[STORYCOOP_RC4] RELAY off: "+r.why+"\n").c_str());return false;}
+ r.core=new steamrelay::Relay(r.steam);timeBeginPeriod(1);
+ if(!r.worker.start(&relay_step,nullptr)){r.why="no thread for the relay";log("[STORYCOOP_RC4] RELAY off: no thread\n");return false;}
+ r.ready=true;log("[STORYCOOP_RC4] RELAY ready (Steam relay network, no direct connections)\n");return true;
+}
+// DllMain, DLL_PROCESS_DETACH: when the engine unloads this DLL (it quits, or restarts its video) the relay thread
+// must not run on in it. At process end (reserved set) Windows has already stopped the thread.
+void relay_shutdown(bool unloading){if(unloading&&relayRuntime.worker.running())relayRuntime.worker.park();}
+// World spawn of a campaign map on the listen host: friends can join through Steam while sc_friends is on.
+// The menu map: hosting ends, and a friend whose game went back to the menu after a relay join leaves the host's
+// lobby (otherwise his link stays up, keeps a place in the lobby and counts toward "full").
+void relay_world_spawned(){
+ if(!globals)return;const char* map=map_name();
+ if(map&&!std::strcmp(map,"c_game_menu1")){if(relayRuntime.ready){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_host();if(relayRuntime.connectSent){relayRuntime.connectSent=false;relayRuntime.core->stop_join();}}return;}
+ if(!scoped()||!campaign_map()||!engine[115]||eng<int(__cdecl*)()>(115)()!=0||load<int>(globals,0x90)<2)return;
+ if(cvar_value("sc_friends")==0){if(relayRuntime.ready){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_host();}return;}
+ if(!relay_ready())return;const float port=cvar_value("port");
+ std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->start_host(static_cast<unsigned short>(port>0&&port<65536?port:27015),load<int>(globals,0x90),CoopVersion);relayRuntime.nextInfo=0;
+}
+// The Steam account of the friend whose game reaches this server from 127.0.0.1:<port> through the relay; 0 if none.
+std::uint64_t relay_peer_for_port(unsigned short port){auto it=relayRuntime.ports.find(port);return it!=relayRuntime.ports.end()?it->second:0;}
+// v0.12.0 saves: this game's own Steam account, read from the running Steam client (no relay started), set once as
+// the hidden userinfo key "_sid" (checkpoint-runtime.hpp SteamKey). At GameInit, and again on the next frames of the
+// menu map while Steam is not ready yet. A Steam ID is the account's, whatever app ID the game runs under.
+std::uint64_t steam_own_id(){
+ HMODULE api=GetModuleHandleW(L"steam_api.dll");if(!api||!module_pinned(api,SteamApiPin))return 0;
+ auto client=reinterpret_cast<steamabi::Client012*(__cdecl*)()>(GetProcAddress(api,"SteamClient"));
+ auto userHandle=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(api,"SteamAPI_GetHSteamUser"));auto pipeHandle=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(api,"SteamAPI_GetHSteamPipe"));
+ if(!client||!userHandle||!pipeHandle)return 0;auto c=client();const int user=userHandle(),pipe=pipeHandle();if(!c||!user||!pipe)return 0;
+ auto u=static_cast<steamabi::User023*>(c->GetISteamUser(user,pipe,"SteamUser023"));return u?u->GetSteamID().value:0;
+}
+struct SteamAnnounce {bool done=false;int tries=0;};SteamAnnounce steamAnnounce;
+void steam_id_announce(){
+ if(steamAnnounce.done||steamAnnounce.tries>=600||!engine[39])return;++steamAnnounce.tries;
+ const auto id=steam_own_id();if(steam_text(id).empty()){if(steamAnnounce.tries==600)log("[STORYCOOP_RC4] STEAM ID none: Steam did not give this game's account; saves use the install ID\n");return;}
+ steamAnnounce.done=true;eng<void(__cdecl*)(const char*)>(39)((std::string("setinfo ")+SteamKey+" "+std::to_string(id)+"\n").c_str());log("[STORYCOOP_RC4] STEAM ID set for this game\n");
+}
+void relay_notice(const std::string& text){if(engine[80]){auto e=eng<Edict*(__cdecl*)(int)>(72)(1);if(live(e))eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,1,text.c_str());}}
+// Every frame of this game's own server (the host's game, or the menu map): the log, the lobby's data, the connect.
+// The frame never waits for the relay thread (a Join list scan asks Steam about every friend): busy, next frame.
+void relay_frame(){
+ auto& r=relayRuntime;if(!r.ready||!globals)return;std::vector<std::string> lines;steamrelay::JoinState state;unsigned short port=0;std::string problem;
+ {std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;lines.swap(r.core->lines);state=r.core->join_state();port=r.core->local_port();problem=r.core->join_problem();
+  const float now=load<float>(globals,0);
+  if(r.core->hosting())r.ports=r.core->peer_ports();else r.ports.clear();
+  if(r.core->hosting()&&(now>=r.nextInfo||now<r.nextInfo-5.f)){r.nextInfo=now+2.f;const char* map=map_name();
+   r.core->set_info({{"sc","1"},{"version",CoopVersion},{"map",map?map:""},{"players",std::to_string(connected_players().size())},{"max",std::to_string(load<int>(globals,0x90))}});}}
+ if(r.steam.releaseBroken&&!r.shownProblem){r.shownProblem=true;log("[STORYCOOP_RC4] RELAY warning: Steam messages are not released (layout differs); leaking instead of crashing\n");}
+ for(const auto& l:lines)log(l.c_str());
+ if(state!=r.lastState){r.lastState=state;
+  if(state==steamrelay::JoinState::Ready&&!r.connectSent&&port){r.connectSent=true;pendingJoin={"127.0.0.1:"+std::to_string(port),GetTickCount64()+300};}
+  if(state==steamrelay::JoinState::Refused||state==steamrelay::JoinState::Lost)relay_notice(problem);}
+}
+// The friends' Join list until the Join window has its own tab: sc_friends_list, sc_friends_join <n>, sc_friends_stop.
+void relay_print(const std::string& text){if(engine[81])eng<void(__cdecl*)(const char*)>(81)(text.c_str());}
+void __cdecl relay_list_command(){
+ if(!relay_ready()){relay_print("Steam relay unavailable: "+relayRuntime.why+"\n");return;}
+ std::vector<steamrelay::HostRow> rows;{std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->listing(true,CoopVersion);rows=relayRuntime.core->rows();}
+ if(rows.empty()){relay_print("No Steam friend is hosting a co-op game (the list refreshes every 3 seconds; type sc_friends_list again).\n");return;}
+ for(std::size_t i=0;i<rows.size();++i){const auto& h=rows[i];relay_print(std::to_string(i+1)+". "+h.name+"  "+h.map+"  "+std::to_string(h.players)+"/"+std::to_string(h.maxPlayers)+"  "+h.version+(h.full?"  full":"")+(h.sameVersion?"":"  other version")+"\n");}
+ relay_print("Type sc_friends_join <number> to join.\n");
+}
+void __cdecl relay_join_command(){
+ const char* a=engine[83]?eng<const char*(__cdecl*)(int)>(83)(1):nullptr;const int n=a?std::atoi(a):0;
+ if(!relay_ready()){relay_print("Steam relay unavailable: "+relayRuntime.why+"\n");return;}
+ std::lock_guard<std::mutex> guard(relayRuntime.lock);const auto& rows=relayRuntime.core->rows();
+ if(n<1||n>static_cast<int>(rows.size())){relay_print("No such row; type sc_friends_list first.\n");return;}
+ const auto row=rows[n-1];if(!row.sameVersion){relay_print("That host has co-op "+row.version+"; you have "+CoopVersion+".\n");return;}
+ if(row.full){relay_print("That game is full.\n");return;}
+ relayRuntime.connectSent=false;relayRuntime.core->join(row.lobby,CoopVersion);relay_print("Linking to "+row.name+" through Steam...\n");
+}
+void __cdecl relay_stop_command(){if(!relayRuntime.ready)return;std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_join();relayRuntime.core->stop_host();}
+void relay_register(){
+ if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&friendsCvar);
+ if(engine[140]){auto add=eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140);add("sc_friends_list",&relay_list_command);add("sc_friends_join",&relay_join_command);add("sc_friends_stop",&relay_stop_command);}
+}

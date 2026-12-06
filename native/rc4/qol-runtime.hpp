@@ -162,7 +162,7 @@ std::set<std::string> unstuckHinted;std::unordered_map<Edict*,std::pair<int,floa
 void unstuck_hint_frame(Edict* e){
  if(hints_off())return;
  if(controlHintMessage<=0||!scoped()||!globals||!live(e)||!client_ready(e)||!view_alive(e)||in_scene(e)||!engine[46]||!engine[47]||!engine[54])return;
- std::string key=steam_identity(e);if(key.empty())key="slot"+std::to_string(eng<int(__cdecl*)(Edict*)>(71)(e));if(unstuckHinted.count(key))return;
+ std::string key=install_identity(e);if(key.empty())key=steam_identity(e);if(key.empty())key="slot"+std::to_string(eng<int(__cdecl*)(Edict*)>(71)(e));if(unstuckHinted.count(key))return;
  const float now=load<float>(globals,0);auto& due=unstuckHintDue[e];if(due.first!=serial(e)){due={serial(e),now+8.f};return;}if(now<due.second)return;
  unstuckHinted.insert(key);
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,controlHintMessage,nullptr,e);eng<void(__cdecl*)(const char*)>(54)("storycoop_unstuck");eng<void(__cdecl*)(const char*)>(54)("txtfiles/storycoop_hints.txt");eng<void(__cdecl*)()>(47)();

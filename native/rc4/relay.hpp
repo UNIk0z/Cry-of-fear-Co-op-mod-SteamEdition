@@ -1,0 +1,257 @@
+// Steam relay core (v0.12.0; Katz 2026-12-02: "take the code, give credits but also adapt it so that host and join
+// game work inside of the game"). Adapted from CoFLink by Mhdshehri (MIT license, github.com/Mhdshehri/coflink), whose
+// relay pattern comes from Co-op Anything (github.com/cranebeaker/coop-anything). Kept from CoFLink:
+//  - the host's friends reach his co-op server through Valve's relay network (ISteamNetworkingMessages, direct
+//    connections off), so nobody learns anybody's IP; nothing listens on anything but 127.0.0.1;
+//  - the host takes packets only from his Steam friends who are in his friends-only lobby; a friend takes packets
+//    only from the host he joined;
+//  - a packet bigger than any GoldSrc packet (8192 bytes) or more than 3000 a second from one player is dropped;
+//  - channel 0 carries the game's own UDP packets unchanged, channel 1 short control messages, a keepalive every
+//    second, a peer silent for 30 s is dropped;
+//  - host: one local UDP socket per friend, connected to his own server on 127.0.0.1 (the server sees each friend as
+//    127.0.0.1:<that socket's port>); friend: one local UDP port (27115, or the next free one) his game connects to.
+// Changed for the mod: no program of its own (this core runs on a thread of the co-op adapter inside the game, see
+// relay-runtime.hpp), Cry of Fear's own app ID instead of Spacewar, one game per friend's PC (no slot byte), the
+// version check is the co-op mod's, and the friend's game is connected by the Join window itself.
+// This file has no game or Steam dependency: RelaySteam is the Steam side (relay-runtime.hpp binds it to the Steam
+// client; test-relay.cpp to a fake network), so the whole relay runs in the fixture over real loopback sockets.
+#pragma once
+#include <winsock2.h>
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+#pragma comment(lib,"ws2_32.lib")
+
+namespace steamrelay {
+
+struct Message {std::uint64_t from=0;std::vector<char> data;};
+struct FriendGame {std::uint64_t id=0,lobby=0;};
+// The Steam side. Call results: 0 still pending, 1 done, -1 failed.
+struct RelaySteam {
+ virtual ~RelaySteam()=default;
+ virtual std::uint64_t me()=0;
+ virtual bool send(std::uint64_t to,const void* data,int size,bool reliable,int channel)=0;
+ virtual void receive(int channel,std::vector<Message>& out)=0;
+ virtual void accept(std::uint64_t from)=0;
+ virtual void close(std::uint64_t peer)=0;
+ virtual bool is_friend(std::uint64_t id)=0;
+ virtual std::string name(std::uint64_t id)=0;
+ virtual std::vector<FriendGame> friends_in_game()=0;
+ virtual std::uint64_t create_lobby(int maxMembers)=0;
+ virtual std::uint64_t join_lobby(std::uint64_t lobby)=0;
+ virtual int created(std::uint64_t call,std::uint64_t& lobby)=0;
+ virtual int entered(std::uint64_t call,std::uint64_t& lobby)=0;
+ virtual void leave_lobby(std::uint64_t lobby)=0;
+ virtual void set_lobby(std::uint64_t lobby,const char* key,const char* value)=0;
+ virtual std::string lobby_data(std::uint64_t lobby,const char* key)=0;
+ virtual void request_lobby(std::uint64_t lobby)=0;
+ virtual std::vector<std::uint64_t> lobby_members(std::uint64_t lobby)=0;
+ virtual std::uint64_t lobby_owner(std::uint64_t lobby)=0;
+};
+
+constexpr int MaxGamePacket=8192,MaxPacketsPerSecond=3000;
+constexpr std::uint64_t KeepaliveMs=1000,PeerTimeoutMs=30000,MemberPollMs=500,ScanMs=3000,QuickScanMs=500,HelloMs=1000;
+constexpr unsigned short FriendPortBase=27115;
+constexpr const char* Proto="SCR1";
+
+// One row of the friends' Join list.
+struct HostRow {std::uint64_t lobby=0,host=0;std::string name,map,version;int players=0,maxPlayers=0;bool full=false,sameVersion=false;};
+enum class JoinState {Off,Entering,Linking,Ready,Refused,Lost};
+
+struct Flood {std::uint64_t second=0;int count=0;bool allow(std::uint64_t now){const auto s=now/1000;if(s!=second){second=s;count=0;}return ++count<=MaxPacketsPerSecond;}};
+
+inline SOCKET udp_local(unsigned short port){
+ SOCKET s=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);if(s==INVALID_SOCKET)return s;
+ sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);a.sin_port=htons(port);
+ u_long on=1;if(bind(s,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0||ioctlsocket(s,FIONBIO,&on)!=0){closesocket(s);return INVALID_SOCKET;}
+ return s;
+}
+inline unsigned short udp_port(SOCKET s){sockaddr_in a{};int n=sizeof(a);return getsockname(s,reinterpret_cast<sockaddr*>(&a),&n)==0?ntohs(a.sin_port):0;}
+
+// The relay's thread. It runs code of the adapter DLL, which the engine unloads (FreeLibrary) when the game quits or
+// restarts its video: a thread still running then would jump into memory that is gone and crash the game. DllMain
+// (DLL_PROCESS_DETACH by FreeLibrary) calls park(): the thread finishes its step and enters a Windows wait it never
+// leaves (SignalObjectAndWait signals "parked" inside that call), so no code of the DLL runs on it again. DllMain
+// may not wait for a thread to end (that needs the loader lock DllMain holds), hence a wait instead of an exit. At
+// process end Windows has already stopped the thread: park() is not called then. Nothing here is ever freed.
+class Worker {
+public:
+ bool start(void(*step)(void*),void* arg){
+  if(thread_)return true;step_=step;arg_=arg;parked_=CreateEventW(nullptr,TRUE,FALSE,nullptr);never_=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+  if(!parked_||!never_)return false;thread_=CreateThread(nullptr,0,&Worker::main_,this,0,nullptr);return thread_!=nullptr;
+ }
+ bool running() const {return thread_!=nullptr;}
+ // True when the thread is parked; after waitMs (a step stuck in a call) it is terminated instead.
+ bool park(DWORD waitMs=3000){
+  if(!thread_)return true;stop_=true;const bool parked=WaitForSingleObject(parked_,waitMs)==WAIT_OBJECT_0;
+  if(!parked)TerminateThread(thread_,0);CloseHandle(thread_);thread_=nullptr;return parked;
+ }
+private:
+ std::atomic<bool> stop_{false};HANDLE thread_=nullptr,parked_=nullptr,never_=nullptr;void(*step_)(void*)=nullptr;void* arg_=nullptr;
+ static DWORD WINAPI main_(void* self){
+  auto w=static_cast<Worker*>(self);while(!w->stop_.load())w->step_(w->arg_);
+  SignalObjectAndWait(w->parked_,w->never_,INFINITE,FALSE);return 0;   // never returns
+ }
+};
+
+class Relay {
+public:
+ explicit Relay(RelaySteam& steam):steam_(steam){}
+ ~Relay(){stop_host();stop_join();}
+ std::vector<std::string> lines;   // what happened, for the adapter's log (drained by its owner)
+ // ---- host ----
+ void start_host(unsigned short gamePort,int maxPlayers,const std::string& version){
+  stop_join();listing_=false;if(hosting_&&gamePort_==gamePort)return;stop_host();
+  hosting_=true;gamePort_=gamePort;maxPlayers_=maxPlayers;version_=version;lobbyCall_=steam_.create_lobby(maxPlayers);lobby_=0;
+  say(lobbyCall_?"RELAY hosting: opening a friends-only Steam lobby":"RELAY hosting refused: Steam would not open a lobby");
+  if(!lobbyCall_)hosting_=false;
+ }
+ // The "bye" is not followed by CloseSessionWithUser: that frees the session at once, unsent messages with it, and
+ // the friend would wait 30 s for "The host stopped answering". Unused sessions time out by themselves.
+ void stop_host(){
+  if(!hosting_)return;for(auto& [id,p]:peers_){send_control(id,"bye");closesocket(p.sock);}peers_.clear();
+  if(lobby_)steam_.leave_lobby(lobby_);lobby_=0;lobbyCall_=0;hosting_=false;info_.clear();say("RELAY hosting stopped");
+ }
+ // What the Join list shows of this host: written to the lobby when it changes.
+ void set_info(const std::map<std::string,std::string>& info){wanted_=info;}
+ bool hosting() const {return hosting_;}
+ std::uint64_t lobby() const {return lobby_;}
+ int friends_linked() const {return static_cast<int>(peers_.size());}
+ // v0.12.0 saves: the local port each linked friend's game reaches the server from (the server sees him as
+ // 127.0.0.1:<port>), and the Steam account behind it, as Valve's relay names the sender.
+ std::map<unsigned short,std::uint64_t> peer_ports() const {std::map<unsigned short,std::uint64_t> out;for(const auto& [id,p]:peers_){const auto port=udp_port(p.sock);if(port)out[port]=id;}return out;}
+ // ---- friend ----
+ void join(std::uint64_t lobby,const std::string& version){
+  stop_host();stop_join();listing_=false;version_=version;joinLobby_=lobby;joinCall_=steam_.join_lobby(lobby);
+  if(!joinCall_){end_join(JoinState::Refused,"Steam would not join the lobby.","RELAY join refused: Steam would not join the lobby");return;}
+  state_=JoinState::Entering;why_.clear();say("RELAY joining a friend's lobby");
+ }
+ void stop_join(){
+  if(state_==JoinState::Off)return;if(host_)send_control(host_,"bye");end_join(JoinState::Off,"",nullptr);
+ }
+ JoinState join_state() const {return state_;}
+ const std::string& join_problem() const {return why_;}
+ unsigned short local_port() const {return localPort_;}
+ std::uint64_t joined_host() const {return host_;}
+ // ---- the friends' Join list ----
+ void listing(bool on,const std::string& version){if(on&&!listing_){nextScan_=0;quickScans_=4;}listing_=on;version_=version;}
+ const std::vector<HostRow>& rows() const {return rows_;}
+
+ void step(std::uint64_t now){
+  now_=now;messages_.clear();steam_.receive(1,messages_);for(auto& m:messages_)control(m);
+  messages_.clear();steam_.receive(0,messages_);for(auto& m:messages_)game_from_steam(m);
+  if(hosting_)host_step();
+  if(state_!=JoinState::Off)join_step();
+  if(listing_&&now_>=nextScan_){nextScan_=now_+ScanMs;scan();}
+ }
+
+private:
+ struct Peer {SOCKET sock=INVALID_SOCKET;std::uint64_t heard=0,pinged=0;Flood flood;};
+ RelaySteam& steam_;std::uint64_t now_=0;std::vector<Message> messages_;
+ std::string version_;
+ // host
+ bool hosting_=false;unsigned short gamePort_=27015;int maxPlayers_=4;std::uint64_t lobbyCall_=0,lobby_=0,nextMembers_=0;
+ std::map<std::uint64_t,Peer> peers_;std::set<std::uint64_t> members_,refusedLogged_;std::map<std::string,std::string> wanted_,info_;
+ // friend
+ JoinState state_=JoinState::Off;std::uint64_t joinLobby_=0,joinCall_=0,host_=0,hostHeard_=0,nextHello_=0,nextPing_=0;
+ SOCKET local_=INVALID_SOCKET;unsigned short localPort_=0;sockaddr_in gameAddr_{};Flood hostFlood_;std::string why_;
+ // list
+ bool listing_=false;std::uint64_t nextScan_=0;std::vector<HostRow> rows_;
+ char buffer_[MaxGamePacket+1]{};
+
+ void say(const std::string& line){if(lines.size()<200)lines.push_back("[STORYCOOP_RC4] "+line+"\n");}
+ void send_control(std::uint64_t to,const std::string& text){const std::string m=std::string(Proto)+" "+text;steam_.send(to,m.data(),static_cast<int>(m.size()),true,1);}
+
+ void control(const Message& m){
+  const std::string text(m.data.begin(),m.data.end());if(text.rfind(std::string(Proto)+" ",0)!=0||text.size()>200)return;
+  const std::string body=text.substr(5);const auto space=body.find(' ');const std::string word=body.substr(0,space),arg=space==std::string::npos?"":body.substr(space+1);
+  if(hosting_){
+   auto it=peers_.find(m.from);
+   if(it==peers_.end()){
+    if(word!="hello")return;
+    if(!members_.count(m.from))return;   // not in the lobby (yet: the member list is read every 0.5 s; the friend says hello again)
+    if(!steam_.is_friend(m.from)){if(refusedLogged_.insert(m.from).second)say("RELAY refused a player in the lobby who is not a Steam friend");return;}
+    if(arg!=version_){send_control(m.from,"version "+version_);say("RELAY refused a friend with another co-op version ("+arg.substr(0,20)+")");return;}
+    if(static_cast<int>(peers_.size())>=maxPlayers_-1){send_control(m.from,"full");return;}
+    Peer p;p.sock=udp_local(0);if(p.sock==INVALID_SOCKET){say("RELAY could not open a local port for a friend");return;}
+    sockaddr_in server{};server.sin_family=AF_INET;server.sin_addr.s_addr=htonl(INADDR_LOOPBACK);server.sin_port=htons(gamePort_);
+    if(connect(p.sock,reinterpret_cast<sockaddr*>(&server),sizeof(server))!=0){closesocket(p.sock);say("RELAY could not reach this game's server port");return;}
+    p.heard=now_;it=peers_.emplace(m.from,p).first;send_control(m.from,"ok");say("RELAY a friend linked through Steam ("+std::to_string(peers_.size())+" linked)");return;
+   }
+   it->second.heard=now_;if(word=="hello")send_control(m.from,"ok");
+   else if(word=="bye"){drop_peer(m.from,"left");}
+   return;
+  }
+  if(state_==JoinState::Off||!host_||m.from!=host_)return;
+  hostHeard_=now_;
+  if(word=="ok"&&state_==JoinState::Linking){state_=JoinState::Ready;say("RELAY linked to the host; connecting the game");}
+  else if(word=="version")end_join(JoinState::Refused,"The host has co-op "+arg.substr(0,20)+", you have "+version_+".","RELAY the host runs another co-op version");
+  else if(word=="full")end_join(JoinState::Refused,"The host's game is full.","RELAY the host's game is full");
+  else if(word=="bye")end_join(JoinState::Lost,"The host stopped hosting.","RELAY the host stopped hosting");
+ }
+ // The friend's side ends (refused, lost or stopped): out of the host's lobby at once, so a refused friend never keeps
+ // one of its places, and the local port closed. The state and the reason stay for the Join window.
+ void end_join(JoinState state,const std::string& why,const char* line){
+  if(local_!=INVALID_SOCKET)closesocket(local_);local_=INVALID_SOCKET;localPort_=0;gameAddr_={};
+  if(joinLobby_)steam_.leave_lobby(joinLobby_);joinLobby_=0;joinCall_=0;host_=0;state_=state;why_=why;if(line)say(line);
+ }
+ void game_from_steam(const Message& m){
+  if(m.data.empty()||m.data.size()>MaxGamePacket)return;
+  if(hosting_){auto it=peers_.find(m.from);if(it==peers_.end()||!it->second.flood.allow(now_))return;it->second.heard=now_;send(it->second.sock,m.data.data(),static_cast<int>(m.data.size()),0);return;}
+  if(state_==JoinState::Off||m.from!=host_||!gameAddr_.sin_port||!hostFlood_.allow(now_))return;hostHeard_=now_;
+  sendto(local_,m.data.data(),static_cast<int>(m.data.size()),0,reinterpret_cast<const sockaddr*>(&gameAddr_),sizeof(gameAddr_));
+ }
+ void drop_peer(std::uint64_t id,const char* why){auto it=peers_.find(id);if(it==peers_.end())return;closesocket(it->second.sock);peers_.erase(it);steam_.close(id);say(std::string("RELAY a friend ")+why+" ("+std::to_string(peers_.size())+" linked)");}
+
+ void host_step(){
+  if(!lobby_&&lobbyCall_){std::uint64_t lobby=0;const int r=steam_.created(lobbyCall_,lobby);
+   if(r<0||(r>0&&!lobby)){lobbyCall_=0;hosting_=false;say("RELAY hosting failed: Steam did not open the lobby");return;}
+   if(r>0){lobby_=lobby;lobbyCall_=0;info_.clear();say("RELAY lobby open; Steam friends can join from the Join list");}}
+  if(!lobby_)return;
+  if(wanted_!=info_){for(const auto& [k,v]:wanted_)if(!info_.count(k)||info_[k]!=v)steam_.set_lobby(lobby_,k.c_str(),v.c_str());info_=wanted_;}
+  if(now_>=nextMembers_){nextMembers_=now_+MemberPollMs;members_.clear();
+   for(auto id:steam_.lobby_members(lobby_)){if(id==steam_.me())continue;members_.insert(id);if(steam_.is_friend(id))steam_.accept(id);}
+   for(auto it=peers_.begin();it!=peers_.end();){const auto id=it->first;++it;if(!members_.count(id))drop_peer(id,"left the lobby");}}
+  for(auto it=peers_.begin();it!=peers_.end();){
+   auto& p=it->second;const auto id=it->first;++it;
+   for(int n=0;n<256;++n){const int got=recv(p.sock,buffer_,MaxGamePacket+1,0);if(got<=0)break;if(got<=MaxGamePacket)steam_.send(id,buffer_,got,false,0);}
+   if(now_>=p.pinged+KeepaliveMs){p.pinged=now_;send_control(id,"ping");}
+   if(now_>p.heard+PeerTimeoutMs)drop_peer(id,"timed out");
+  }
+ }
+ void join_step(){
+  if(state_==JoinState::Entering){std::uint64_t lobby=0;const int r=steam_.entered(joinCall_,lobby);
+   if(r<0){end_join(JoinState::Refused,"Steam could not enter the host's lobby.","RELAY could not enter the lobby");return;}
+   if(r==0)return;const auto owner=steam_.lobby_owner(joinLobby_);
+   if(!owner||!steam_.is_friend(owner)){end_join(JoinState::Refused,"The host is not on your Steam friends list.","RELAY the lobby's host is not a Steam friend");return;}
+   for(unsigned short i=0;i<20&&local_==INVALID_SOCKET;++i){local_=udp_local(static_cast<unsigned short>(FriendPortBase+i));if(local_!=INVALID_SOCKET)localPort_=static_cast<unsigned short>(FriendPortBase+i);}
+   if(local_==INVALID_SOCKET){end_join(JoinState::Refused,"No free local port near 27115.","RELAY no free local port near 27115");return;}
+   host_=owner;
+   state_=JoinState::Linking;hostHeard_=now_;nextHello_=0;say("RELAY in the host's lobby; linking through Steam");
+  }
+  if(state_!=JoinState::Linking&&state_!=JoinState::Ready)return;
+  if(state_==JoinState::Linking&&now_>=nextHello_){nextHello_=now_+HelloMs;send_control(host_,"hello "+version_);}
+  if(state_==JoinState::Ready&&now_>=nextPing_){nextPing_=now_+KeepaliveMs;send_control(host_,"ping");}
+  for(int n=0;n<256;++n){sockaddr_in from{};int len=sizeof(from);const int got=recvfrom(local_,buffer_,MaxGamePacket+1,0,reinterpret_cast<sockaddr*>(&from),&len);if(got<=0)break;
+   if(from.sin_addr.s_addr!=htonl(INADDR_LOOPBACK)||got>MaxGamePacket)continue;gameAddr_=from;steam_.send(host_,buffer_,got,false,0);}
+  if(now_>hostHeard_+PeerTimeoutMs)end_join(JoinState::Lost,"The host stopped answering.","RELAY the host stopped answering");
+ }
+ // A friend's lobby data arrives a moment after request_lobby (Steam downloads it): while some is missing, the first
+ // few scans come 0.5 s apart instead of 3 s, so the list fills at once. A lobby that is not ours never gets an "sc".
+ int quickScans_=0;
+ void scan(){
+  std::vector<HostRow> rows;bool missing=false;
+  for(const auto& f:steam_.friends_in_game()){if(!f.lobby)continue;steam_.request_lobby(f.lobby);const auto sc=steam_.lobby_data(f.lobby,"sc");missing=missing||sc.empty();if(sc!="1")continue;
+   HostRow r;r.lobby=f.lobby;r.host=f.id;r.name=steam_.name(f.id);r.map=steam_.lobby_data(f.lobby,"map");r.version=steam_.lobby_data(f.lobby,"version");
+   r.players=std::atoi(steam_.lobby_data(f.lobby,"players").c_str());r.maxPlayers=std::atoi(steam_.lobby_data(f.lobby,"max").c_str());
+   r.full=r.maxPlayers>0&&r.players>=r.maxPlayers;r.sameVersion=r.version==version_;rows.push_back(r);}
+  rows_=rows;if(missing&&quickScans_>0){--quickScans_;nextScan_=now_+QuickScanMs;}
+ }
+};
+
+}  // namespace steamrelay

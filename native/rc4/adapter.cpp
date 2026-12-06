@@ -1,5 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "relay.hpp"   // v0.12.0 Steam relay core (before the rc4 namespace: it brings winsock2)
+#include <timeapi.h>
+#include <mutex>
+#pragma comment(lib,"winmm.lib")
 #include <bcrypt.h>
 #include <dbghelp.h>
 #include "abi.hpp"
@@ -9,6 +13,7 @@
 #include <vector>
 #include <string>
 #include <fstream>
+#include <random>
 #include <algorithm>
 #include <cstdio>
 #include <unordered_map>
@@ -428,9 +433,10 @@ void everyone(bool capture){if(!globals)return;for(int i=1;i<=load<int>(globals,
 #include "spray-runtime.hpp"
 #include "qol2-runtime.hpp"
 #include "downpour-runtime.hpp"
+#include "relay-runtime.hpp"
 void frame_evidence();
-void __cdecl start_frame(){crumb("start_frame");++netFrame;collision_restore();gameui_patch();firstPlayerLookup=false;pause_poll();menu_credit_frame();give_flush();three_slots_frame();chapter_frame();join_wait_frame();regroup_frame();checkpoint_start_frame();keypad_frame();story_frame();logo_frame();score_sync();keydoor_frame();ladder_frame();pp_frame();half_frame();skip_frame();party_counters_frame();prologue_skip_frame();boss_frame();train_escape_frame();floor_walls_frame();stayout_fades_frame();wardrobe_frame();join_connect_frame();load_wait_frame();door_lock_frame();pickup_extras_frame();item_copies_frame();team_cards_frame();story_teleport_frame();climb_follow_frame();scene_watch_frame();boss_save_frame();arrival_save_frame();player_overlap_frame();wheelchair_frame();team_hud_frame();language_frame();qol2_frame();downpour_frame();lag_record_frame();frame_evidence();}
-void __cdecl game_init(){crash_install();reset();native<void(__cdecl*)()>(0)();if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_load",&checkpoint_load_command);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&collisionCvar);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&extrasCvar);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_prepare",&checkpoint_prepare_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_door_music",&door_music_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_report",&model_report_send);qol_register_commands();qol2_register();log("[STORYCOOP_RC4] GameInit forwarded; checkpoint command registered\n");}
+void __cdecl start_frame(){crumb("start_frame");steam_id_announce();++netFrame;collision_restore();gameui_patch();firstPlayerLookup=false;pause_poll();menu_credit_frame();give_flush();three_slots_frame();chapter_frame();join_wait_frame();regroup_frame();checkpoint_start_frame();keypad_frame();story_frame();logo_frame();score_sync();keydoor_frame();ladder_frame();pp_frame();half_frame();skip_frame();party_counters_frame();prologue_skip_frame();boss_frame();train_escape_frame();floor_walls_frame();stayout_fades_frame();wardrobe_frame();join_connect_frame();load_wait_frame();door_lock_frame();pickup_extras_frame();item_copies_frame();team_cards_frame();story_teleport_frame();climb_follow_frame();scene_watch_frame();boss_save_frame();arrival_save_frame();player_overlap_frame();wheelchair_frame();team_hud_frame();language_frame();qol2_frame();downpour_frame();relay_frame();lag_record_frame();frame_evidence();}
+void __cdecl game_init(){crash_install();reset();native<void(__cdecl*)()>(0)();if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_load",&checkpoint_load_command);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&collisionCvar);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&extrasCvar);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_prepare",&checkpoint_prepare_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_door_music",&door_music_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_report",&model_report_send);qol_register_commands();qol2_register();relay_register();install_id_announce();steam_id_announce();log("[STORYCOOP_RC4] GameInit forwarded; checkpoint command registered\n");}
 // v0.3 audit: the main menu map (c_game_menu1) ends every game. Only the mod's
 // New Game/Load entries and cof_campaign_story4 reset the session, so a game
 // started another way in the same process (the tester went c_game_menu1 ->
@@ -453,6 +459,7 @@ int __cdecl spawn(Edict* e){
  int result=native<int(__cdecl*)(Edict*)>(1)(e);if(world){checkpoint_world_ready();level_change_release();chapter_world_started();}
  if(world&&scoped()){deathmatch_open();groans_precache();spray_precache();qol2_world_spawned();}   // v0.5 RC-2048 (world-runtime.hpp); v0.9 revive groans
  if(world)downpour_world_spawned();   // DownPour: on or off for this map, its sounds precached
+ if(world)relay_world_spawned();   // v0.12.0: the host's friends-only lobby (relay-runtime.hpp)
  if(scoped())world_spawned(e,world,result,stateKey,dm);
  // User request: shared notes must glow red like every other pickup. Native
  // CPasswordNote::Spawn (100835A6) sets renderfx 100 (+0x160); the shared-note
@@ -550,7 +557,10 @@ void __cdecl server_command_hook(char* text){
 }
 void __cdecl key_value(Edict* e,KeyValue* kv){if(extras_keyvalue_dropped(kv)){kv->handled=1;return;}native<void(__cdecl*)(Edict*,KeyValue*)>(6)(e,kv);pickup_keyvalue(e,kv);evidence_keyvalue(e,kv);ladder_keyvalue(e,kv);door_global_keyvalue(e,kv);state_keyvalue(e,kv);}
 void __cdecl postthink(Edict* e){crumb("postthink",e);collision_restore();idle_stage(e,-1);deploy_guard(e);pickupActor=e;const bool unlag=lag_rewind(e);native<void(__cdecl*)(Edict*)>(24)(e);if(unlag)lag_restore();pickupActor=nullptr;door_hide_frame(e);idle_stage(e,3);light_frame(e);pose_frame(e);ladder_frame();pp_frame();idle_stage(e,4);}
-void __cdecl disconnect(Edict* e){qol_disconnect(e);qol2_disconnect(e);downpour_disconnect(e);pauseState.othersOpen=false;ladder_left(e);carry_departing(e);stuckUsed.erase(e);codeLayouts.erase(note_connection(e));camera_forget(e);boatDrivers.erase(e);checkpoint_disconnect(e);lagAttack.erase(e);}
+// v0.12.0 saves: ClientConnect (DLL slot 15) keeps each player's address; a relay friend is 127.0.0.1:<his local port>
+// (checkpoint-runtime.hpp relay_steam). Called again for every player at each level change.
+int __cdecl client_connect(Edict* e,const char* name,const char* address,char* reject){if(e)clientAddresses[e]=address?std::string(address).substr(0,63):std::string{};return native<int(__cdecl*)(Edict*,const char*,const char*,char*)>(15)(e,name,address,reject);}
+void __cdecl disconnect(Edict* e){clientAddresses.erase(e);qol_disconnect(e);qol2_disconnect(e);downpour_disconnect(e);pauseState.othersOpen=false;ladder_left(e);carry_departing(e);stuckUsed.erase(e);codeLayouts.erase(note_connection(e));camera_forget(e);boatDrivers.erase(e);checkpoint_disconnect(e);lagAttack.erase(e);}
 // v0.3 crash report: Use/Touch only leave a breadcrumb, then the game's own.
 void __cdecl dispatch_use(Edict* e,Edict* other){crumb("use",e);if(scoped()&&pickup_blocked(e,other))return;native<void(__cdecl*)(Edict*,Edict*)>(3)(e,other);}
 void __cdecl dispatch_touch(Edict* e,Edict* other){crumb("touch",e);if(scoped()){if(pickup_blocked(e,other)||arrival_touch_blocked(e,other))return;orphan_owner_touch(e,other);pp_touch(e,other);train_escape_touch(e,other);if(collision_touch_blocked(e,other))return;
@@ -566,7 +576,7 @@ void wrap(Table& t){
  if(t[6])t[6]=reinterpret_cast<void*>(&key_value);t[18]=reinterpret_cast<void*>(&put);t[19]=reinterpret_cast<void*>(&client_command);
  t[21]=reinterpret_cast<void*>(&activate);t[22]=reinterpret_cast<void*>(&deactivate);t[23]=reinterpret_cast<void*>(&prethink);
  if(t[24])t[24]=reinterpret_cast<void*>(&postthink);
- t[16]=reinterpret_cast<void*>(&disconnect);t[25]=reinterpret_cast<void*>(&start_frame);
+ if(t[15])t[15]=reinterpret_cast<void*>(&client_connect);t[16]=reinterpret_cast<void*>(&disconnect);t[25]=reinterpret_cast<void*>(&start_frame);
  t[39]=reinterpret_cast<void*>(&full_pack);if(t[3])t[3]=reinterpret_cast<void*>(&dispatch_use);if(t[4])t[4]=reinterpret_cast<void*>(&dispatch_touch);
  t[37]=reinterpret_cast<void*>(&visibility);t[43]=reinterpret_cast<void*>(&command_start);if(t[9])t[9]=reinterpret_cast<void*>(&set_abs_box);
 }
@@ -606,4 +616,5 @@ extern "C" int __cdecl GetEntityAPI2(void* table,int* version){
 }
 // v0.4: leave the exception handlers before the engine unloads this DLL (session-runtime.hpp crash_uninstall).
 // v0.9: a FreeLibrary (the engine quitting) puts the team list line back; at process end nothing runs any more.
-extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID reserved){if(reason==DLL_PROCESS_DETACH){rc4::menu_hold_stop();if(!reserved){rc4::spray_client_uninstall();rc4::team_line_unpatch();}rc4::session_closed();rc4::crash_uninstall();}return TRUE;}
+// v0.12.0: the relay thread is parked first, so it never runs in the unloaded DLL (relay-runtime.hpp).
+extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID reserved){if(reason==DLL_PROCESS_DETACH){rc4::relay_shutdown(reserved==nullptr);rc4::menu_hold_stop();if(!reserved){rc4::spray_client_uninstall();rc4::team_line_unpatch();}rc4::session_closed();rc4::crash_uninstall();}return TRUE;}

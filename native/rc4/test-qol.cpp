@@ -33,7 +33,7 @@ void server_command(const char* s){serverCommands.emplace_back(s);}
 void __cdecl stuff_(Edict* e,const char* format,...){char text[1024]{};va_list a;va_start(a,format);std::vsnprintf(text,sizeof(text),format,a);va_end(a);stuffed[index(e)]+=text;}
 const char* arg(int i){return i>=0&&i<static_cast<int>(argv.size())?argv[i].c_str():"";}
 void dir_(char* out){std::strcpy(out,gameDir.c_str());}
-int listen(){return 0;}
+int listen_(){return 0;}
 float cvar_get(const char* n){auto it=cvars.find(n);return it==cvars.end()?0.f:it->second;}
 void cvar_set(const char* n,float v){cvars[n]=v;cvarSets.emplace_back(n,v);}
 int precache_(const char* s){precached.emplace_back(s);return static_cast<int>(precached.size());}
@@ -93,7 +93,7 @@ int main(int argc,char** argv_){
  engine[57]=reinterpret_cast<void*>(&cvar_get);engine[59]=reinterpret_cast<void*>(&cvar_set);
  engine[63]=reinterpret_cast<void*>(&alloc);engine[64]=reinterpret_cast<void*>(&pd);engine[65]=reinterpret_cast<void*>(&free_);engine[66]=reinterpret_cast<void*>(&str);engine[67]=reinterpret_cast<void*>(&intern);engine[68]=reinterpret_cast<void*>(&ev);
  engine[71]=reinterpret_cast<void*>(&index);engine[72]=reinterpret_cast<void*>(&byindex);engine[80]=reinterpret_cast<void*>(&client_print);engine[81]=reinterpret_cast<void*>(&print);engine[83]=reinterpret_cast<void*>(&arg);
- engine[90]=reinterpret_cast<void*>(&random_);engine[99]=reinterpret_cast<void*>(&dir_);engine[106]=reinterpret_cast<void*>(&info_buffer);engine[107]=reinterpret_cast<void*>(&info_value);engine[115]=reinterpret_cast<void*>(&listen);
+ engine[90]=reinterpret_cast<void*>(&random_);engine[99]=reinterpret_cast<void*>(&dir_);engine[106]=reinterpret_cast<void*>(&info_buffer);engine[107]=reinterpret_cast<void*>(&info_value);engine[115]=reinterpret_cast<void*>(&listen_);
  original[1]=reinterpret_cast<void*>(&spawn_);original[3]=reinterpret_cast<void*>(&use_);original[6]=reinterpret_cast<void*>(&key_);
  for(auto& e:entities)store(&e,0,1);store(&entities[0],0,0);store(ev(&entities[0]),0,intern("worldspawn"));
  proFontMessage=77;objectivesMessage=78;noteDoc=79;controlHintMessage=80;
