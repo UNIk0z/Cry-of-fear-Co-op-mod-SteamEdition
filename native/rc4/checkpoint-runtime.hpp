@@ -79,7 +79,8 @@ void install_id_announce(){
 // real way to bring steamID?"): saves key players by their Steam ID again, in the form every save before 0.12 used
 // ("STEAM_0:Y:Z"), so old saves find everyone as they are. A game reached through the Steam relay runs sv_lan 1, where
 // the engine reads every Steam ID as STEAM_ID_LAN; the ID then comes from elsewhere:
-//  - verified: the engine's (a direct join; the host runs sv_lan 0 then), or the host's Steam relay: each friend's game
+//  - verified: the engine's (a direct join while the host runs sv_lan 0; on sv_lan 1 a direct join, v0.12.1, has
+//    only the reported one below), or the host's Steam relay: each friend's game
 //    reaches the server from its own local port (127.0.0.1:<port>, ClientConnect's address) and Valve's relay names
 //    the Steam account behind it (relay-runtime.hpp relay_peer_for_port); the host's own (his game set it);
 //  - reported: each game reads its own account's Steam ID from the running Steam client and sets it at GameInit as

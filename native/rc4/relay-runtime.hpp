@@ -81,7 +81,7 @@ class NetUtils004 {public:
 #undef SC_PAD
 }  // namespace steamabi
 
-constexpr const char* CoopVersion="v0.12.0";
+constexpr const char* CoopVersion="v0.12.1";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -298,7 +298,23 @@ void __cdecl relay_join_command(){
  relayRuntime.connectSent=false;relayRuntime.core->join(row.lobby,CoopVersion);relay_print("Linking to "+row.name+" through Steam...\n");
 }
 void __cdecl relay_stop_command(){if(!relayRuntime.ready)return;std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_join();relayRuntime.core->stop_host();}
+// v0.12.1 (testers: "they could see the server in the browser but when trying to connect it was saying couldnt connect
+// to lan"): the relay needs sv_lan 1, and with it the engine let in only the host's own /16 and private addresses
+// (hw.dll 01DD8E02: "LAN servers are restricted to local clients (class C)"), so a join from the server browser,
+// Steam's Join Game, Radmin VPN or a forwarded port was refused. Its sv_lan branch ("sub esp,14h" at 01DD8E47) becomes
+// a jump to its own "mov eax,1": with sv_lan 1 every address may join, as with sv_lan 0 (they are not Steam-checked
+// then, like the friends through the relay); sv_lan 0 keeps the game's checks. The pinned hw.dll only, in memory.
+// The patch table counts from client.dll's base (patch_apply): hw.dll's RVA added to it.
+std::vector<ClientPatch> engine_lan_patches(){return {{ClientPreferredBase+(0x01DD8E47-SprayHwBase),{0x83,0xec},{0xeb,0x45},false}};}
+void engine_lan_patch(){
+ HMODULE hw=GetModuleHandleW(L"hw.dll");wchar_t file[MAX_PATH]{};
+ if(!hw||!GetModuleFileNameW(hw,file,MAX_PATH)||sha_file(file)!=SprayHwSha){log("[STORYCOOP_RC4] JOIN LAN check not changed: this hw.dll is not the pinned one\n");return;}
+ auto base=reinterpret_cast<unsigned char*>(hw);auto nt=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+ std::string why;const int r=patch_apply(engine_lan_patches(),base,nt->OptionalHeader.SizeOfImage,reinterpret_cast<std::uint32_t>(base),why);
+ log(r?"[STORYCOOP_RC4] JOIN hosts accept players from any address (sv_lan 1 no longer LAN only)\n":("[STORYCOOP_RC4] JOIN LAN check not changed: "+why+"\n").c_str());
+}
 void relay_register(){
+ engine_lan_patch();
  if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&friendsCvar);
  if(engine[140]){auto add=eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140);add("sc_friends_list",&relay_list_command);add("sc_friends_join",&relay_join_command);add("sc_friends_stop",&relay_stop_command);}
 }

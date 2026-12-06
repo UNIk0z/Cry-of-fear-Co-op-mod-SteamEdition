@@ -62,6 +62,20 @@ int main(int argc,char** argv){
  assert(std::equal(poolRef.begin(),poolRef.end(),hardware.begin()+(0x01D6F7F2-SprayHwBase)));
  const std::vector<unsigned char> sdkRef{0xff,0x15,0x38,0x9c,0xfb,0x02};
  assert(std::equal(sdkRef.begin(),sdkRef.end(),hardware.begin()+(0x01D22D6C-SprayHwBase)));
+ // v0.12.1 (testers: Steam friends saw the host's game in the server browser, and connecting said it was LAN only):
+ // with sv_lan 1 (the relay) the engine's address check (01DD8E02, its only caller 01DD9906 refuses with "LAN servers
+ // are restricted to local clients (class C)") lets in only the host's own /16 and private addresses. Patched, its
+ // sv_lan branch jumps to its own "mov eax,1" (allowed); sv_lan 0 keeps the game's checks.
+ {auto lan=hardware;apply("engine_lan_patches",engine_lan_patches(),lan);const std::size_t at=0x01DD8E47-SprayHwBase;
+  assert(lan[at]==0xEB&&at+2+lan[at+1]==0x01DD8E8E-SprayHwBase);
+  const std::vector<unsigned char> allowed{0xb8,0x01,0x00,0x00,0x00,0xeb,0x02,0x33,0xc0,0x5f,0x5e,0x5d,0xc3};
+  assert(std::equal(allowed.begin(),allowed.end(),lan.begin()+(0x01DD8E8E-SprayHwBase)));
+  const std::vector<unsigned char> svLanBranch{0xd9,0x05,0x24,0xa0,0xec,0x01,0xd8,0x1d,0x84,0xc3,0xe8,0x01,0xdf,0xe0,0xf6,0xc4,0x40,0x75,0x4e};   // sv_lan==0: to "xor eax,eax"
+  assert(std::equal(svLanBranch.begin(),svLanBranch.end(),lan.begin()+(0x01DD8E34-SprayHwBase)));
+  const std::vector<unsigned char> refusal{0xe8,0xf7,0xf4,0xff,0xff,0x83,0xc4,0x08,0x85,0xc0,0x75,0x19,0x68,0xb0,0xb2,0xec,0x01};
+  assert(std::equal(refusal.begin(),refusal.end(),lan.begin()+(0x01DD9906-SprayHwBase)));
+  apply("engine_lan_patches",engine_lan_patches(),lan,true);assert(std::equal(lan.begin(),lan.end(),hardware.begin()));}
+ std::puts("PASS engine LAN check: with sv_lan 1 every address may join; sv_lan 0 unchanged");
  const std::vector<unsigned char> passGuard{0x83,0x3d,0x48,0x6b,0x55,0x10,0};
  assert(std::equal(passGuard.begin(),passGuard.end(),shipped.begin()+0x93cf0));
  // Independent retail API initializer: nested callback parameters are not table fields.

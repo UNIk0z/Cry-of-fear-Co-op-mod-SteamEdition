@@ -2,6 +2,8 @@
 
 Canonical issue history: [BUG_TRACKER.md](BUG_TRACKER.md), newest section first.
 
+**v0.12.1 (2026-12-06, Claude), testers: with Steam friends on (sv_lan 1 for the relay) a join from the server browser, Steam's Join Game, Radmin VPN or a forwarded port was refused as LAN only; the engine's address check now lets every address in while sv_lan is 1 (pinned hw.dll, in memory). A host restarted with another player count opens a new Steam lobby. Fixture-tested against the game's own hw.dll, not run in game.** See [V0121_RELEASE.md](V0121_RELEASE.md).
+
 **v0.12.0 (2026-12-06, Claude), Katz: the DownPour storm did not build, enemies +10% in DownPour (not bosses), a Steam Friends page on Join, the Chapter 4 start as the story leaves the park, the limp as an option (off), DownPour textures for every enemy and boss, Steam friends through the relay, saves by Steam account; fixture-tested only, not run in game. A player without the DownPour textures may fail to join a DownPour host who has them.** See [V0120_RELEASE.md](V0120_RELEASE.md).
 
 **v0.11.2 (2026-12-04, Claude), Katz's playthrough: a downed player moved by a story teleport could not be revived, bosses switched between players, the wheelchair Simon shot only the host, a game over with saving off kept the failed try's ending choice; fixed in code by fixture only, not run in game.** See [V0112_RELEASE.md](V0112_RELEASE.md).

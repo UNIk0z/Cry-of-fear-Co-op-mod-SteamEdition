@@ -10,10 +10,10 @@ const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('v0.12.0 package: the delivered v0.11.2 is the parent, its own README and start page, menu credit',()=>{
  assert.equal(V0112_PARENT,'9e31115acff21140417c3048358a26a220e5900439cd39ed00c2083801f0f47a');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v0120=args[6]==='v0120',v0112=args[6]==='v0112'||v0120,")&&pack.includes("id:'v0.12.0',version:'v0.12.0',parentCatalog:V0112_PARENT"));
+ assert.ok(pack.includes("v0120=args[6]==='v0120'||v0121,v0112=args[6]==='v0112'||v0120,")&&pack.includes("id:'v0.12.0',version:'v0.12.0',parentCatalog:V0112_PARENT"));
  assert.ok(pack.includes("v0120&&target==='README.md'?'docs/V0120_RELEASE.md'")&&pack.includes("v0120?'docs/V0120_START.md'"));
  assert.ok(read('docs/V0120_RELEASE.md').startsWith('# Cry of Fear co-op v0.12.0')&&read('docs/V0120_START.md').includes('"Cry of Fear Co-op v0.12.0.zip"'));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.0 developed by'));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.1 developed by'));
 });
 
 test('v0.12.0 package: the DownPour models are catalog extras with their source and faces; an unchanged v0.11.2 server file is replaced once',()=>{
@@ -23,11 +23,11 @@ test('v0.12.0 package: the DownPour models are catalog extras with their source 
  assert.ok(read('scripts/menu/storycoop_server.cfg').includes('// sc_limp 0'));
 });
 
-test('who can join is a Create Server option: Steam friends through Steam (on), or anyone by IP address (off)',()=>{
+test('who can join is a Create Server option: Steam friends through Steam (on); by IP address either way since v0.12.1',()=>{
  // Katz: "fix it so its automatic, maybe like a server option in host settings". The window keeps the last choice; on,
  // the host runs sv_lan 1 for the relay (the engine then turns away addresses outside the LAN: Radmin VPN, a forwarded
- // port); off, sv_lan 0 as before v0.12.0 (session-runtime.hpp host_start_command).
- assert.match(read('scripts/menu/sc_setup.scr'),/"sc_friends"\s*\{\s*"Steam friends join via Steam \(off: by IP, e\.g\. Radmin VPN\)"\s*\{ BOOL \}\s*\{ "1" \}\s*\}/);
+ // port; v0.12.1 lets them in, tests/v0121.test.mjs); off, sv_lan 0 as before v0.12.0 (session-runtime.hpp host_start_command).
+ assert.match(read('scripts/menu/sc_setup.scr'),/"sc_friends"\s*\{\s*"Steam friends join from the Join page \(IP joins work too\)"\s*\{ BOOL \}\s*\{ "1" \}\s*\}/);
  const ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py');
  assert.ok(ps.includes("-and $setupText -match 'sc_limp' -and $setupText -match 'sc_friends';")&&ps.includes("'sc_noteleports','sc_limp','sc_friends' |"));
  assert.ok(py.includes("and 'sc_limp' in text and 'sc_friends' in text")&&py.includes("'sc_noteleports', 'sc_limp', 'sc_friends')"));

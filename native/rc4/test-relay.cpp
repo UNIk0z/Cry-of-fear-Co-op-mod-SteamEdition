@@ -93,7 +93,12 @@ int main(int argc,char** argv){
  buddy.stop_join();run({&host},2);assert(host.friends_linked()==0&&logged(host,"left"));
  // The host stops: the lobby closes and a linked friend learns it.
  buddy.join(host.lobby(),"v0.12.0");run({&host,&buddy},12);assert(buddy.join_state()==steamrelay::JoinState::Ready);
- other.listing(true,"v0.12.0");run({&other},1);const int otherScans=os.scans;other.start_host(serverPort,4,"v0.12.0");run({&other},40);assert(os.scans==otherScans);other.stop_host();
+ other.listing(true,"v0.12.0");run({&other},1);const int otherScans=os.scans;other.start_host(serverPort,4,"v0.12.0");run({&other},40);assert(os.scans==otherScans);
+ // v0.12.1 review: the same server again keeps its lobby; restarted with another player count it opens a new one (Steam
+ // keeps a lobby's member limit, and "full" counts from it).
+ {const auto first=other.lobby();other.start_host(serverPort,4,"v0.12.0");run({&other},2);assert(other.lobby()==first);
+  other.start_host(serverPort,2,"v0.12.0");run({&other},2);assert(other.lobby()&&other.lobby()!=first&&!net.lobbies.count(first));}
+ other.stop_host();
  host.stop_host();run({&buddy},2);assert(buddy.join_state()==steamrelay::JoinState::Lost&&buddy.join_problem()=="The host stopped hosting."&&net.lobbies.empty());
  // Nothing a relay logs names a player or an ID.
  for(const auto* r:{&host,&buddy,&stranger,&other})for(const auto& l:r->lines)assert(l.find("player")==std::string::npos||l.find("player in the lobby")!=std::string::npos);

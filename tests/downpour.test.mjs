@@ -83,7 +83,7 @@ test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the 
  assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
  const pack=read('scripts/package-state-rc4.mjs');
  assert.ok(pack.includes("v0110=args[6]==='v0110'||v0111,v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.0 developed by'));   // v0.11.2 since 2026-12-04
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.1 developed by'));   // v0.11.2 since 2026-12-04
 });
 
 test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{

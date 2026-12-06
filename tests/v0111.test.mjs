@@ -19,5 +19,5 @@ test('v0.11.1 package: the delivered v0.11.0 is the parent, its own README and s
  assert.ok(pack.includes("v0111=args[6]==='v0111'||v0112,v0110=args[6]==='v0110'||v0111,")&&pack.includes("id:'v0.11.1',version:'v0.11.1',parentCatalog:V0110_PARENT"));
  assert.ok(pack.includes("v0111&&target==='README.md'?'docs/V0111_RELEASE.md'")&&pack.includes("v0111?'docs/V0111_START.md'"));
  assert.ok(read('docs/V0111_RELEASE.md').startsWith('# Cry of Fear co-op v0.11.1')&&read('docs/V0111_START.md').includes('"Cry of Fear Co-op v0.11.1.zip"'));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.0 developed by'));   // v0.11.2 since 2026-12-04
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.1 developed by'));   // v0.11.2 since 2026-12-04
 });

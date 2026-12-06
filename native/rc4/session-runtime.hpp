@@ -378,7 +378,7 @@ bool menu_slot_usable(const std::filesystem::path& dir,int slot,Checkpoint& valu
 std::string downpour_route(const char* map);   // downpour-runtime.hpp: a day ending's dark copy while DownPour is on
 float cvar_value(const char* name);   // qol2-runtime.hpp
 std::string host_start_command(const SessionOptions& o,int difficulty,const std::string& map){
- std::string s="disconnect;maxplayers "+std::to_string(o.maxPlayers<2?2:o.maxPlayers>4?4:o.maxPlayers)+";mp_footsteps 1;sv_maxupdaterate 100;"+std::string(cvar_value("sc_friends")!=0?"sv_lan 1;":"sv_lan 0;");   // v0.6.2: sv_lan 0 for joins over the internet/VPN ("LAN servers are restricted to local clients (class C)"); v0.12.0: sv_lan 1 while sc_friends lets Steam friends in through the relay (they arrive from 127.0.0.1; a Steam ticket for 127.0.0.1 fails validation on sv_lan 0, CoFLink's notes), and the install IDs tell the players apart
+ std::string s="disconnect;maxplayers "+std::to_string(o.maxPlayers<2?2:o.maxPlayers>4?4:o.maxPlayers)+";mp_footsteps 1;sv_maxupdaterate 100;"+std::string(cvar_value("sc_friends")!=0?"sv_lan 1;":"sv_lan 0;");   // v0.6.2: sv_lan 0 for joins over the internet/VPN ("LAN servers are restricted to local clients (class C)"); v0.12.0: sv_lan 1 while sc_friends lets Steam friends in through the relay; v0.12.1: with it, joins by IP still work, relay-runtime.hpp engine_lan_patch (they arrive from 127.0.0.1; a Steam ticket for 127.0.0.1 fails validation on sv_lan 0, CoFLink's notes), and the install IDs tell the players apart
  if(difficulty>=1&&difficulty<=4)s+="difficulty "+std::to_string(difficulty)+";";return s+"map "+downpour_route(map.c_str())+"\n";
 }
 std::string menu_host_command(int mode,std::string& notice){
@@ -655,7 +655,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.12.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.12.1 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}

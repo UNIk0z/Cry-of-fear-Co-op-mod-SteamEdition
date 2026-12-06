@@ -107,7 +107,8 @@ public:
  std::vector<std::string> lines;   // what happened, for the adapter's log (drained by its owner)
  // ---- host ----
  void start_host(unsigned short gamePort,int maxPlayers,const std::string& version){
-  stop_join();listing_=false;if(hosting_&&gamePort_==gamePort)return;stop_host();
+  // v0.12.1: a server restarted with another player count gets a new lobby (Steam keeps a lobby's member limit).
+  stop_join();listing_=false;if(hosting_&&gamePort_==gamePort&&maxPlayers_==maxPlayers)return;stop_host();
   hosting_=true;gamePort_=gamePort;maxPlayers_=maxPlayers;version_=version;lobbyCall_=steam_.create_lobby(maxPlayers);lobby_=0;
   say(lobbyCall_?"RELAY hosting: opening a friends-only Steam lobby":"RELAY hosting refused: Steam would not open a lobby");
   if(!lobbyCall_)hosting_=false;
