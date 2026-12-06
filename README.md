@@ -16,11 +16,11 @@
 
 ## ⬇️ Download
 
-### **[Click here to download Cry of Fear Co-op v0.11.2](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.11.2/Cry.of.Fear.Co-op.v0.11.2.zip)**
+### **[Click here to download Cry of Fear Co-op v0.12.0](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.12.0/Cry.of.Fear.Co-op.v0.12.0.zip)**
 
-### **[Click here to download Cry of Fear Co-op v0.11.2 for Linux](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.11.2/Cry.of.Fear.Co-op.v0.11.2.Linux.tar.gz)**
+### **[Click here to download Cry of Fear Co-op v0.12.0 for Linux](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.12.0/Cry.of.Fear.Co-op.v0.12.0.Linux.tar.gz)**
 
-v0.11.2 is an update for v0.11.1. What changed is in the release notes.
+v0.12.0 is an update for v0.11.2. What changed is in the release notes.
 
 > [!NOTE]
 > **Linux is supported now.** Cry of Fear runs through Steam Proton, and Linux and Windows players can play together. See the Linux steps below the Windows ones.
@@ -37,7 +37,7 @@ v0.11.2 is an update for v0.11.1. What changed is in the release notes.
 3. With Cry of Fear closed, open **`Cry of Fear Co-op.exe`** and click **Install** (every player). The program isn't signed, so Windows may warn about it: click **More info**, then **Run anyway**.
 4. To play, click **Run Co-op Mod**. See [Play](#2-play) below.
 
-**Linux (Steam Proton):** download the **[Linux package](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.11.2/Cry.of.Fear.Co-op.v0.11.2.Linux.tar.gz)** and extract it (`tar xzf` or your file manager). With the game closed, open a terminal in that folder, run `bash coop.sh` and pick **Install**. To play, run `bash coop.sh` again and pick **Run Co-op Mod** (if the game's own launcher window opens, click **LAUNCH**). It needs Python 3. The Linux version is new, so please report anything that breaks.
+**Linux (Steam Proton):** download the **[Linux package](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.12.0/Cry.of.Fear.Co-op.v0.12.0.Linux.tar.gz)** and extract it (`tar xzf` or your file manager). With the game closed, open a terminal in that folder, run `bash coop.sh` and pick **Install**. To play, run `bash coop.sh` again and pick **Run Co-op Mod** (if the game's own launcher window opens, click **LAUNCH**). It needs Python 3. The Linux version is new, so please report anything that breaks.
 
 > [!WARNING]
 > **This mod is unfinished,**
@@ -69,9 +69,10 @@ play **Simon's single-player story** together instead.
 | 🎨 **Sprays and settings** | *Spray* in the launcher turns any picture into your spray (**T** in the game), with a shared spray sound. Each player keeps their newest spray; a new one replaces their previous logo. *Settings* sets field of view, head bob, the keys, your colour, black and white mode and the faint light around you with no torch. **]** hides the HUD for screenshots (picture mode). |
 | 🔁 **Rejoin** | If your game crashes while you are in someone's game, the launcher offers to rejoin. |
 | 📍 **Ping** | **H** marks where you look for everyone, with your name and the distance. |
-| 🌧️ **DownPour** | A host option for a darker, harder run, starting with the next map: a storm with rain, thunder and lightning, black fog, a slightly grey picture and no birdsong; a haunting (footsteps behind you, distant monster calls, a phone ringing); darker, tougher monsters that drop ammo or a syringe now and then. The five daytime endings turn dark and stormy. It eases off when the team struggles. |
+| 🌧️ **DownPour** | A host option for a darker, harder run, starting with the next map: a storm with rain, thunder and lightning, black fog, a slightly grey picture and no birdsong; a haunting (footsteps behind you, distant monster calls, a phone ringing); tougher, slightly darker monsters that drop ammo or a syringe now and then, and enemies and bosses with their own look (colours drained, darker blood, slightly warped faces). The five daytime endings turn dark and stormy. It eases off for a moment when someone gets hurt, then builds again, and carries on to the next map. |
 | 📖 **Hunted** | A host option (experimental): Book Simon with the sledgehammer follows the team a few minutes into each story map. |
-| ⏱️ **Host options** | All off until the host turns them on: a run timer with chapter times, outlines on far teammates in their colour, more monster health for more players, and hardcore (no saves, no respawn while down: only a revive brings you back, unless nobody alive is left to revive you). |
+| ⏱️ **Host options** | All off until the host turns them on: a run timer with chapter times, outlines on far teammates in their colour, more monster health for more players, hardcore (no saves, no respawn while down: only a revive brings you back, unless nobody alive is left to revive you), and the limp when low on health. |
+| 🫂 **Steam friends join through Steam** | The host's Steam friends join through Steam's relay network, with no VPN and no port forwarding. Only the host's Steam friends get in. |
 | 🤝 **Late join and vote kick** | A player who joins a game in progress gets the host's weapons and starts next to them. `votekick <name>` in the console starts a vote (F1 yes, F2 no). |
 | 📼 **Saving** | Only the host can save. The host uses a tape recorder and picks one of the 5 slots in the game's save window. Saves are kept on the host's PC. |
 | ✅ **Your game stays original** | The mod only runs when you start it with **Run Co-op Mod** in the launcher. Starting Cry of Fear normally gives you the original game. |
@@ -79,8 +80,9 @@ play **Simon's single-player story** together instead.
 ## What you need
 
 - **Cry of Fear** from Steam, on every PC (on Linux, through Steam Proton).
-- A way to reach each other's PC, for example **Radmin VPN** or a forwarded
-  port **27015**.
+- A way to reach each other's PC: Steam friends join through Steam (on by default). Anyone else needs
+  **Radmin VPN** or a forwarded port **27015**, and then the host types `sc_friends 0` in the console
+  (**`~`**) before hosting.
 
 ## Quick start
 
@@ -119,9 +121,12 @@ Every player clicks **Run Co-op Mod** in the launcher.
   extras*, the revive time and the auto respawn time, and the v0.10 options
   (run timer, outlines, harder with more players, Hunted, hardcore, respawn takes your items, no teleports, DownPour; all off), and click **Start**.
   More host settings are in `cryoffear/storycoop_server.cfg` in the game folder. A chapter starts where its title card shows, with the weapons
-  Simon has found by then. Give your friends your address (for
+  Simon has found by then. Steam friends can join right away. For
+  anyone else, type `sc_friends 0` in the console (**`~`**) before you host, and give them your address (for
   example your Radmin VPN IP).
-- **Friend:** click *Join Simon's Story*. A box opens: type the host's IP
+- **Steam friend:** press **`~`** to open the console and type `sc_friends_list`. It lists your friends who are
+  hosting. Type `sc_friends_join 1` to join the first one (the number is the row). `sc_friends_stop` ends it.
+- **Friend by IP address:** click *Join Simon's Story*. A box opens: type the host's IP
   address, then the port (leave it empty for 27015), and click **Join**. Typing the
   address with its port, like `192.168.1.1:27015`, works too. You can
   also press **`~`** to open the console and type `connect`, then the host's

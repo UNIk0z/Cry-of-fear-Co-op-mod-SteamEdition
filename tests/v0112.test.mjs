@@ -19,8 +19,8 @@ test('fixtures: revive after a story teleport, boss target hold, wheelchair Simo
 test('v0.11.2 package: the delivered v0.11.1 is the parent, its own README and start page, menu credit',()=>{
  assert.equal(V0111_PARENT,'122105a5f382e7fb6f4d6947e174d42957701e3180d11952e1b0600cea761b0f');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v0112=args[6]==='v0112',v0111=args[6]==='v0111'||v0112,")&&pack.includes("id:'v0.11.2',version:'v0.11.2',parentCatalog:V0111_PARENT"));
+ assert.ok(pack.includes("v0112=args[6]==='v0112'||v0120,v0111=args[6]==='v0111'||v0112,")&&pack.includes("id:'v0.11.2',version:'v0.11.2',parentCatalog:V0111_PARENT"));
  assert.ok(pack.includes("v0112&&target==='README.md'?'docs/V0112_RELEASE.md'")&&pack.includes("v0112?'docs/V0112_START.md'"));
  assert.ok(read('docs/V0112_RELEASE.md').startsWith('# Cry of Fear co-op v0.11.2')&&read('docs/V0112_START.md').includes('"Cry of Fear Co-op v0.11.2.zip"'));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.11.2 developed by'));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.0 developed by'));
 });

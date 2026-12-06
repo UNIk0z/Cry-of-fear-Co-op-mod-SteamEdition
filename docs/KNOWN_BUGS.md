@@ -2,6 +2,8 @@
 
 Canonical issue history: [BUG_TRACKER.md](BUG_TRACKER.md), newest section first.
 
+**v0.12.0 (2026-12-06, Claude), Katz: the DownPour storm did not build, enemies +10% (not bosses), the limp as an option (off), DownPour textures for every enemy and boss, Steam friends through the relay, saves by Steam account; fixture-tested only, not run in game. A player without the DownPour textures may fail to join a DownPour host who has them.** See [V0120_RELEASE.md](V0120_RELEASE.md).
+
 **v0.11.2 (2026-12-04, Claude), Katz's playthrough: a downed player moved by a story teleport could not be revived, bosses switched between players, the wheelchair Simon shot only the host, a game over with saving off kept the failed try's ending choice; fixed in code by fixture only, not run in game.** See [V0112_RELEASE.md](V0112_RELEASE.md).
 
 **v0.11.1 (2026-12-03, Claude), Katz: the valves' electricity did not hurt Mace; fixed in code by fixture only, not run in game:** since v0.10.8 the widened monster abs box put the engine's water test point under the floor (waterlevel 0 for every living monster), and cof_cracker shocks Mace only in water. The box keeps the game's bottom and centre now. See [V0111_RELEASE.md](V0111_RELEASE.md).
