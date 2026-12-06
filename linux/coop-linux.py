@@ -371,6 +371,75 @@ def _quantize(t, w, h, o, at):
     o[at:at + w * h] = bytes(lut[c] for c in code)
 
 
+def _idiv(a, b):
+    # integer division toward zero, as C# and scripts/downpour-models.mjs
+    q = abs(a) // b
+    return -q if a < 0 else q
+
+
+def _husk(r, g, b):
+    lum = (77 * r + 150 * g + 29 * b) >> 8
+    R, G, B = lum + _idiv((r - lum) * 55, 100), lum + _idiv((g - lum) * 55, 100), lum + _idiv((b - lum) * 55, 100)
+    R, G, B = _idiv(R * 90, 100), _idiv(G * 90, 100), _idiv(B * 90, 100)
+    q = _idiv(max(g, b) * 100, r) if r >= 40 else 100
+    if q < 62:
+        dark = 100 if lum < 110 else max(30, 100 - (lum - 110) * 2)
+        w = _idiv((100 if q <= 40 else _idiv((62 - q) * 100, 22)) * dark, 100)
+        tr, tg, tb = _idiv(r * 55, 100) + 22, _idiv(g * 13, 100), _idiv(b * 13, 100)
+        R, G, B = _idiv(R * (100 - w) + tr * w, 100), _idiv(G * (100 - w) + tg * w, 100), _idiv(B * (100 - w) + tb * w, 100)
+    return min(255, max(0, R)), min(255, max(0, G)), min(255, max(0, B))
+
+
+def _tri(p, period):
+    t = _idiv(((p % period) + period) % period * 512, period)
+    return t - 128 if t < 256 else 384 - t
+
+
+def _warp(o, at, w, h):
+    src = bytes(o[at:at + w * h])
+    reach, ax, ay, band = max(1, _idiv(min(w, h), 5)), max(1, _idiv(w, 64)), max(1, _idiv(h, 90)), max(1, _idiv(w, 40))
+    py, px, shift = max(2, _idiv(h, 3)), max(2, _idiv(w, 4)), _idiv(w, 7)
+    wy = [((ax * _tri(y, py)) >> 7) for y in range(h)]
+    wx = [((ay * _tri(x + shift, px)) >> 7) for x in range(w)]
+    for y in range(h):
+        by = _idiv(y * 16, h)
+        pull = band if by in (6, 10) else -_idiv(band, 2) if by == 7 else 0
+        row = at + y * w
+        for x in range(w):
+            e = min(256, _idiv(min(x, w - 1 - x, y, h - 1 - y) * 256, reach))
+            dx = _idiv(wy[y] * e, 256) + _idiv(pull * e, 256)
+            dy = _idiv(wx[x] * e, 256)
+            o[row + x] = src[min(h - 1, max(0, y + dy)) * w + min(w - 1, max(0, x + dx))]
+
+
+def downpour_model(source, faces):
+    # v0.12.0 DownPour: the enemies' own models (install-story-package.ps1 New-DownpourModel, scripts/downpour-models.mjs).
+    o = bytearray(source)
+    if len(o) < 192 or o[0:4] != b'IDST' or _r(o, 4) != 10:
+        raise ValueError('model')
+    nt, ti, want, warped = _r(o, 180), _r(o, 184), set(faces), 0
+    for i in range(nt):
+        t = ti + 80 * i
+        name = bytes(o[t:t + 64]).split(b'\0')[0].decode('latin-1')
+        flags, w, h, at = _r(o, t + 64), _r(o, t + 68), _r(o, t + 72), _r(o, t + 76)
+        if w < 1 or h < 1 or at < 0 or at + w * h + 768 > len(o):
+            raise ValueError('texture')
+        if flags & 0x20:
+            continue
+        pal = at + w * h
+        for c in range(256):
+            if flags & 0x40 and c == 255:
+                continue
+            p = pal + c * 3
+            o[p], o[p + 1], o[p + 2] = _husk(o[p], o[p + 1], o[p + 2])
+        if name in want:
+            _warp(o, at, w, h)
+            warped += 1
+    if warped != len(want):
+        raise ValueError('faces')
+    return bytes(o)
+
+
 def outfit_model(simon, name, parts, textures):
     o = bytearray(simon)
     nt, ti = _r(o, 180), _r(o, 184)
@@ -448,7 +517,7 @@ def install_package(game, catalog, verify_only=False, progress=None):
         target = extra['target']
         if extra.get('replaces'):
             raise Stop('This package replaces a game file; the Linux installer does not support that. Nothing installed.')
-        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
+        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
                 or not re.fullmatch(r'[a-f0-9]{64}', extra['sha256']) or extra['fileBytes'] < 1:
             raise Stop('Invalid extra file catalog.')
         path = find(game, target)
@@ -457,13 +526,13 @@ def install_package(game, catalog, verify_only=False, progress=None):
         if extra.get('mutable') and target == 'sc_setup.scr':
             # v0.9: an older one without the revive options is replaced once, like v0.7's Unlock extras (v0.10.3: the door wait).
             text = read(path).decode('latin-1') if present else ''
-            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text and 'sc_downpour' in text and 'sc_noteleports' in text
+            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text
             setup_replace = present and not keep
             # v0.10.10: the window writes its copy in the game's root folder and reads that one first; an outdated
             # root copy hid every option added since. It gets the same file, the old one kept as .storycoop-old.
             root_setup = find(os.path.dirname(os.path.normpath(game)), 'sc_setup.scr')
             root_text = read(root_setup).decode('latin-1') if os.path.isfile(root_setup) else None
-            root_stale = root_text is not None and not all(o in root_text for o in ('sc_extras', 'sv_coopcprtime', 'sc_hunted', 'sc_doorwait', 'sc_loseitems', 'sc_downpour', 'sc_noteleports'))
+            root_stale = root_text is not None and not all(o in root_text for o in ('sc_extras', 'sv_coopcprtime', 'sc_hunted', 'sc_doorwait', 'sc_loseitems', 'sc_downpour', 'sc_noteleports', 'sc_limp'))
             if keep:
                 prepared.append(dict(path=path, exists=True))
                 if root_stale:
@@ -508,6 +577,24 @@ def install_package(game, catalog, verify_only=False, progress=None):
             if not re.fullmatch(r'extras/(storycoop_[a-z0-9]+\.(custom|coopm)|sc_(host|join|mdl)(_mo)?\.tga|sc_joinbox\.tga|sc_setup\.scr|storycoop_(server|comfort)\.cfg|storycoop_hints\.txt|spray\.wav)', extra['file']):
                 raise Stop('Invalid extra package file.')
             data = read(os.path.join(HERE, extra['file']))
+        elif extra.get('build') == 'downpour-model':
+            # v0.12.0 DownPour: an enemy's own model, built from this PC's model file. Optional, as an outfit.
+            src, faces = extra.get('source') or {}, extra.get('faces') or []
+            sp_path = src.get('path') or ''
+            if not re.fullmatch(r'models/(props/blandat/)?[a-z0-9_]+T?\.mdl', sp_path) or not re.fullmatch(r'[a-f0-9]{64}', src.get('sha256') or '') \
+                    or target != re.sub(r'(T?)\.mdl$', r'_dp\1.mdl', sp_path) or not all(re.fullmatch(r'[A-Za-z0-9_().-]{1,63}', f or '') for f in faces):
+                raise Stop('Invalid extra file catalog.')
+            sp = find(game, sp_path)
+            if os.path.isfile(sp) and file_sha(sp) == src['sha256']:
+                if progress:
+                    progress('Building the DownPour model %s' % os.path.basename(target))
+                try:
+                    data = downpour_model(read(sp), faces)
+                except Exception:
+                    data = None
+            if data is None or sha(data) != extra['sha256']:
+                say('DownPour model skipped (%s): %s is missing or a different version. That enemy keeps its usual look in DownPour.' % (target, sp_path))
+                continue
         elif extra.get('build') == 'simon-outfit-model':
             name = os.path.splitext(os.path.basename(target))[0]
             parts, textures, ok = [], [], simon_built is not None

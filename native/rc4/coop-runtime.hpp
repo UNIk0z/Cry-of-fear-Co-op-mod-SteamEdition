@@ -166,7 +166,8 @@ void nightmare_frame(Edict* e){
 // hl.dll save table. m_bHasVomited has no save entry: a third of single-player
 // trips skip the vomit, here by a vomit time past the trip's end.
 // Limping: PostThink sets the physics key "low" below 25 health only when
-// !IsMultiplayer(); pm_shared.c reads it on both sides (slower, uneven steps).
+// !IsMultiplayer(); pm_shared.c reads it on both sides (slower, uneven steps). v0.12.0 (Katz 2026-12-06): a host
+// option, sc_limp, off by default; off, the key is cleared.
 struct MorphineWatch {int serial=-1;float window=0;};
 std::unordered_map<Edict*,MorphineWatch> morphineWatch;
 void morphine_frame(Edict* e){
@@ -186,9 +187,10 @@ void morphine_frame(Edict* e){
 // pfnGetPhysicsKeyValue at 119 and pfnSetPhysicsKeyValue at 120 (hl.dll calls
 // g_engfuncs 10222F48 + 120*4 with "low"); 121 is GetPhysicsInfoString and 122
 // PrecacheEvent, which this used below 25 health since v0.5.
+bool limp_on();   // qol2-runtime.hpp: sc_limp
 void limp_frame(Edict* e){
  auto v=vars(e);if(!scoped()||!v||!engine[119]||!engine[120]||std::strcmp(classname(e),"player"))return;
- const bool low=load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&load<float>(v,0x164)<25.f;
+ const bool low=limp_on()&&load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&load<float>(v,0x164)<25.f;
  const char* now=eng<const char*(__cdecl*)(const Edict*,const char*)>(119)(e,"low");const bool is=now&&now[0]=='1';
  if(low!=is)eng<void(__cdecl*)(const Edict*,const char*,const char*)>(120)(e,"low",low?"1":"0");
 }

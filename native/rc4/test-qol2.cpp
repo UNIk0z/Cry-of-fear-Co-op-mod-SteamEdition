@@ -38,7 +38,7 @@ float cvar_get(const char* n){auto it=cvars.find(n);return it==cvars.end()?0.f:i
 void cvar_register(cvar_t* c){cvars.emplace(c->name,c->value);}
 int precache_model_(const char* s){models.emplace_back(s);return 70+static_cast<int>(models.size());}
 int precache_(const char* s){precached.emplace_back(s);return static_cast<int>(precached.size());}
-void sound_(Edict* e,int channel,const char* s,float,float,int,int){sounds.push_back(std::to_string(index(e))+":"+std::to_string(channel)+":"+s);}
+void sound_(Edict* e,int channel,const char* s,float volume,float,int flags,int){sounds.push_back(std::to_string(index(e))+":"+std::to_string(channel)+":"+s+(flags==1?"~"+std::to_string(std::lround(volume*100.f)):""));}   // ~volume: SND_CHANGE_VOL
 std::int32_t random_(std::int32_t low,std::int32_t){return low;}
 char* info_buffer(Edict* e){return reinterpret_cast<char*>(e);}
 std::string clLc;   // v0.10.10: the joiner's cl_lc
@@ -136,13 +136,16 @@ int main(int argc,char** argv_){
  store(p1,0,1);store(pd(p2),PlayerAutoRevive,8.f);norespawn_frame(p2);assert(load<float>(pd(p2),PlayerAutoRevive)==8.f);store(p1,0,0);   // nobody left to revive him: the game's own respawn
  store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);cvars["sc_norespawn"]=0;now(7.4f);host_options_frame();
 
- // --- #9 Monster health by party size: off, one player, two players, bosses, once each.
- auto z=monster(10,"monster_zombie",100.f);auto boss=monster(11,"monster_bosschainsaw",1000.f);
- scale_frame();assert(load<float>(ev(z),0x164)==100.f);
- cvars["sc_scale"]=1;now(8.f);host_options_frame();store(p2,0,1);scale_frame();assert(load<float>(ev(z),0x164)==100.f);   // alone: x1.0
- store(p2,0,0);now(8.6f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-135.f)<0.01f&&std::fabs(load<float>(ev(z),0x1b4)-135.f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health x1.35 for 2 players"));
- now(9.2f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-135.f)<0.01f);                                    // once
- qol2_map_changed();host_options_frame();scale_restored(z);now(9.5f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-135.f)<0.01f);   // a revisit or a load restores it scaled: not again
+ // --- #9 Monster health: x1.1 for all but bosses (v0.12.0, Katz: "make enemies stronger by 10% (not the bosses obv)"),
+ // and by party size with sc_scale: off, one player, two players, bosses, once each.
+ auto z0=monster(12,"monster_zombie",100.f);auto boss=monster(11,"monster_bosschainsaw",1000.f);
+ scale_frame();assert(std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health x1.10 for all but bosses, sc_scale off"));
+ cvars["sc_scale"]=1;now(8.f);host_options_frame();store(p2,0,1);auto z1=monster(13,"monster_zombie",100.f);scale_frame();assert(std::fabs(load<float>(ev(z1),0x164)-110.f)<0.01f);   // alone: x1.1
+ store(p2,0,0);auto z=monster(10,"monster_zombie",100.f);now(8.6f);scale_frame();
+ assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z),0x1b4)-148.5f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health x1.10 for all but bosses, x1.35 for 2 players"));
+ now(9.2f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f);   // once
+ qol2_map_changed();host_options_frame();scale_restored(z);now(9.5f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f);   // a revisit or a load restores it scaled: not again
+ store(z0,0,1);store(z1,0,1);
  assert(std::fabs(scale_factor(4)-2.05f)<0.001f&&scale_factor(9)==scale_factor(4));
  cvars["sc_scale"]=0;now(9.8f);host_options_frame();store(z,0,1);store(boss,0,1);
 
@@ -219,7 +222,7 @@ int main(int argc,char** argv_){
   auto bar=&entities[21];*bar={};store(bar,0,0);store(bar,4,421);store(ev(bar),0,intern("cof_bosshealthbar"));store(ev(bar),0x1d0,intern("bossbar"));store(ev(bar),0x1d8,intern("theboss"));
   // Monster health by party size: the bar's target and a monster_generic keep theirs.
   cvars["sc_scale"]=1;hostOptions.next=-1;host_options_frame();auto z2=monster(23,"monster_zombie",100.f);scale_frame();
-  assert(load<float>(ev(holder),0x164)==100.f&&load<float>(ev(saw),0x164)==1000.f&&std::fabs(load<float>(ev(z2),0x164)-135.f)<0.01f);cvars["sc_scale"]=0;host_options_frame();
+  assert(load<float>(ev(holder),0x164)==100.f&&load<float>(ev(saw),0x164)==1000.f&&std::fabs(load<float>(ev(z2),0x164)-148.5f)<0.01f);cvars["sc_scale"]=0;host_options_frame();
   // A death before the fight is not a game over; neither does a fall wait out the boss.
   store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);boss_frame();assert(!bossOver&&!boss_fight());
   boss_bar_lookup(nullptr,"targetname","bossbar",bar);assert(bossBarSeen&&boss_fight()&&logged("BOSS fight starts")&&bossDownBefore.size()==1);
@@ -657,7 +660,7 @@ int main(int argc,char** argv_){
   // the nearest column that sees it (x -72, 128 units away), so the rain falls outside; both out to 1000 units.
   assert(downpour.players[p1].outdoors&&!downpour.players[p2].outdoors&&downpour.players[p2].outside&&downpour.players[p2].outsideAt[0]==-72.f);
   assert(std::fabs(downpour.players[p1].skyBottom-1000.f)<1.5f&&std::fabs(downpour.players[p2].rainHeight-1172.f)<2.f&&downpour.players[p2].rainReach==1000.f);
-  {const Sent* r=last_type(91);assert(rains()==2&&r&&r->to==p2&&(r->bytes==std::vector<int>{800,0})&&r->coords.size()==6&&r->coords[0]==1000.f&&std::fabs(r->coords[1]-60.f)<0.01f&&std::fabs(r->coords[2])<0.01f&&r->coords[3]==20.f&&std::fabs(r->coords[5]-1172.f)<2.f);}
+  {const Sent* r=last_type(91);assert(rains()==2&&r&&r->to==p2&&(r->bytes==std::vector<int>{1000,0})&&r->coords.size()==6&&r->coords[0]==1000.f&&std::fabs(r->coords[1]-60.f)<0.01f&&std::fabs(r->coords[2])<0.01f&&r->coords[3]==20.f&&std::fabs(r->coords[5]-1172.f)<2.f);}
   {const Sent* f=last_type(92);assert(fogs()==2&&f&&(f->bytes==std::vector<int>{0,0,0,0,150,2200}));}
   assert(heard("1:6:ambience/rain_urban.wav")&&heard("2:6:ambience/raingarage.wav"));
   sent.clear();sounds.clear();now(1001.f);downpour_frame();assert(sent.empty()&&sounds.empty());   // nothing new: nothing sent
@@ -677,7 +680,7 @@ int main(int argc,char** argv_){
   // The peak: a close strike (two flashes, loud_thunder at once); the fog closes in and the rain grows.
   downpour.tension=0.9f;downpour.phase=1;downpour.phaseEnd=load<float>(globals,0)+25.f;downpour.nextStrike=load<float>(globals,0);sent.clear();sounds.clear();
   now(load<float>(globals,0)+0.05f);downpour_frame();assert(downpour.close&&downpour.flashes.size()==5);   // three flickers
-  {const Sent* f=last_type(92);const Sent* r=last_type(91);assert(f&&f->bytes.back()==1250&&r&&r->bytes[0]==2000);}
+  {const Sent* f=last_type(92);const Sent* r=last_type(91);assert(f&&f->bytes.back()==1250&&r&&r->bytes[0]==2800);}
   for(int i=0;i<5;++i){now(load<float>(globals,0)+0.1f);downpour_frame();}
   assert(heard("1:6:ambience/loud_thunder.wav")&&logged("DOWNPOUR close strike")&&downpour.flashes.empty()&&(load<unsigned>(ev(&entities[40]),0x118)&0x80u));
   // A player under 35 health: rest at once, capped for 45 s; the fog pulls back as the tension falls.
@@ -685,6 +688,15 @@ int main(int argc,char** argv_){
   store(ev(p2),0x164,100.f);for(int i=0;i<40;++i){now(load<float>(globals,0)+0.5f);downpour_frame();}
   assert(downpour.tension==downpourTuning.restLevel&&downpour.phase==2);
   {const float eased=load<float>(globals,0);now(eased+60.f);downpour_frame();now(eased+60.5f);downpour_frame();assert(downpour.phase==0);}   // rest held, then build-up again
+  // A player who stays hurt (the game gives no health back by itself): one ease of 45 s, then the storm builds again
+  // (Katz 2026-12-06: "sometimes it just stays the same"). The rain on the roof grows with it.
+  store(ev(p2),0x164,20.f);now(load<float>(globals,0)+0.1f);downpour_frame();assert(downpour.phase==2);sounds.clear();
+  for(int i=0;i<300;++i){now(load<float>(globals,0)+0.5f);downpour_frame();}
+  assert(downpour.tension>0.5f&&heard("1:6:ambience/rain_urban.wav~")&&heard("2:6:ambience/raingarage.wav~"));store(ev(p2),0x164,100.f);
+  downpour.tension=1.f;downpour.phase=1;downpour.phaseEnd=load<float>(globals,0)+25.f;sounds.clear();now(load<float>(globals,0)+0.1f);downpour_frame();assert(heard("1:6:ambience/rain_urban.wav~100"));
+  // Each peak the storm reaches lifts its rest: 0.25 after this one, never under it until a new game.
+  now(downpour.phaseEnd+0.1f);downpour_frame();assert(downpour.phase==2);for(int i=0;i<80;++i){now(load<float>(globals,0)+0.5f);downpour_frame();}
+  assert(std::fabs(downpour.tension-0.25f)<0.001f);
   // A HUD reset (respawn): rain and fog again, the bed restarted.
   sent.clear();sounds.clear();downpour_hud_reset(p1);now(load<float>(globals,0)+0.1f);downpour_frame();
   assert(rains()==1&&fogs()==1&&last_type(91)->to==p1&&heard("1:6:ambience/rain_urban.wav"));
@@ -698,10 +710,15 @@ int main(int argc,char** argv_){
   now(load<float>(globals,0)+1.f);sent.clear();downpour_flash(true);assert(count_type(94)==2);downpour_flash(false);sent.clear();
   downpourFadeUntil.clear();
   // A game over on the map: the next try is capped at 0.6, a second at 0.35; a new map clears it.
-  gameOverMap="s4_forest1_e0";downpour_map_changed();downpour_world_spawned();assert(downpour.cap==0.6f);
+  // A map change carries the storm on (a map is often shorter than the build-up); a game over starts it calm.
+  downpour.tension=0.7f;downpour.restFloor=0.35f;downpour.phase=1;downpour_map_changed();downpour_world_spawned();
+  assert(downpour.tension==0.7f&&downpour.restFloor==0.35f&&downpour.phase==1&&downpour.phaseEnd<0);
+  for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;now(load<float>(globals,0)+1.f);downpour_frame();assert(downpour.phase==1&&downpour.phaseEnd>load<float>(globals,0)+30.f);
+  gameOverMap="s4_forest1_e0";downpour_map_changed();downpour_world_spawned();assert(downpour.cap==0.6f&&downpour.tension==downpourTuning.restLevel&&downpour.restFloor==downpourTuning.restLevel);
   downpour_map_changed();downpour_world_spawned();assert(downpour.cap==0.35f);
   for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;now(load<float>(globals,0)+1.f);lines.clear();downpour_frame();assert(logged(", eased after a game over"));
   gameOverMap.clear();downpour_map_changed();downpour_world_spawned();assert(downpour.cap==1.f);
+  downpour.tension=0.8f;downpour_new_game();downpour_map_changed();downpour_world_spawned();assert(downpour.tension==downpourTuning.restLevel);   // a new game or a loaded save: calm
   // A map without sky (s4_apartment1_e0): no lights, no rain, but the storm is heard (Katz: the sounds stopped at a
   // map change): the rain on the roof, quieter, and thunder. A map with its own env_fog keeps it.
   for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;
@@ -722,13 +739,13 @@ int main(int argc,char** argv_){
   // v0.11.0), all the drops, the rain bed; the game's own RainData (its snow switched on by a trigger) asks for rain too.
   store(globals,0x0c,intern("s4_park_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();lines.clear();
   downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();
-  assert(downpour.snow&&rains()==2&&(last_type(91)->bytes==std::vector<int>{800,0})&&heard("1:6:ambience/rain_urban.wav")&&logged("rain on where each player is (the map's snow turned to rain)"));
+  assert(downpour.snow&&rains()==2&&(last_type(91)->bytes==std::vector<int>{1000,0})&&heard("1:6:ambience/rain_urban.wav")&&logged("rain on where each player is (the map's snow turned to rain)"));
   message_begin(1,91,nullptr,p1);write_short(300);for(float c:{1000.f,0.f,0.f,0.f,0.f})write_coord(c);write_short(1);write_coord(900.f);message_end();
   assert((last_type(91)->bytes==std::vector<int>{300,0}));
   // s4_buscity_e0: its own snow falls in co-op (an unnamed rain_modify): taken over, our rain.
   store(globals,0x0c,intern("s4_buscity_e0"));for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;downpour_map_changed();sent.clear();sounds.clear();lines.clear();
   downpour_world_spawned();now(load<float>(globals,0)+1.f);downpour_frame();
-  assert(downpour.ourRain&&rains()==2&&(last_type(91)->bytes==std::vector<int>{800,0})&&logged("(the map's snow turned to rain)"));
+  assert(downpour.ourRain&&rains()==2&&(last_type(91)->bytes==std::vector<int>{1000,0})&&logged("(the map's snow turned to rain)"));
   // DownPour off: the game's own RainData is as the game sends it.
   downpour_map_changed();downpour=Downpour{};message_begin(1,91,nullptr,p1);write_short(300);for(float c:{1000.f,0.f,0.f,0.f,0.f})write_coord(c);write_short(1);write_coord(900.f);message_end();
   assert((last_type(91)->bytes==std::vector<int>{300,1}));
@@ -859,18 +876,18 @@ int main(int argc,char** argv_){
    for(auto m:{a,chief,tinted,corpse,back})store(ev(m),0x10c,2);
    store(ev(a),8,300.f);store(ev(a),16,36.f);store(ev(tinted),0x160,70);store(ev(corpse),0x174,2);
    store(globals,0x0c,intern("s4_apartment1_e0"));downpour_map_changed();downpour_world_spawned();downpour_restored(back);
-   // First look: health x1.25 (two players, no sc_scale) and render effect 33; a boss (chief), a corpse and a monster with
+   // First look: health x1.25 (two players, no sc_scale) and render effect 31; a boss (chief), a corpse and a monster with
    // its own render effect (tinted) keep theirs; one a map state brought back is dark but not given the health again.
    lines.clear();now(3000.f);downpour_frame();
-   assert(load<float>(ev(a),0x164)==125.f&&load<float>(ev(a),0x1b4)==125.f&&load<int>(ev(a),0x160)==33);
+   assert(load<float>(ev(a),0x164)==125.f&&load<float>(ev(a),0x1b4)==125.f&&load<int>(ev(a),0x160)==31);
    assert(load<float>(ev(chief),0x164)==1000.f&&load<int>(ev(chief),0x160)==0);
    assert(load<float>(ev(tinted),0x164)==125.f&&load<int>(ev(tinted),0x160)==70);
-   assert(load<int>(ev(corpse),0x160)==0&&load<float>(ev(back),0x164)==80.f&&load<int>(ev(back),0x160)==33);
-   assert(logged("DOWNPOUR monsters: health x1.25, darker (render effect 33), faster while hunting"));
+   assert(load<int>(ev(corpse),0x160)==0&&load<float>(ev(back),0x164)==80.f&&load<int>(ev(back),0x160)==31);
+   assert(logged("DOWNPOUR monsters: health x1.25, darker (render effect 31), faster while hunting"));
    now(3000.3f);downpour_frame();assert(load<float>(ev(a),0x164)==125.f);   // once
    {auto staged=monster(11,"monster_slower",100.f);store(ev(staged),0x10c,2);store(ev(staged),0x170,0.f);downpour.nextMonsters=0;now(3000.4f);downpour_frame();assert(load<float>(ev(staged),0x164)==100.f&&load<int>(ev(staged),0x160)==0);   // staged: no damage taken yet
-    store(ev(staged),0x170,1.f);downpour.nextMonsters=0;now(3000.5f);downpour_frame();assert(load<float>(ev(staged),0x164)==125.f&&load<int>(ev(staged),0x160)==33);store(staged,0,1);downpour.nextMonsters=0;}   // in play: buffed then
-   hostOptions.scale=1;{const float s=scale_factor(4);assert(s*(std::min)(1.25f,2.3f/s)<=2.3f+0.001f&&downpour_health_factor()*scale_factor(party_size())<=2.3f+0.001f);}hostOptions.scale=0;   // with sc_scale: x2.3 at most
+    store(ev(staged),0x170,1.f);downpour.nextMonsters=0;now(3000.5f);downpour_frame();assert(load<float>(ev(staged),0x164)==125.f&&load<int>(ev(staged),0x160)==31);store(staged,0,1);downpour.nextMonsters=0;}   // in play: buffed then
+   hostOptions.scale=1;{const float s=scale_factor(4);assert(s*(std::min)(1.25f,2.3f/s)<=2.3f+0.001f&&downpour_health_factor()*monster_health_factor(party_size())<=2.3f+0.001f);}hostOptions.scale=0;   // with sc_scale: x2.3 at most
    // Hunting player 1: framerate 1.1 (again after a new sequence sets 1.0); not hunting: 1.0.
    alloc(a,0x200);store(pd(a),0x184,p1);store(pd(a),0x188,serial(p1));store(ev(a),0x13c,1.f);
    now(3000.6f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.1f);
@@ -878,7 +895,7 @@ int main(int argc,char** argv_){
    store(pd(a),0x184,static_cast<Edict*>(nullptr));now(3001.2f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.f);
    // Eased (a player struggled): no speed, a new monster gets the look but not the health.
    store(pd(a),0x184,p1);downpour.easeUntil=load<float>(globals,0)+45.f;auto late=monster(10,"monster_slower",100.f);store(ev(late),0x10c,2);
-   now(3001.5f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.f&&load<float>(ev(late),0x164)==100.f&&load<int>(ev(late),0x160)==33);
+   now(3001.5f);downpour_frame();assert(load<float>(ev(a),0x13c)==1.f&&load<float>(ev(late),0x164)==100.f&&load<int>(ev(late),0x160)==31);
    // A kill 300 units from player 1, who holds the Glock: a Glock box where it fell; once per kill.
    auto gun=&entities[30];*gun={};store(gun,0,0);store(gun,4,630);store(ev(gun),0,intern("weapon_glock"));allocate(gun,0x200);store(pd(gun),0x1dc,2);
    store(pd(p1),0x252c,static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(pd(gun))));
@@ -890,6 +907,25 @@ int main(int argc,char** argv_){
    downpour.easeUntil=load<float>(globals,0)+45.f;store(ev(late),0x164,0.f);store(ev(late),0x174,2);now(3002.4f);downpour_frame();
    assert(nextFree==42&&!std::strcmp(classname(&entities[41]),"weapon_syringe")&&downpour.syringes==1&&logged("DOWNPOUR weapon_syringe dropped by monster_slower for player 1 (eased)"));
    for(auto m:{a,chief,tinted,corpse,back,late,gun})store(m,0,1);free_(a);store(pd(p1),0x252c,0u);store(globals,0x94,maxBefore);}
+  // v0.12.0: DownPour's own enemy models. A model precached while DownPour is on brings its copy when this game has it
+  // (a model with its textures in a T file needs the T copy too); every monster gets the copy, bosses and the roof boss's
+  // head too (Katz 2026-12-06: "across all enemies and bosses"), a non-monster does not; DownPour off: the game's own.
+  {namespace fs=std::filesystem;const fs::path gd=gameDir;fs::create_directories(gd/"models"/"props"/"blandat");
+   for(const char* f:{"models/slower_dp.mdl","models/props/blandat/zombie_dp.mdl","models/doctor_boss_dp.mdl","models/hookedhead_dp.mdl"})std::ofstream(gd/f,std::ios::binary)<<"IDST";
+   using SetFn=void(*)(Edict*,const char*);static std::string set;SetFn setModel=[](Edict*,const char* s){set=s;};void* setBefore=engine[2];engine[2]=reinterpret_cast<void*>(setModel);
+   store(globals,0x0c,intern("s4_forest1_e0"));downpour_map_changed();downpour_world_spawned();models.clear();lines.clear();
+   for(const char* m:{"models/slower.mdl","models/props/blandat/zombie.mdl","models/faster.mdl","models/slower.mdl","models/doctor_boss.mdl","models/hookedhead.mdl"})precache_model_hook(const_cast<char*>(m));
+   assert((models==std::vector<std::string>{"models/slower.mdl","models/slower_dp.mdl","models/props/blandat/zombie.mdl","models/faster.mdl","models/slower.mdl","models/doctor_boss.mdl","models/doctor_boss_dp.mdl","models/hookedhead.mdl","models/hookedhead_dp.mdl"})&&logged("DOWNPOUR enemies: their own models"));
+   auto slow=monster(34,"monster_slower",100.f),saw=monster(35,"monster_bosschainsaw",1000.f),prop=monster(36,"cycler",100.f),doc=monster(37,"monster_doctorboss",1000.f),head=monster(38,"roofboss_head",10.f);
+   set_model_hook(slow,"models/slower.mdl");assert(set=="models/slower_dp.mdl");
+   set_model_hook(saw,"models/slower.mdl");assert(set=="models/slower_dp.mdl");
+   set_model_hook(doc,"models/doctor_boss.mdl");assert(set=="models/doctor_boss_dp.mdl");
+   set_model_hook(head,"models/hookedhead.mdl");assert(set=="models/hookedhead_dp.mdl");
+   set_model_hook(prop,"models/slower.mdl");assert(set=="models/slower.mdl");
+   set_model_hook(slow,"models/faster.mdl");assert(set=="models/faster.mdl");   // not installed here
+   cvars["sc_downpour"]=0;downpour_map_changed();downpour_world_spawned();models.clear();precache_model_hook(const_cast<char*>("models/slower.mdl"));set_model_hook(slow,"models/slower.mdl");
+   assert((models==std::vector<std::string>{"models/slower.mdl"})&&set=="models/slower.mdl");cvars["sc_downpour"]=1;
+   for(auto m:{slow,saw,prop,doc,head})store(m,0,1);engine[2]=setBefore;}
   for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;
   downpour_map_changed();cvars["sc_downpour"]=0;store(globals,0x0c,mapBefore);downpour_world_spawned();assert(!downpour.on);
   engine[31]=lineBefore;engine[45]=contentsBefore;engine[28]=originBefore;rainDataMessage=0;setFogMessage=0;screenFadeMessage=fadeBefore;}
@@ -903,6 +939,6 @@ int main(int argc,char** argv_){
  std::puts("PASS v0.10.8 fixture: respawn unlocks 30 s after going down (countdown, the native lose-weapons notice held off, hardcore unchanged, cleared once up); monster abs boxes cover their sequence box and hitboxes grow once per model");
  std::puts("PASS v0.10.9 fixture: sc_loseitems (off: 30 s and items kept; on: 60 s and lost); a respawned player goes beside a free partner, a revived one stays; a player in a used spawn room goes beside a free partner or through the room teleport; a player whose slot has no co-op spawn on the map goes beside spawn 1-3 once his game is in");
  std::puts("PASS v0.10.10 fixture: monster lag compensation (while a player attacked in the last 1.5 s his PostThink sees each living monster where his game drew it, by his ping; put back after, fields the PostThink changed kept; sv_unlag, sv_maxunlag, cl_lc; teleports not slid)");
- std::puts("PASS DownPour fixture: sc_downpour off by default and read at the map start; every map precaches the storm sounds and six monster calls; no birds or crickets; grey (BlackWhite 100, the game's own off held at it); dark copies of the day endings answer to their maps' names, drop the 3D sky marker and are routed to while DownPour is on; maps with sky make four flash lights and send each player rain from the sky over him or over the column by his window (deeper past a tall hall, none where it would fall indoors; a sky drawn by faces textured sky, black on s4_forest5, outdoors under a grate), black fog and a rain bed (indoors quieter); strikes flicker the light above each player (by the window for one indoors) with a screen flash, none over a fade of the game's own; calm while busy; a hurt player sends the director to rest; a game over caps the next try; own fog, own working rain and own rain loops kept, rain (never snow) on snow maps and over the game's own snow; no sky: thunder and the rain on the roof only; phase 2: footsteps, a slowed monster call with a lower echo and a phone behind a player (none with a monster near or hunting, none in the rest), a shape in a close flash, the Maglite flicker (kept off if switched off, restored at a map change), a shake outdoors; phase 3: monsters darker (render effect 33) and x1.25 health once (not bosses, corpses, own effects, restored ones; staged ones once in play; none while eased; x2.3 with sc_scale), faster while hunting a player, an ammo box of the nearest player's gun at a kill, a syringe first while eased");
+ std::puts("PASS DownPour fixture: sc_downpour off by default and read at the map start; every map precaches the storm sounds and six monster calls; no birds or crickets; grey (BlackWhite 100, the game's own off held at it); dark copies of the day endings answer to their maps' names, drop the 3D sky marker and are routed to while DownPour is on; maps with sky make four flash lights and send each player rain from the sky over him or over the column by his window (deeper past a tall hall, none where it would fall indoors; a sky drawn by faces textured sky, black on s4_forest5, outdoors under a grate), black fog and a rain bed (indoors quieter); strikes flicker the light above each player (by the window for one indoors) with a screen flash, none over a fade of the game's own; calm while busy; a player newly down or hurt sends the director to rest once (one who stays hurt does not hold it there), each peak lifts the rest, the storm carries on to the next map (not after a game over, a new game or a load), the rain bed grows with it; a game over caps the next try; every enemy and boss gets its own DownPour model when installed (precached with the game's, the roof boss's head too, not non-monsters); own fog, own working rain and own rain loops kept, rain (never snow) on snow maps and over the game's own snow; no sky: thunder and the rain on the roof only; phase 2: footsteps, a slowed monster call with a lower echo and a phone behind a player (none with a monster near or hunting, none in the rest), a shape in a close flash, the Maglite flicker (kept off if switched off, restored at a map change), a shake outdoors; phase 3: monsters slightly darker (render effect 31) and x1.25 health once (not bosses, corpses, own effects, restored ones; staged ones once in play; none while eased; x2.3 with sc_scale), faster while hunting a player, an ammo box of the nearest player's gun at a kill, a syringe first while eased");
  return 0;
 }

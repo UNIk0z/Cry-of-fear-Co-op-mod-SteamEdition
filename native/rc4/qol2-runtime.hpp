@@ -14,22 +14,24 @@ cvar_t noteleportsCvar{const_cast<char*>("sc_noteleports"),const_cast<char*>("0"
 cvar_t doorwaitCvar{const_cast<char*>("sc_doorwait"),const_cast<char*>("1"),0,1.f,nullptr};   // v0.10.3, on by default
 cvar_t loseitemsCvar{const_cast<char*>("sc_loseitems"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.10.9
 cvar_t downpourCvar{const_cast<char*>("sc_downpour"),const_cast<char*>("0"),0,0.f,nullptr};   // DownPour (downpour-runtime.hpp), read at each map start
+cvar_t limpCvar{const_cast<char*>("sc_limp"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.12.0: the single-player limp under 25 health (coop-runtime.hpp limp_frame), off
 // Each player's own game (storycoop_comfort.cfg, SETTINGS in the launcher); sent to the host with sc_mdl.
 cvar_t noirCvar{const_cast<char*>("sc_noir"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t colourCvar{const_cast<char*>("sc_color"),const_cast<char*>("0"),0,0.f,nullptr};
-void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&downpourCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
+void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&downpourCvar,&limpCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
 float cvar_value(const char* name){return engine[57]?eng<float(__cdecl*)(const char*)>(57)(name):0.f;}
-struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1,loseitems=0;float next=-1;} hostOptions;
+struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1,loseitems=0,limp=0;float next=-1;} hostOptions;
 void host_options_frame(){
  if(!globals)return;const float now=load<float>(globals,0);if(hostOptions.next>=0&&now<hostOptions.next&&hostOptions.next-now<1.f)return;hostOptions.next=now+0.5f;
  hostOptions.hunted=cvar_value("sc_hunted")!=0;hostOptions.scale=cvar_value("sc_scale")!=0;hostOptions.outline=cvar_value("sc_outline")!=0;hostOptions.timer=static_cast<int>(cvar_value("sc_timer"));
  hostOptions.norespawn=cvar_value("sc_norespawn")!=0;hostOptions.nosave=cvar_value("sv_coop_nosave")!=0;hostOptions.nohints=cvar_value("sv_disablehints")!=0;
- hostOptions.noteleports=cvar_value("sc_noteleports")!=0;hostOptions.doorwait=cvar_value("sc_doorwait")!=0;hostOptions.loseitems=cvar_value("sc_loseitems")!=0;
+ hostOptions.noteleports=cvar_value("sc_noteleports")!=0;hostOptions.doorwait=cvar_value("sc_doorwait")!=0;hostOptions.loseitems=cvar_value("sc_loseitems")!=0;hostOptions.limp=cvar_value("sc_limp")!=0;
  if(hostOptions.doorwait!=hostOptions.doorwaitLogged){hostOptions.doorwaitLogged=hostOptions.doorwait;log(hostOptions.doorwait?"[STORYCOOP_RC4] DOORS sc_doorwait 1: a door that changes the map waits for every living player\n":"[STORYCOOP_RC4] DOORS sc_doorwait 0: a door that changes the map opens for any player\n");}
 }
 bool teleports_off(){return hostOptions.noteleports!=0;}
 bool door_wait_on(){return hostOptions.doorwait!=0;}
 bool lose_items_on(){return hostOptions.loseitems!=0;}
+bool limp_on(){return hostOptions.limp!=0;}
 // sv_disablehints (the game's own "no hints" setting) also turns off the co-op key prompt and objective pop-ups.
 bool hints_off(){return hostOptions.nohints!=0;}
 // Each player's colour and black-and-white choice (sc_mdl words 4 and 5; older games send neither).
@@ -117,13 +119,16 @@ void respawn_unlock_frame(Edict* e){
 // --- #9 Harder with more players -----------------------------------------------------------
 // Monster health x(1 + 0.35 per extra player), each monster once, when first seen (map monsters and
 // those made later). Bosses and the hunted Simon keep theirs (boss bars read the boss's own health).
-// One player: x1.0, nothing changes.
+// v0.12.0 (Katz 2026-12-06: "make enemies stronger by 10% (not the bosses obv)"): x1.1 on top for every one of
+// them, with or without sc_scale, also for a host alone.
 std::unordered_map<Edict*,int> scaledMonsters;float scaleNext=0;int scaleLogged=-1;
 // v0.10.1 boss review: a boss bar can show a monster_generic that only counts the fight (endings 1-3 "fagnerd",
 // ending 4 "justhealth", fed by the strangle or the Book Simons): those, and any bar's target, keep their health.
 std::set<std::string> scaleBarTargets;bool scaleBarsRead=false;
 int party_size(){int n=0;for(auto e:connected_players())if(live(e))++n;return n<1?1:n;}
 float scale_factor(int players){return 1.f+0.35f*static_cast<float>((players<1?1:players>4?4:players)-1);}
+constexpr float EnemyHealth=1.1f;
+float monster_health_factor(int players){return EnemyHealth*(hostOptions.scale?scale_factor(players):1.f);}
 // Review 2026-11-06: a map state or a save brings monsters back with the health they had (scaled once
 // already); state_activate marks them so a revisit or a load does not scale them again.
 void downpour_restored(Edict* e);   // downpour-runtime.hpp (phase 3): its health buff is not given twice either
@@ -136,8 +141,8 @@ bool scale_kept(Edict* e){
  return std::strncmp(cls,"monster_",8)||!std::strcmp(cls,"monster_booksimonsledgehammer")||!std::strcmp(cls,"monster_generic")||scaleBarTargets.count(targetname(e))||std::any_of(std::begin(BossClasses),std::end(BossClasses),[&](const char* b){return !std::strcmp(cls,b);});
 }
 void scale_frame(){
- if(!hostOptions.scale||!scoped()||!globals||!engine[72])return;const float now=load<float>(globals,0);if(now<scaleNext&&scaleNext-now<2.f)return;scaleNext=now+0.5f;
- const int players=party_size();const float f=scale_factor(players);if(f<=1.f)return;int count=0;
+ if(!scoped()||!globals||!engine[72])return;const float now=load<float>(globals,0);if(now<scaleNext&&scaleNext-now<2.f)return;scaleNext=now+0.5f;
+ const int players=party_size();const float f=monster_health_factor(players);if(f<=1.f)return;int count=0;
  const int max=load<int>(globals,0x94);
  for(int i=load<int>(globals,0x90)+1;i<max;++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);auto v=vars(e);if(!v)continue;
   if(!(load<unsigned>(v,0x1a8)&0x20u)||load<float>(v,0x164)<=0||load<float>(v,0x170)==0.f||load<int>(v,0x174)!=0)continue;   // FL_MONSTER, alive, takes damage
@@ -145,7 +150,10 @@ void scale_frame(){
   if(scale_kept(e))continue;
   store(v,0x164,load<float>(v,0x164)*f);if(load<float>(v,0x1b4)>0)store(v,0x1b4,load<float>(v,0x1b4)*f);++count;
  }
- if(count&&scaleLogged!=players){scaleLogged=players;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health x%.2f for %d players (%d monster(s) so far)\n",f,players,count);log(line);}
+ const int key=hostOptions.scale?players:0;
+ if(count&&scaleLogged!=key){scaleLogged=key;char line[180]{};
+  if(hostOptions.scale)std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health x%.2f for all but bosses, x%.2f for %d players (%d monster(s) so far)\n",EnemyHealth,scale_factor(players),players,count);
+  else std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health x%.2f for all but bosses, sc_scale off (%d monster(s) so far)\n",EnemyHealth,count);log(line);}
 }
 
 // --- #21 Dodge on/off kept --------------------------------------------------------------

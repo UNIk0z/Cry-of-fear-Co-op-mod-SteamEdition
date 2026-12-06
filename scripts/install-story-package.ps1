@@ -220,6 +220,60 @@ public static class StoryCoopOutfitModel {
     }
     return ,[StoryCoopOutfitModel]::Build($Simon,$Name,$Parts,$Textures)
 }
+# v0.12.0 DownPour: the enemies' own models, built from this PC's model files (the same integer steps as
+# scripts\downpour-models.mjs): each texture's palette turned to a husk with deeper blood, the face textures warped a little.
+function New-DownpourModel([byte[]]$Source,[string[]]$Faces) {
+    if (-not ('StoryCoopDownpourModel' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;using System.Collections.Generic;
+public static class StoryCoopDownpourModel {
+    static int R(byte[] b,int o){return BitConverter.ToInt32(b,o);}
+    static int Clamp(int v,int lo,int hi){return v<lo?lo:v>hi?hi:v;}
+    static void Husk(byte[] o,int p){
+        int r=o[p],g=o[p+1],b=o[p+2],lum=(77*r+150*g+29*b)>>8;
+        int R2=lum+(r-lum)*55/100,G2=lum+(g-lum)*55/100,B2=lum+(b-lum)*55/100;
+        R2=R2*90/100;G2=G2*90/100;B2=B2*90/100;
+        int q=r>=40?Math.Max(g,b)*100/r:100;
+        if(q<62){
+            int dark=lum<110?100:Math.Max(30,100-(lum-110)*2),w=(q<=40?100:(62-q)*100/22)*dark/100;
+            int tr=r*55/100+22,tg=g*13/100,tb=b*13/100;
+            R2=(R2*(100-w)+tr*w)/100;G2=(G2*(100-w)+tg*w)/100;B2=(B2*(100-w)+tb*w)/100;
+        }
+        o[p]=(byte)Clamp(R2,0,255);o[p+1]=(byte)Clamp(G2,0,255);o[p+2]=(byte)Clamp(B2,0,255);
+    }
+    static int Tri(int p,int period){int t=((p%period)+period)%period*512/period;return t<256?t-128:384-t;}
+    static void Warp(byte[] o,int at,int w,int h){
+        byte[] src=new byte[w*h];Buffer.BlockCopy(o,at,src,0,w*h);
+        int reach=Math.Max(1,Math.Min(w,h)/5),ax=Math.Max(1,w/64),ay=Math.Max(1,h/90),band=Math.Max(1,w/40);
+        for(int y=0;y<h;++y){
+            int by=y*16/h,pull=by==6||by==10?band:by==7?-(band/2):0;
+            for(int x=0;x<w;++x){
+                int edge=Math.Min(Math.Min(x,w-1-x),Math.Min(y,h-1-y)),e=Math.Min(256,edge*256/reach);
+                int dx=((ax*Tri(y,Math.Max(2,h/3)))>>7)*e/256+pull*e/256,dy=((ay*Tri(x+w/7,Math.Max(2,w/4)))>>7)*e/256;
+                o[at+y*w+x]=src[Clamp(y+dy,0,h-1)*w+Clamp(x+dx,0,w-1)];
+            }
+        }
+    }
+    public static byte[] Build(byte[] source,string[] faces){
+        byte[] o=(byte[])source.Clone();
+        if(o.Length<192||o[0]!=(byte)'I'||o[1]!=(byte)'D'||o[2]!=(byte)'S'||o[3]!=(byte)'T'||R(o,4)!=10)throw new ArgumentException("model");
+        int nt=R(o,180),ti=R(o,184),warped=0;var want=new HashSet<string>(faces);
+        for(int i=0;i<nt;++i){
+            int t=ti+80*i;string n=System.Text.Encoding.ASCII.GetString(o,t,64);int z=n.IndexOf('\0');if(z>=0)n=n.Substring(0,z);
+            int flags=R(o,t+64),w=R(o,t+68),h=R(o,t+72),at=R(o,t+76);
+            if(w<1||h<1||at<0||(long)at+(long)w*h+768>o.Length)throw new ArgumentException("texture");
+            if((flags&0x20)!=0)continue;
+            int pal=at+w*h;for(int c=0;c<256;++c){if((flags&0x40)!=0&&c==255)continue;Husk(o,pal+c*3);}
+            if(want.Contains(n)){Warp(o,at,w,h);++warped;}
+        }
+        if(warped!=want.Count)throw new ArgumentException("faces");
+        return o;
+    }
+}
+'@
+    }
+    return ,[StoryCoopDownpourModel]::Build($Source,$Faces)
+}
 # coop-fixes-010: the CO-OP menu title is shipped only as the XOR of the
 # game's own title and the new one (raw deflate); it is rebuilt from this PC's
 # original, which is checked by SHA256 first.
@@ -319,17 +373,17 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
     }
     # v0.5.1: the Create Server entries (maps/Chapter-N-*.bsp, maps/Load-Save-Slot-N.bsp), the
     # join box picture and the Create Server options (sc_setup.scr, rewritten by the game: mutable).
-    if ($extra.target -cnotmatch '^(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)$' -or $extra.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $extra.fileBytes -lt 1) { throw 'Invalid extra file catalog.' }
+    if ($extra.target -cnotmatch '^(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)$' -or $extra.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $extra.fileBytes -lt 1) { throw 'Invalid extra file catalog.' }
     $extraPath=Join-Path $gameRoot ($extra.target.Replace('/','\'))
     $extraExists=[IO.File]::Exists($extraPath)
     # v0.7: a kept sc_setup.scr without the 'Unlock extras' option (sc_extras) is replaced once, so the option shows up.
-    # v0.9: the same for the revive options (sv_coopcprtime); v0.10 for its host options (sc_hunted); v0.10.3 for the door wait (sc_doorwait); v0.10.9 for the item loss on respawn (sc_loseitems); v0.10.10 DownPour (sc_downpour) and no teleports (sc_noteleports).
+    # v0.9: the same for the revive options (sv_coopcprtime); v0.10 for its host options (sc_hunted); v0.10.3 for the door wait (sc_doorwait); v0.10.9 for the item loss on respawn (sc_loseitems); v0.10.10 DownPour (sc_downpour) and no teleports (sc_noteleports); v0.12.0 the limp (sc_limp).
     # v0.10.10 (Katz: "i dont see downpour options at all"): the window writes its copy in the game's root folder
     # (GameUI OnApplyChanges, filesystem Open "wb") and reads that one first, so an outdated root copy hid every
     # option added since. It gets the same file as cryoffear, the old one kept beside it as .storycoop-old.
-    if ($extra.mutable -and $extra.target -ceq 'sc_setup.scr') { $setupText=if ($extraExists) { [IO.File]::ReadAllText($extraPath) } else { '' }; $keepSetup=$extraExists -and $setupText -match 'sc_extras' -and $setupText -match 'sv_coopcprtime' -and $setupText -match 'sc_hunted' -and $setupText -match 'sc_doorwait' -and $setupText -match 'sc_loseitems' -and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports'; $setupReplace=$extraExists -and -not $keepSetup
+    if ($extra.mutable -and $extra.target -ceq 'sc_setup.scr') { $setupText=if ($extraExists) { [IO.File]::ReadAllText($extraPath) } else { '' }; $keepSetup=$extraExists -and $setupText -match 'sc_extras' -and $setupText -match 'sv_coopcprtime' -and $setupText -match 'sc_hunted' -and $setupText -match 'sc_doorwait' -and $setupText -match 'sc_loseitems' -and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp'; $setupReplace=$extraExists -and -not $keepSetup
         $rootSetup=Join-Path ([IO.Path]::GetDirectoryName($gameRoot.TrimEnd('\'))) 'sc_setup.scr'; $rootText=if (-not $Remove -and [IO.File]::Exists($rootSetup)) { [IO.File]::ReadAllText($rootSetup) } else { $null }
-        $rootStale=$null -ne $rootText -and @('sc_extras','sv_coopcprtime','sc_hunted','sc_doorwait','sc_loseitems','sc_downpour','sc_noteleports' | Where-Object { $rootText -notmatch $_ }).Count -gt 0
+        $rootStale=$null -ne $rootText -and @('sc_extras','sv_coopcprtime','sc_hunted','sc_doorwait','sc_loseitems','sc_downpour','sc_noteleports','sc_limp' | Where-Object { $rootText -notmatch $_ }).Count -gt 0
         if ($rootStale -and $keepSetup) { $rootBytes=(Read-CoopBytes $extraPath); $prepared.Add(@{path=$rootSetup; exists=$false; replace=($rootSetup+'.storycoop-old'); originalBytes=(Read-CoopBytes $rootSetup); artifactBytes=$rootBytes; fileBytes=$rootBytes.Length; extra=$true}) }
         if ($Remove -or $keepSetup) { $prepared.Add(@{path=$extraPath; exists=$extraExists; extra=$true}); continue } }
     # v0.9: the host's storycoop_server.cfg and each player's storycoop_comfort.cfg are theirs once there.
@@ -357,6 +411,13 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
     } elseif ($extra.file) {
         if ($extra.file -cnotmatch '^extras/(storycoop_[a-z0-9]+\.(custom|coopm)|sc_(host|join|mdl)(_mo)?\.tga|sc_joinbox\.tga|sc_setup\.scr|storycoop_(server|comfort)\.cfg|storycoop_hints\.txt|spray\.wav)$') { throw 'Invalid extra package file.' }
         $extraBytes=(Read-CoopBytes (Join-Path $PSScriptRoot ($extra.file.Replace('/','\'))))
+    } elseif ($extra.build -ceq 'downpour-model') {
+        # v0.12.0 DownPour: an enemy's own model, built from this PC's model file. Optional: a missing or changed one only leaves that enemy's usual look in DownPour.
+        if ($extra.source.path -cnotmatch '^models/(props/blandat/)?[a-z0-9_]+T?\.mdl$' -or $extra.source.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $extra.target -cne ($extra.source.path -creplace '(T?)\.mdl$','_dp$1.mdl')) { throw 'Invalid extra file catalog.' }
+        $dpFaces=[string[]]@($extra.faces); foreach ($face in $dpFaces) { if ($face -cnotmatch '^[A-Za-z0-9_().-]{1,63}$') { throw 'Invalid extra file catalog.' } }
+        $sourcePath=Join-Path $gameRoot ($extra.source.path.Replace('/','\')); $extraBytes=$null
+        if ([IO.File]::Exists($sourcePath) -and (Get-PatchFileSha $sourcePath) -ceq $extra.source.sha256) { try { $extraBytes=New-DownpourModel ((Read-CoopBytes $sourcePath)) $dpFaces } catch { $extraBytes=$null } }
+        if ($null -eq $extraBytes -or (Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) { Write-Output ('DownPour model skipped ('+$extra.target+'): '+$extra.source.path+' is missing or a different version. That enemy keeps its usual look in DownPour.'); continue }
     } elseif ($extra.build -ceq 'simon-outfit-model') {
         # v0.7: built from the Simon model made just above and this PC's costume textures. Optional: a missing or changed one only leaves that outfit out of the box.
         $outfitName=[IO.Path]::GetFileNameWithoutExtension($extra.target); $outfitParts=@(); $outfitTextures=@(); $outfitOk=$null -ne $simonBuilt

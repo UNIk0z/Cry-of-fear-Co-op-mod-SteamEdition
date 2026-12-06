@@ -425,7 +425,10 @@ int main(int argc,char** argv){
   assert(load<unsigned char>(mp1,0x2278)==1&&load<float>(mp1,0x227c)==135.f&&load<int>(mp1,0x1ebc)==1&&!load<unsigned char>(mp2,0x2278)&&logged({"MORPHINE player=1"}));
   assert(std::find(wire.begin(),wire.end(),"begin 1 77 1")!=wire.end()&&std::find(wire.begin(),wire.end(),"begin 1 78 1")!=wire.end());
   store(mp1,0x2278,(unsigned char)0);store(mp1,0x1ebc,0);
-  store(ev(&entities[1]),0x164,20.f);limp_frame(&entities[1]);assert(phys["low"]=="1");store(ev(&entities[1]),0x164,90.f);limp_frame(&entities[1]);assert(phys["low"]=="0");
+  store(ev(&entities[1]),0x164,20.f);limp_frame(&entities[1]);assert(phys["low"]!="1");   // v0.12.0: sc_limp, off by default
+  hostOptions.limp=1;limp_frame(&entities[1]);assert(phys["low"]=="1");store(ev(&entities[1]),0x164,90.f);limp_frame(&entities[1]);assert(phys["low"]=="0");
+  store(ev(&entities[1]),0x164,20.f);limp_frame(&entities[1]);assert(phys["low"]=="1");hostOptions.limp=0;limp_frame(&entities[1]);assert(phys["low"]=="0");   // turned off: walks normally again
+  store(ev(&entities[1]),0x164,90.f);
   engine[90]=nullptr;engine[119]=nullptr;engine[120]=nullptr;concussMessage=0;screenFadeMessage=0;morphineWatch.clear();}
  // --- v0.7.1: the elevator scene and the door unlock wait at the single-player arrival (s4_apartmentsick_e0 *10, s4_city *47).
  {const int mapBefore=load<int>(globals,0x0c);store(globals,0x0c,intern("s4_apartment3_e0"));nextFree=25;lines.clear();touches.clear();pendingArrival={};loadWait={};

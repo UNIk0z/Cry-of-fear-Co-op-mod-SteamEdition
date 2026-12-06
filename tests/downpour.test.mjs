@@ -10,6 +10,7 @@ import {readMe} from '../scripts/player-package.mjs';
 import {linuxReadMe} from '../scripts/linux-package.mjs';
 import {V0109_PARENT} from '../scripts/package-state-rc4.mjs';
 import {DARK_ENDINGS,DARK_SCALE,lightingRanges,darkPlan} from '../scripts/dark-endings.mjs';
+import {DOWNPOUR_MODELS,husk,isFace,downpourModel} from '../scripts/downpour-models.mjs';
 
 const repo=fileURLToPath(new URL('..',import.meta.url));
 const read=f=>fs.readFileSync(repo+f,'utf8').replace(/\r\n/g,'\n');   // LF or CRLF checkouts alike
@@ -20,14 +21,14 @@ test('sc_downpour: a host option, off by default, in the Create Server window, t
  assert.match(read('scripts/menu/storycoop_server.cfg'),/\n\/\/ sc_downpour 0\r?\n/);
  const qol2=read('native/rc4/qol2-runtime.hpp');
  assert.ok(qol2.includes('cvar_t downpourCvar{const_cast<char*>("sc_downpour"),const_cast<char*>("0"),0,0.f,nullptr};')&&qol2.includes('&loseitemsCvar,&downpourCvar,'));
- assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports';"));   // a kept window file without them is replaced once
- assert.ok(read('linux/coop-linux.py').includes("and 'sc_downpour' in text and 'sc_noteleports' in text"));
+ assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp';"));   // a kept window file without them is replaced once
+ assert.ok(read('linux/coop-linux.py').includes("and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text"));
 });
 
 test('the Create Server window: every host option is in it, and an outdated copy in the game root is replaced',()=>{
  // Katz (first v0.10.10 build): the window reads the copy it writes in the game's root folder first.
  const window=read('scripts/menu/sc_setup.scr'),options=[...window.matchAll(/^\t"([a-z_]+)"$/gm)].map(m=>m[1]);
- for(const host of ['sc_doorwait','sc_extras','sc_timer','sc_outline','sc_scale','sc_hunted','sc_norespawn','sc_loseitems','sc_noteleports','sc_downpour'])assert.ok(options.includes(host),host);
+ for(const host of ['sc_doorwait','sc_extras','sc_timer','sc_outline','sc_scale','sc_hunted','sc_norespawn','sc_loseitems','sc_noteleports','sc_downpour','sc_limp'])assert.ok(options.includes(host),host);
  const cvars=[...read('native/rc4/qol2-runtime.hpp').matchAll(/cvar_t \w+\{const_cast<char\*>\("(sc_[a-z]+)"\)/g)].map(m=>m[1]).filter(c=>!['sc_noir','sc_color'].includes(c));   // those two are each player's
  assert.deepEqual(cvars.filter(c=>!options.includes(c)),[]);
  const ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py');
@@ -69,11 +70,11 @@ test('phase 3, enemies and the balance: the game\'s own darkening, the shared ke
  const qol2=read('native/rc4/qol2-runtime.hpp');
  assert.ok(qol2.includes('void scale_restored(Edict* e){if(live(e))scaledMonsters[e]=serial(e);downpour_restored(e);}'));
  assert.ok(qol2.includes('  if(scale_kept(e))continue;'));   // sc_scale and DownPour leave the same monsters alone
- assert.ok(runtime.includes('int darkFx=33;float health=1.25f,healthSolo=1.1f,healthCap=2.3f,speed=1.1f'));
+ assert.ok(runtime.includes('int darkFx=31;float health=1.25f,healthSolo=1.1f,healthCap=2.3f,speed=1.1f'));
  assert.ok(runtime.includes('if(load<int>(v,0x160)==0)store(v,0x160,t.darkFx);'));   // only a monster with no render effect of its own
  assert.ok(runtime.includes('cls="weapon_syringe"')&&runtime.includes('for(const auto& b:AmmoBoxes)'));
  assert.ok(runtime.includes('downpour_haunt(now,calm);downpour_monsters(now,calm);'));
- assert.ok(!/\.mdl"/.test(runtime.replaceAll('models/slower3.mdl','')));   // no model copies: nothing every player would need to have
+ assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','')));   // v0.12.0: model copies only in the DownPour models table
 });
 
 test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
@@ -145,4 +146,30 @@ test('dark endings: the lightmap blocks tile each map, the bump light directions
   let outside=0;for(let i=0;i<bytes.length;i++)if(dark[i]!==bytes[i]&&!inside[i])++outside;
   assert.equal(outside,0,name);   // nothing outside the colour lightmaps changes
  }
+});
+
+test('v0.12.0 DownPour enemy models: one list, a husk palette with deeper blood, warped faces, the same steps in both installers',()=>{
+ // The runtime's table is the module's list, each with its _dp copy (and _dpT for the four with a T file).
+ const table=[...runtime.matchAll(/\{"(models\/[a-z0-9/_]+)\.mdl","(models\/[a-z0-9/_]+)_dp\.mdl",(nullptr|"models\/[a-z0-9/_]+_dpT\.mdl")\}/g)];
+ assert.deepEqual(table.map(m=>m[1].slice(7)),DOWNPOUR_MODELS);
+ for(const m of table){assert.equal(m[2],m[1]);assert.equal(m[3]!=='nullptr',m[1].startsWith('models/props/blandat/zombie'));}
+ // Husk: grey and a little darker, no tint; blood deeper; orange-brown skin is not blood.
+ assert.deepEqual(husk(200,200,200),[180,180,180]);
+ assert.deepEqual(husk(170,30,25),[115,3,3]);
+ {const [r,g,b]=husk(180,120,80);assert.ok(r-g<60&&g>60&&b>40);}
+ assert.ok(isFace('headlol.bmp')&&isFace('Sci2_Face.bmp')&&isFace('huvud.bmp')&&!isFace('headless_tex.bmp')&&!isFace('hand.bmp')&&!isFace('sledgehammer_head.bmp'));
+ // A small studio model: the palette turned (index 255 of a masked texture kept), a face warped, its edges in place.
+ const w=64,h=64,model=Buffer.alloc(352+2*(w*h+768));model.write('IDST',0,'latin1');model.writeInt32LE(10,4);model.writeInt32LE(2,180);model.writeInt32LE(192,184);
+ [['face.bmp',0x40],['body.bmp',0x20]].forEach(([n,f],i)=>{const o=192+80*i,at=352+i*(w*h+768);model.write(n,o,'latin1');model.writeInt32LE(f,o+64);model.writeInt32LE(w,o+68);model.writeInt32LE(h,o+72);model.writeInt32LE(at,o+76);
+  for(let p=0;p<w*h;p++)model[at+p]=(p*7+(p>>6)*3)&255;for(let c=0;c<768;c++)model[at+w*h+c]=(c*5)&255;});
+ const out=downpourModel(model,['face.bmp']),pal=352+w*h;
+ assert.deepEqual([...out.subarray(pal,pal+3)],husk(0,5,10));assert.deepEqual([...out.subarray(pal+765,pal+768)],[...model.subarray(pal+765,pal+768)]);
+ assert.ok(!out.subarray(352,352+w*h).equals(model.subarray(352,352+w*h)));
+ for(let x=0;x<w;x++){assert.equal(out[352+x],model[352+x]);assert.equal(out[352+(h-1)*w+x],model[352+(h-1)*w+x]);}
+ assert.ok(out.subarray(352+w*h+768).equals(model.subarray(352+w*h+768)));   // additive (0x20): as it is
+ assert.throws(()=>downpourModel(model,['missing.bmp']));
+ // Both installers build it, optional, from a model path of the list's shape; byte-for-byte checks: claude-s63 dpcheck.
+ const ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py');
+ assert.ok(ps.includes("} elseif ($extra.build -ceq 'downpour-model') {")&&ps.includes('public static class StoryCoopDownpourModel {')&&ps.includes(String.raw`|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|`));
+ assert.ok(py.includes("elif extra.get('build') == 'downpour-model':")&&py.includes('def downpour_model(source, faces):')&&py.includes(String.raw`|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|`));
 });

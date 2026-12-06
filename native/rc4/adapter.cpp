@@ -191,7 +191,8 @@ void opening_think_evidence(Edict* e){
 }
 void state_reset();void objective_session_reset();void load_wait_reset();
 void qol2_new_game();   // qol2-runtime.hpp
-void reset(){qol2_new_game();objective_session_reset();state_reset();load_wait_reset();carry_reset();give_reset();give_owed_reset();rejoin_reset();journal.reset();puzzle_reset();checkpoint_reset();keypad_reset();story_reset();for(auto& item:allocations){item.second.sent=0;item.second.next=0;item.second.notified=0;item.second.rejection=0;}}
+void downpour_new_game();   // downpour-runtime.hpp: the storm starts calm
+void reset(){qol2_new_game();downpour_new_game();objective_session_reset();state_reset();load_wait_reset();carry_reset();give_reset();give_owed_reset();rejoin_reset();journal.reset();puzzle_reset();checkpoint_reset();keypad_reset();story_reset();for(auto& item:allocations){item.second.sent=0;item.second.next=0;item.second.notified=0;item.second.rejection=0;}}
 std::string sha_file(const std::wstring& path){
  BCRYPT_ALG_HANDLE alg=nullptr;BCRYPT_HASH_HANDLE h=nullptr;DWORD size=0,got=0;
  if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return {};
@@ -583,6 +584,12 @@ void wrap(Table& t){
 }
 }
 
+// v0.12.0 DownPour: the enemies' own models (downpour-runtime.hpp DownpourModels).
+namespace rc4 {
+int __cdecl precache_model_hook(char* s){const int r=eng<int(__cdecl*)(char*)>(0)(s);downpour_precached(s);return r;}
+void __cdecl set_model_hook(Edict* e,const char* s){eng<void(__cdecl*)(Edict*,const char*)>(2)(e,downpour_model_for(e,s));}
+}
+
 extern "C" void __stdcall GiveFnptrsToDll(void* table,void* globals){
  using namespace rc4;if(!table||!globals)return;std::memcpy(engine.data(),table,sizeof(engine));rc4::globals=globals;
  if(!load_backend())return;
@@ -597,6 +604,7 @@ extern "C" void __stdcall GiveFnptrsToDll(void* table,void* globals){
  forwardEngine[31]=reinterpret_cast<void*>(&trace_line);rs_guard(false);   // v0.10.2
  forwardEngine[6]=reinterpret_cast<void*>(&change_level);
  forwardEngine[72]=reinterpret_cast<void*>(&entity_of_index);
+ forwardEngine[0]=reinterpret_cast<void*>(&rc4::precache_model_hook);forwardEngine[2]=reinterpret_cast<void*>(&rc4::set_model_hook);   // v0.12.0 DownPour models
  forwardEngine[39]=reinterpret_cast<void*>(&server_command_hook);
  forwardEngine[29]=reinterpret_cast<void*>(&emit_sound);forwardEngine[30]=reinterpret_cast<void*>(&emit_ambient_sound);
  forwardEngine[92]=reinterpret_cast<void*>(&set_view);forwardEngine[95]=reinterpret_cast<void*>(&load_file_hook);

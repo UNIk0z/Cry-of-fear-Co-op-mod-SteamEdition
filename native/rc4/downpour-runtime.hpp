@@ -30,8 +30,13 @@
 // to ours (qol2-runtime.hpp qol2_wire_byte); a player with sc_noir keeps full black and white.
 // The base light stays as it is: the game's renderer builds its own bump lightmaps (cl_dll gl_lightmap.cpp), so a
 // light style change could darken some surfaces and not others. The darkness is the black fog.
-// The director: one tension level (0 to 1). Build-up raises it, the peak holds it, the rest lowers it. A player down
-// or under 35 health sends it to rest and caps it for 45 s; after a game over the same map is capped lower. Scenes,
+// The director: one tension level (0 to 1). Build-up raises it, the peak holds it, the rest lowers it, never under
+// its floor: 0.15 at first, 0.1 higher after each peak, up to 0.45. The tension and the floor go on to the next map
+// (a map is often shorter than the build-up); a new game, a loaded save and a game over start calm. A player going
+// down or under 35 health sends it to rest and caps it for 45 s, once each time: the game gives no health back by
+// itself, so a player who stays hurt does not keep the storm calm (Katz 2026-12-06: "sometimes it just stays the
+// same"). After a game over the same map is capped lower. The rain grows with the tension: drops 600 to 3000 a
+// second, the rain bed louder (ambient_generic's own volume change, SND_CHANGE_VOL on the looped sound). Scenes,
 // notes, codes, the phone, the bag and boss fights stop the strikes and the build-up (only the rain goes on).
 // Phase 2, the haunting. Fake threats never hurt, and none comes while a real monster is within 1200 units of the
 // player or hunting any player (m_hEnemy, coop-runtime.hpp drowned_enemy), nor in the rest, the calm or while eased:
@@ -48,7 +53,7 @@
 //  - a small screen shake (the game's ScreenShake message) for players outdoors at a close strike.
 // Phase 3, enemies and the balance. Monsters that keep their own health under sc_scale (qol2-runtime.hpp scale_kept:
 // bosses, boss bar targets, the hunted Simon, monster_generic) are left alone here too:
-//  - darker: render effect 33 (+0x160), the game's own darkening of a model's ambient light (client
+//  - slightly darker: render effect 31 (+0x160, Katz 2026-12-06: "only slightly darker"; 33 before), the game's own darkening of a model's ambient light (client
 //    gl_studiomodel.cpp: 31-40 take 0.1-1.0 off; combat.cpp TakeDamage raises it on burning monsters), only on a
 //    monster with no render effect of its own. No model files: every player sees it with the game as installed;
 //  - health x1.25 (x1.1 alone) when first seen, with sc_scale held to x2.3 together; none while eased, and a monster
@@ -209,16 +214,16 @@ constexpr StormMap StormMaps[]={
 };
 // All the numbers in one place.
 struct DownpourTuning {
- float build=1.f/150.f,peakHold=25.f,rest=1.f/20.f,restLevel=0.15f,restHold=50.f;   // calm to peak in about 2.5 min
+ float build=1.f/150.f,peakHold=40.f,rest=1.f/20.f,restLevel=0.15f,restHold=50.f,restStep=0.1f,restTop=0.45f;   // calm to peak in about 2.5 min
  float struggleHealth=35.f,struggleRest=45.f,struggleCap=0.3f,easeOne=0.6f,easeMore=0.35f;
- int dripsLow=600,dripsHigh=2200;float wind=60.f,windRandom=20.f;
+ int dripsLow=600,dripsHigh=3000;float wind=60.f,windRandom=20.f;
  // Where the drops start, for each player (downpour_rain_pick): out to 1000 units, less near a room at that height.
  float rainDistance=1000.f,rainMinDistance=150.f,rainMargin=100.f,rainStep=160.f,rainDown=32.f,rainLowest=96.f,rainRescan=96.f,rainResend=4.f;
  float outsideReach=640.f,outsideStep=128.f;
  float fogStart=150.f,fogFarCalm=2400.f,fogFarPeak=1100.f;
  float gapCalm=50.f,gapPeak=12.f,flashOn=0.1f,flashGap=0.07f,flashAgain=0.12f,closeTension=0.75f,lightAbove=400.f;
  int fadeOutdoors=80,fadeNear=30;float fadeTime=0.35f;int grey=100;   // grey: the BlackWhite strength (0-255)   // the screen flash at each flash: under the sky, by a window
- float bedOutdoors=0.6f,bedIndoors=0.25f,bedNoSky=0.15f,thunderOutdoors=1.f,thunderIndoors=0.55f,thunderNoSky=0.4f;
+ float bedOutdoors[2]={0.45f,1.f},bedIndoors[2]={0.2f,0.45f},bedNoSky[2]={0.12f,0.3f},bedChange=0.05f,thunderOutdoors=1.f,thunderIndoors=0.55f,thunderNoSky=0.4f;
  // Phase 2: a haunt every 80 s at calm down to every 30 s at the peak, none in a map's first 45 s.
  float hauntFirst=45.f,hauntGapCalm=80.f,hauntGapPeak=30.f,hauntRetry=10.f,threatRange=1200.f;
  int steps=5;float stepGap=0.55f,stepFrom=420.f,stepCloser=55.f,stepClear=220.f,stepVolume=0.55f;   // 420 units behind, then closer
@@ -226,7 +231,7 @@ struct DownpourTuning {
  float shapeTension=0.5f,shapeGap=60.f,shapeNear=450.f,shapeFar=650.f,shapeDrop=400.f;
  float shakeAmplitude=2.f,shakeFrequency=10.f,shakeDuration=0.8f;
  // Phase 3: monsters looked at five times a second.
- int darkFx=33;float health=1.25f,healthSolo=1.1f,healthCap=2.3f,speed=1.1f,monsterLook=0.2f;
+ int darkFx=31;float health=1.25f,healthSolo=1.1f,healthCap=2.3f,speed=1.1f,monsterLook=0.2f;
  int dropChance=4,dropChanceEased=2,syringeChance=3,dropsPerMap=12,syringesPerMap=3;float dropReach=1500.f,syringeHealth=50.f;
 };
 const DownpourTuning downpourTuning{};
@@ -245,7 +250,7 @@ const char* const DownpourHaunts[4]={"","footsteps","an enemy voice","a phone"};
 constexpr std::pair<float,bool> DownpourCuts[4]={{0.f,true},{0.12f,false},{0.2f,true},{0.45f,false}};   // the Maglite at a close strike: off, on, off, on
 struct DownpourPlayer {
  int serial=-1,drips=-1,fogFar=-1,bed=0;bool outdoors=false,hud=false,cut=false,grey=false,scanned=false,scannedOutdoors=false,outside=false;float nextLook=0,skyBottom=0;
- std::array<float,3> scanAt{},outsideAt{};float outsideSky=0,rainHeight=0,rainReach=0,sentHeight=0,sentReach=-1,nextRain=0;   // rainReach 0: no drops here
+ std::array<float,3> scanAt{},outsideAt{};float outsideSky=0,rainHeight=0,rainReach=0,sentHeight=0,sentReach=-1,nextRain=0,bedVolume=0;bool hurt=false;   // rainReach 0: no drops here
 };
 struct DownpourFlash {float at=0;bool on=false;};
 struct DownpourHaunt {int kind=0,step=0,serial=-1,voice=0,pitch=100;Edict* target=nullptr;float next=-1,dirX=0,dirY=0,distance=0;std::array<float,3> spot{};};   // kind 1 footsteps, 2 an enemy voice, 3 a phone
@@ -253,7 +258,7 @@ struct DownpourCut {Edict* e=nullptr;int serial=-1;float at=0;bool off=false;};
 struct DownpourMonster {int serial=-1;bool seen=false,kept=false,buffed=false,dead=false,fast=false;};
 struct Downpour {
  bool on=false,storm=false,ourRain=false,snow=false,loops=false,ownFog=false,close=false,struggling=false;int flags=0,phase=0,lines=0;   // phase 0 build-up, 1 peak, 2 rest
- float windX=0,windY=0,tension=0.15f,cap=1.f,phaseEnd=-1,last=-1,nextStrike=-1,thunderAt=-1,easeUntil=0,nextLog=0;
+ float windX=0,windY=0,tension=0.15f,restFloor=0.15f,cap=1.f,phaseEnd=-1,last=-1,nextStrike=-1,thunderAt=-1,easeUntil=0,nextLog=0;
  std::array<Edict*,4> light{};std::array<int,4> lightSerial{};std::vector<DownpourFlash> flashes;
  std::unordered_map<Edict*,DownpourPlayer> players;
  DownpourHaunt haunt;std::vector<DownpourCut> cuts;float nextHaunt=-1,nextShape=0,shapeUntil=-1;Edict* shape=nullptr;int shapeSerial=-1;
@@ -262,13 +267,58 @@ struct Downpour {
 Downpour downpour;
 bool downpourDark=false;   // this map is a dark copy (set at its world spawn, whatever sc_downpour says)
 std::string downpourEaseMap;int downpourGameOvers=0;   // kept across map changes: a game over eases the next try
+struct DownpourCarry {bool set=false,fresh=false;float tension=0,restFloor=0;int phase=0;};
+DownpourCarry downpourCarry;   // the storm as the last map left it; fresh: a new game or a load, nothing to carry
+void downpour_new_game(){downpourCarry={};downpourCarry.fresh=true;}   // adapter.cpp reset()
 const StormMap* storm_map(const char* map){if(map)for(const auto& m:StormMaps)if(!std::strcmp(map,m.map))return &m;return nullptr;}
 std::int32_t downpour_random(std::int32_t low,std::int32_t high){return engine[90]?eng<std::int32_t(__cdecl*)(std::int32_t,std::int32_t)>(90)(low,high):low;}
 void downpour_log(const char* line){if(downpour.lines<60){++downpour.lines;log(line);}}
+// DownPour's own enemy models (v0.12.0, Katz 2026-12-06: "on downpour enemy textures are different from the normal non
+// downpour mode"; scripts/downpour-models.mjs): models/<name>_dp.mdl, the game's model with husk-grey, bloodier
+// textures and slightly warped faces, built by the installer from the player's own files. While DownPour is on, a
+// precache of an enemy's model also precaches its copy when this game has it (and its T file, for a model whose
+// textures are there), and a monster (bosses too, and the roof boss's flying head) setting that model gets the copy (adapter.cpp
+// precache_model_hook, set_model_hook). Bones, sequences, hitboxes and sizes are the game's own.
+struct DownpourModel {const char* game;const char* copy;const char* textures;};
+constexpr DownpourModel DownpourModels[]={
+ {"models/slower.mdl","models/slower_dp.mdl",nullptr},{"models/slower2.mdl","models/slower2_dp.mdl",nullptr},{"models/slower3.mdl","models/slower3_dp.mdl",nullptr},
+ {"models/faceless.mdl","models/faceless_dp.mdl",nullptr},{"models/twisterv.mdl","models/twisterv_dp.mdl",nullptr},{"models/faster.mdl","models/faster_dp.mdl",nullptr},
+ {"models/flygare.mdl","models/flygare_dp.mdl",nullptr},{"models/baby.mdl","models/baby_dp.mdl",nullptr},{"models/children.mdl","models/children_dp.mdl",nullptr},
+ {"models/crazywoman.mdl","models/crazywoman_dp.mdl",nullptr},{"models/krypande.mdl","models/krypande_dp.mdl",nullptr},{"models/sewmo.mdl","models/sewmo_dp.mdl",nullptr},
+ {"models/runningcrazy.mdl","models/runningcrazy_dp.mdl",nullptr},{"models/sawcrazy.mdl","models/sawcrazy_dp.mdl",nullptr},{"models/sawrunner.mdl","models/sawrunner_dp.mdl",nullptr},
+ {"models/tenslower2.mdl","models/tenslower2_dp.mdl",nullptr},{"models/spitter.mdl","models/spitter_dp.mdl",nullptr},{"models/stranger.mdl","models/stranger_dp.mdl",nullptr},
+ {"models/suicider.mdl","models/suicider_dp.mdl",nullptr},{"models/taller.mdl","models/taller_dp.mdl",nullptr},{"models/watro.mdl","models/watro_dp.mdl",nullptr},
+ {"models/props/blandat/zombie.mdl","models/props/blandat/zombie_dp.mdl","models/props/blandat/zombie_dpT.mdl"},
+ {"models/props/blandat/zombie2.mdl","models/props/blandat/zombie2_dp.mdl","models/props/blandat/zombie2_dpT.mdl"},
+ {"models/props/blandat/zombie3.mdl","models/props/blandat/zombie3_dp.mdl","models/props/blandat/zombie3_dpT.mdl"},
+ {"models/props/blandat/zombie4.mdl","models/props/blandat/zombie4_dp.mdl","models/props/blandat/zombie4_dpT.mdl"},
+ // the other enemies the story maps set by their model key, the crawling monster_ruben, and the bosses (Katz 2026-12-06:
+ // "across all enemies and bosses"): Book Simon, the chainsaw guy, the Doctor, the sewer boss, the roof boss and its head
+ {"models/citalopram.mdl","models/citalopram_dp.mdl",nullptr},{"models/faceless2.mdl","models/faceless2_dp.mdl",nullptr},{"models/faceless3.mdl","models/faceless3_dp.mdl",nullptr},
+ {"models/krypandenej.mdl","models/krypandenej_dp.mdl",nullptr},{"models/psycho.mdl","models/psycho_dp.mdl",nullptr},{"models/slowerno.mdl","models/slowerno_dp.mdl",nullptr},
+ {"models/tenslower.mdl","models/tenslower_dp.mdl",nullptr},{"models/twister.mdl","models/twister_dp.mdl",nullptr},{"models/upper.mdl","models/upper_dp.mdl",nullptr},
+ {"models/props/blandat/headcrab.mdl","models/props/blandat/headcrab_dp.mdl",nullptr},{"models/booksimon.mdl","models/booksimon_dp.mdl",nullptr},{"models/chainsawguy.mdl","models/chainsawguy_dp.mdl",nullptr},
+ {"models/doctor_boss.mdl","models/doctor_boss_dp.mdl",nullptr},{"models/sewer_boss.mdl","models/sewer_boss_dp.mdl",nullptr},{"models/carcassboss.mdl","models/carcassboss_dp.mdl",nullptr},
+ {"models/hookedhead.mdl","models/hookedhead_dp.mdl",nullptr}};
+constexpr std::size_t DownpourModelCount=sizeof(DownpourModels)/sizeof(DownpourModels[0]);
+std::array<bool,DownpourModelCount> downpourModelReady{};int downpourModelsLogged=0;   // this map: the copy precached
+int downpour_model_slot(const char* s){if(s)for(std::size_t i=0;i<DownpourModelCount;++i)if(!_stricmp(s,DownpourModels[i].game))return static_cast<int>(i);return -1;}
+void downpour_precached(const char* s){
+ if(!downpour.on||!engine[0])return;const int i=downpour_model_slot(s);if(i<0||downpourModelReady[i])return;
+ const auto& m=DownpourModels[i];const auto dir=game_dir_path();std::error_code error;if(dir.empty())return;
+ for(const char* f:{m.copy,m.textures})if(f&&!std::filesystem::is_regular_file(dir/std::filesystem::path(f),error))return;   // not installed here: the game's own
+ eng<int(__cdecl*)(const char*)>(0)(m.copy);downpourModelReady[i]=true;
+ if(downpourModelsLogged++==0)downpour_log("[STORYCOOP_RC4] DOWNPOUR enemies: their own models (husk, blood, warped faces)\n");
+}
+const char* downpour_model_for(Edict* e,const char* s){
+ if(!downpour.on||!live(e))return s;const int i=downpour_model_slot(s);if(i<0||!downpourModelReady[i])return s;
+ const char* cls=classname(e);if(std::strncmp(cls,"monster_",8)&&std::strcmp(cls,"roofboss_head"))return s;
+ return DownpourModels[i].copy;
+}
 // World spawn (the precache window): on or off for this map. The storm's sounds on every campaign map (thunder and the
 // rain on the roof are heard underground too, quieter); rain, flashes and the shape only on maps with sky.
 void downpour_world_spawned(){
- downpour=Downpour{};const char* map=map_name();downpourDark=globals&&map&&std::strcmp(map,string_at(load<int>(globals,0x0c)))!=0;
+ downpour=Downpour{};downpourModelReady.fill(false);downpourModelsLogged=0;const char* map=map_name();downpourDark=globals&&map&&std::strcmp(map,string_at(load<int>(globals,0x0c)))!=0;
  if(!scoped()||!campaign_map()||!map||!std::strcmp(map,"cof_campaign_story4")||cvar_value("sc_downpour")==0)return;
  auto& d=downpour;d.on=true;const auto m=storm_map(map);d.flags=m?m->flags:0;
  d.storm=(d.flags&MapSky)!=0;d.ourRain=d.storm&&(!(d.flags&MapOwnWeather)||(d.flags&MapSnow));d.snow=(d.flags&MapSnow)!=0;d.loops=(d.flags&MapRainLoops)!=0;
@@ -277,6 +327,7 @@ void downpour_world_spawned(){
  if(d.storm&&engine[0]){eng<int(__cdecl*)(const char*)>(0)("sprites/null.spr");eng<int(__cdecl*)(const char*)>(0)(DownpourShape);}   // env_dynlight Spawn precaches null.spr again at the first frame; W_Precache has the slower already
  const float w=static_cast<float>(downpour_random(0,359))*0.0174533f;d.windX=std::cos(w)*downpourTuning.wind;d.windY=std::sin(w)*downpourTuning.wind;
  if(downpourEaseMap==map)d.cap=downpourGameOvers>1?downpourTuning.easeMore:downpourTuning.easeOne;
+ if(downpourCarry.set){d.tension=(std::min)(downpourCarry.tension,d.cap);d.restFloor=downpourCarry.restFloor;d.phase=downpourCarry.phase;}   // the peak's hold starts again at the first frame
 }
 // The Maglite flicker: off clears FlashFlags bit 8 while the light is on; on sets it again only if the player has
 // not switched the light off meanwhile (TurnOff/ToggleSwitch clear +0x1EA8). UpdateClientData sends the change.
@@ -307,6 +358,7 @@ void downpour_map_changed(){
  for(auto& [e,s]:downpour.players)if(s.cut)downpour_cut(e,false);   // no Maglite left dark by a flicker cut short
  if(gameOverMap.empty()){downpourEaseMap.clear();downpourGameOvers=0;}
  else if(downpourEaseMap==gameOverMap)++downpourGameOvers;else{downpourEaseMap=gameOverMap;downpourGameOvers=1;}
+ if(!gameOverMap.empty()||downpourCarry.fresh)downpourCarry={};else if(downpour.on)downpourCarry={true,false,downpour.tension,downpour.restFloor,downpour.phase};   // off on this map: the last one's stays
  downpour=Downpour{};downpourFadeUntil.clear();downpourGameFade={};
 }
 // The dark DownPour copies of the day endings (Katz: "on the ending maps ... no day maps but rather turn them into
@@ -359,7 +411,7 @@ void downpour_shape_make(){
  downpour.shape=c;downpour.shapeSerial=serial(c);
 }
 void downpour_first_frame(float now){
- auto& d=downpour;d.last=now;d.nextHaunt=now+downpourTuning.hauntFirst;d.ownFog=find_next(nullptr,"classname","env_fog")!=nullptr;
+ auto& d=downpour;d.last=now;d.nextHaunt=now+downpourTuning.hauntFirst;if(d.phase==1)d.phaseEnd=now+downpourTuning.peakHold;d.ownFog=find_next(nullptr,"classname","env_fog")!=nullptr;
  if(downpourDark&&engine[60])for(const auto& [cvar,value]:{std::pair<const char*,const char*>{"sv_skycolor_r","60"},{"sv_skycolor_g","66"},{"sv_skycolor_b","84"}})eng<void(__cdecl*)(const char*,const char*)>(60)(cvar,value);   // the sun on models: a dim storm light (the map's light_environment set 230 146 89)
  if(d.storm&&engine[23]&&engine[67]&&original[1]&&original[6]){downpour_lights();if(engine[2])downpour_shape_make();}
  int lights=0;for(auto l:d.light)if(l)++lights;
@@ -475,13 +527,14 @@ void downpour_send_fog(Edict* e,int distance){
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,setFogMessage,nullptr,e);for(int c:{0,0,0})eng<void(__cdecl*)(int)>(48)(c);
  for(int s:{0,static_cast<int>(downpourTuning.fogStart),distance})eng<void(__cdecl*)(int)>(50)(s);eng<void(__cdecl*)()>(47)();
 }
-void downpour_bed(Edict* e,int bed,bool stop){
- if(!engine[29]||bed<1||bed>2)return;const auto& t=downpourTuning;const float volume=bed==1?t.bedOutdoors:downpour.storm?t.bedIndoors:t.bedNoSky;
- eng<void(__cdecl*)(Edict*,int,const char*,float,float,int,int)>(29)(e,6,DownpourBeds[bed],stop?0.f:volume,2.f,stop?32:0,100);   // CHAN_STATIC, ATTN_IDLE; 32 SND_STOP
+float downpour_bed_volume(int bed){const auto& t=downpourTuning;const float* v=bed==1?t.bedOutdoors:downpour.storm?t.bedIndoors:t.bedNoSky;return v[0]+(v[1]-v[0])*downpour.tension;}
+void downpour_bed(Edict* e,int bed,float volume,int flags){   // flags 0 start, 1 SND_CHANGE_VOL, 32 SND_STOP
+ if(!engine[29]||bed<1||bed>2)return;
+ eng<void(__cdecl*)(Edict*,int,const char*,float,float,int,int)>(29)(e,6,DownpourBeds[bed],flags==32?0.f:volume,2.f,flags,100);   // CHAN_STATIC, ATTN_IDLE
 }
 void downpour_player(Edict* e,float now){
  auto& d=downpour;const auto& t=downpourTuning;if(!client_ready(e))return;auto& s=d.players[e];if(s.serial!=serial(e)){s=DownpourPlayer{};s.serial=serial(e);}
- if(s.hud){s.hud=false;s.drips=-1;s.fogFar=-1;if(s.bed){downpour_bed(e,s.bed,true);s.bed=0;}}
+ if(s.hud){s.hud=false;s.drips=-1;s.fogFar=-1;if(s.bed){downpour_bed(e,s.bed,0.f,32);s.bed=0;}}
  if(d.storm&&now>=s.nextLook){s.nextLook=now+0.5f;s.outdoors=downpour_outdoors(e,s.skyBottom);
   if(engine[31]&&engine[45]){const auto eye=downpour_eye(vars(e));   // also on maps with their own weather: the column by a window for the flash
    const float dx=eye[0]-s.scanAt[0],dy=eye[1]-s.scanAt[1];
@@ -491,18 +544,20 @@ void downpour_player(Edict* e,float now){
   const int drips=s.rainReach>0?(std::max)(100,static_cast<int>(base/100.f+0.5f)*100):0;
   if(drips!=s.drips||s.rainReach!=s.sentReach||s.rainHeight!=s.sentHeight||now>=s.nextRain){s.drips=drips;s.sentReach=s.rainReach;s.sentHeight=s.rainHeight;s.nextRain=now+t.rainResend;downpour_send_rain(e,drips,s.rainReach,s.rainHeight);}
  }
- if(!d.loops){const int bed=d.storm&&s.outdoors?1:2;if(bed!=s.bed){if(s.bed)downpour_bed(e,s.bed,true);downpour_bed(e,bed,false);s.bed=bed;}}   // the rain heard on every map, unless the map plays its own
+ if(!d.loops){const int bed=d.storm&&s.outdoors?1:2;const float volume=downpour_bed_volume(bed);   // the rain heard on every map, unless the map plays its own
+  if(bed!=s.bed){if(s.bed)downpour_bed(e,s.bed,0.f,32);downpour_bed(e,bed,volume,0);s.bed=bed;s.bedVolume=volume;}
+  else if(std::fabs(volume-s.bedVolume)>=t.bedChange){downpour_bed(e,bed,volume,1);s.bedVolume=volume;}}
  if(!d.ownFog){const int distance=static_cast<int>(downpour_mix(t.fogFarCalm,t.fogFarPeak)/50.f+0.5f)*50;if(distance!=s.fogFar){s.fogFar=distance;downpour_send_fog(e,distance);}}
  if(!s.grey&&blackWhiteMessage>0&&engine[46]&&downpour_grey(e)>0){s.grey=true;eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(t.grey);eng<void(__cdecl*)()>(47)();}   // once a map: the client clears it at VidInit
 }
 void downpour_director(float now,float dt,bool struggle,bool calm){
  auto& d=downpour;const auto& t=downpourTuning;
- if(struggle){d.easeUntil=now+t.struggleRest;if(d.phase!=2){d.phase=2;d.phaseEnd=-1;}}
- if(struggle!=d.struggling){d.struggling=struggle;if(struggle)downpour_log("[STORYCOOP_RC4] DOWNPOUR eases off: a player is down or hurt\n");}
- const float cap=now<d.easeUntil?(std::min)(d.cap,t.struggleCap):d.cap;
+ if(struggle){d.easeUntil=now+t.struggleRest;if(d.phase!=2){d.phase=2;d.phaseEnd=-1;}downpour_log("[STORYCOOP_RC4] DOWNPOUR eases off: a player is down or hurt\n");}   // struggle: a player newly down or hurt, this frame
+ d.struggling=now<d.easeUntil;
+ const float cap=d.struggling?(std::min)(d.cap,t.struggleCap):d.cap,floor=(std::min)(d.restFloor,cap);
  if(d.phase==0){if(!calm)d.tension+=t.build*dt;if(d.tension>=cap){d.tension=cap;d.phase=1;d.phaseEnd=now+t.peakHold;}}
- else if(d.phase==1){d.tension=(std::min)(d.tension,cap);if(now>=d.phaseEnd){d.phase=2;d.phaseEnd=-1;}}
- else if(d.tension>t.restLevel)d.tension=(std::max)(t.restLevel,d.tension-t.rest*dt);
+ else if(d.phase==1){d.tension=(std::min)(d.tension,cap);if(now>=d.phaseEnd){d.phase=2;d.phaseEnd=-1;d.restFloor=(std::min)(t.restTop,d.restFloor+t.restStep);}}
+ else if(d.tension>floor)d.tension=(std::max)(floor,d.tension-t.rest*dt);
  else{if(d.phaseEnd<0)d.phaseEnd=now+t.restHold;if(now>=d.phaseEnd&&now>=d.easeUntil){d.phase=0;d.phaseEnd=-1;}}
 }
 // The flash: each player slot's light up to 400 units above its player while he is outdoors, or above the column
@@ -653,7 +708,7 @@ void downpour_strikes(float now,bool calm){
 void downpour_restored(Edict* e){if(!downpour.on||!live(e))return;auto& m=downpour.monsters[e];m=DownpourMonster{};m.serial=serial(e);m.buffed=true;}
 float downpour_health_factor(){
  const auto& t=downpourTuning;const int players=party_size();const float f=players>1?t.health:t.healthSolo;
- return hostOptions.scale?(std::min)(f,(std::max)(1.f,t.healthCap/scale_factor(players))):f;   // with sc_scale: x2.3 at most together
+ return (std::min)(f,(std::max)(1.f,t.healthCap/monster_health_factor(players)));   // with the +10% and sc_scale: x2.3 at most together
 }
 // A kill: a syringe or a box of the nearest living player's ammo, where the monster fell.
 void downpour_drop(Edict* monster,const void* v,bool eased){
@@ -707,7 +762,8 @@ void downpour_frame(){
  if(downpour.last<0)downpour_first_frame(now);
  const float dt=std::clamp(now-downpour.last,0.f,0.5f);downpour.last=now;
  const auto players=connected_players();bool struggle=false,calm=boss_fight();
- for(auto e:players){auto v=vars(e);if(!v||!client_ready(e))continue;if(!view_alive(e)||load<float>(v,0x164)<downpourTuning.struggleHealth)struggle=true;if(in_scene(e)||busy_code(e))calm=true;}
+ for(auto e:players){auto v=vars(e);if(!v||!client_ready(e))continue;auto& s=downpour.players[e];if(s.serial!=serial(e)){s=DownpourPlayer{};s.serial=serial(e);}
+  const bool hurt=!view_alive(e)||load<float>(v,0x164)<downpourTuning.struggleHealth;if(hurt&&!s.hurt)struggle=true;s.hurt=hurt;if(in_scene(e)||busy_code(e))calm=true;}
  downpour_director(now,dt,struggle,calm);downpour_strikes(now,calm);downpour_cuts(now);downpour_haunt(now,calm);downpour_monsters(now,calm);
  for(auto e:players)downpour_player(e,now);
  if(now>=downpour.nextLog){downpour.nextLog=now+60.f;static const char* const phases[3]={"build-up","peak","rest"};char line[140]{};
