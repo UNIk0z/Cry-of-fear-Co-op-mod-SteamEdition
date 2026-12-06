@@ -480,7 +480,15 @@ void three_slots_frame(){
 //   3 c_sewer3: after Mace (button -> scene -> cof_teleport sew3alt_tele to
 //     sew3alt_dest by the exit to c_city, card "chapterheh");
 //   4 c_park3: back from the roofs (park3roofed enables trigger tro_inte ->
-//     Sophie scene -> isteleport2_des, card "chapterlehe");
+//     Sophie scene -> isteleport2_des, card "chapterlehe"). v0.12.0 (Katz
+//     2026-12-06: "an invisible wall blocking the exit ... the phone call
+//     shouldnt be present anymore ... an enemy event waiting ... the garden
+//     doors should be open"): the map is fresh, so what the first visit did
+//     is done here: the phone call and the 7 monsters 40 s after it
+//     (multiparkcall) are removed, the slower that breaks through its wall
+//     (multislower1ap, slower1em, slower1mm, the wall slower1fwt) is gone,
+//     and the gate the call unlocks is open (gatebutton removed, "gate"
+//     toggled as multigateopen does, without its fade and sound);
 //   5 c_subway2st1: arriving from c_subwaysick2 (trigger *40 at that landmark
 //     -> multigrejer: teleport 2teleportion_ld, card "chapterx");
 //   7 c_attic: after the Doctor dies (multidscene ... multistamp: teleport
@@ -499,7 +507,7 @@ const ChapterStart ChapterStarts[]={
  {"Chapter 1 - Lost in a city","s4_start",false,{},0,{},{},{}},
  {"Chapter 2 - Who is that doctor?","s4_basement_e0",false,{},0,{},{},{"weapon_mobile","weapon_switchblade","weapon_glock"}},
  {"Chapter 3 - The city is not safe","s4_sewer3_e1",true,{-3342,163,-115},0,{},{"door_rotating","killdoor_rotating","chapterheh"},{"weapon_mobile","weapon_switchblade","weapon_glock","weapon_shotgun"}},
- {"Chapter 4 - Drowned in sorrow","s4_park3_e2",true,{1814,-271,708},54,{},{"park3roofed"},{"weapon_mobile","weapon_switchblade","weapon_glock","weapon_shotgun","weapon_rifle"}},
+ {"Chapter 4 - Drowned in sorrow","s4_park3_e2",true,{1814,-271,708},54,{"multiparkcall","sophiecall","multislower1ap","slower1em","slower1mm","slower1fwt","gatebutton"},{"gate","park3roofed"},{"weapon_mobile","weapon_switchblade","weapon_glock","weapon_shotgun","weapon_rifle"}},
  {"Chapter 5 - Leaving this for good","s4_subway2st1_e0",true,{-461,1135,-1093},270,{},{},{"weapon_mobile","weapon_switchblade","weapon_shotgun","weapon_rifle","weapon_m16"}},
  {"Chapter 6 - It's not over yet","s4_bridge_e1",false,{},0,{},{},{}},
  {"Chapter 7 - Only safe at home","s4_attic_e0",true,{-262,784,325},55,{"doctorboss"},{"killsuiciders","killtoncedeath","bossmusicend","door2changee","lockthatdoor","whatweapon","chapterss","objectiveee"},{"weapon_flashlight","weapon_shotgun"}}};

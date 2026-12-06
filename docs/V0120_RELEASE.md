@@ -1,4 +1,4 @@
-# Cry of Fear co-op v0.12.0 (2026-12-06): Steam friends join through Steam, a stronger DownPour, tougher enemies
+# Cry of Fear co-op v0.12.0 (2026-12-06): Steam friends join through Steam, a stronger DownPour
 
 v0.11.2 plus the items below. Maps are byte-identical to v0.11.2.
 
@@ -10,11 +10,12 @@ v0.11.2 plus the items below. Maps are byte-identical to v0.11.2.
 | DownPour enemies and bosses | Each has its own DownPour textures: colours drained, blood a deeper red, faces slightly warped. The installer builds them from the player's own model files (models/..._dp.mdl). Used only while DownPour is on. Monsters are only slightly darker than in v0.11 |
 | Enemies | In DownPour, regular enemies have 10% more health. Bosses are unchanged. A normal game is as before |
 | Limp | The limp under 25 health is a server option, off by default ("Limp when low on health (under 25)", `sc_limp`) |
+| Chapter 4 start | Starting at Chapter 4 put players on a park where the first visit had not happened: the phone rang again and 7 monsters came 40 s later, the slower's wall blocked the way east, and the garden gate was shut. The park is now as the story leaves it: no call, no monsters waiting, no wall, the gate open |
 
 Everyone in a DownPour game needs v0.12.0 installed: a player without the DownPour textures may not be able to join a host who has them. An unchanged storycoop_server.cfg from v0.10.9 to v0.11.2 is replaced once to add the `sc_limp` line; an edited one is kept.
 
 ## Tests
 
-test-qol2.cpp: the storm builds while a player stays hurt, each peak lifts the rest, the storm carries across maps (not after a game over, a new game or a load), the rain bed volume, enemy health x1.1 in DownPour only (not bosses), the DownPour models (precached with the game's model, every monster and boss gets its copy, a non-monster does not, DownPour off: the game's own). test-world.cpp: the limp off by default and on with `sc_limp 1`. test-relay.cpp and test-checkpoint-runtime.cpp: the relay, the Steam Friends page text and the Steam account keys. tests/downpour.test.mjs: the model list, the colours, the face warp and the same steps in both installers.
+tests/chapter-start.test.mjs: the Chapter 4 start played on the game's own s4_park3_e2 (no trigger rings the phone or makes a monster, the slower wall gone, the gate open). test-qol2.cpp: the storm builds while a player stays hurt, each peak lifts the rest, the storm carries across maps (not after a game over, a new game or a load), the rain bed volume, enemy health x1.1 in DownPour only (not bosses), the DownPour models (precached with the game's model, every monster and boss gets its copy, a non-monster does not, DownPour off: the game's own). test-world.cpp: the limp off by default and on with `sc_limp 1`. test-relay.cpp and test-checkpoint-runtime.cpp: the relay, the Steam Friends page text and the Steam account keys. tests/downpour.test.mjs: the model list, the colours, the face warp and the same steps in both installers.
 
 Also in this version: menu credit v0.12.0, launcher 0.12.0.
