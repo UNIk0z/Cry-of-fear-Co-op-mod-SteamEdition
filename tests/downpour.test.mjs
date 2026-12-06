@@ -21,14 +21,14 @@ test('sc_downpour: a host option, off by default, in the Create Server window, t
  assert.match(read('scripts/menu/storycoop_server.cfg'),/\n\/\/ sc_downpour 0\r?\n/);
  const qol2=read('native/rc4/qol2-runtime.hpp');
  assert.ok(qol2.includes('cvar_t downpourCvar{const_cast<char*>("sc_downpour"),const_cast<char*>("0"),0,0.f,nullptr};')&&qol2.includes('&loseitemsCvar,&downpourCvar,'));
- assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp';"));   // a kept window file without them is replaced once
- assert.ok(read('linux/coop-linux.py').includes("and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text"));
+ assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp' -and $setupText -match 'sc_friends';"));   // a kept window file without them is replaced once
+ assert.ok(read('linux/coop-linux.py').includes("and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text and 'sc_friends' in text"));
 });
 
 test('the Create Server window: every host option is in it, and an outdated copy in the game root is replaced',()=>{
  // Katz (first v0.10.10 build): the window reads the copy it writes in the game's root folder first.
  const window=read('scripts/menu/sc_setup.scr'),options=[...window.matchAll(/^\t"([a-z_]+)"$/gm)].map(m=>m[1]);
- for(const host of ['sc_doorwait','sc_extras','sc_timer','sc_outline','sc_scale','sc_hunted','sc_norespawn','sc_loseitems','sc_noteleports','sc_downpour','sc_limp'])assert.ok(options.includes(host),host);
+ for(const host of ['sc_doorwait','sc_extras','sc_timer','sc_outline','sc_scale','sc_hunted','sc_norespawn','sc_loseitems','sc_noteleports','sc_downpour','sc_limp','sc_friends'])assert.ok(options.includes(host),host);
  const cvars=[...read('native/rc4/qol2-runtime.hpp').matchAll(/cvar_t \w+\{const_cast<char\*>\("(sc_[a-z]+)"\)/g)].map(m=>m[1]).filter(c=>!['sc_noir','sc_color'].includes(c));   // those two are each player's
  assert.deepEqual(cvars.filter(c=>!options.includes(c)),[]);
  const ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py');

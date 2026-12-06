@@ -14,7 +14,7 @@ std::array<unsigned char,0xa0> globalData{};
 std::vector<std::string> lines,serverCommands,clientCommands,argv;std::string gameDir;
 std::unordered_map<int,std::map<std::string,std::string>> info;
 const char* strings(int n){switch(n){case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "cof_campaign_story4";case 5:return "police2";case 6:return "Police3";case 7:return "police22";case 8:return "c_start";case 9:return "c_intro";case 10:return "c_lake";case 11:return "c_cof_lake";case 12:return "Chapter-2-Who-is-that-Doctor";case 13:return "Load-Save-Slot-1";}return "";}
-float collisionCvarValue=1.f,difficultyValue=0.f;float cvar_get(const char* n){if(!std::strcmp(n,"sc_collision"))return collisionCvarValue;if(!std::strcmp(n,"difficulty"))return difficultyValue;return 0.f;}
+float collisionCvarValue=1.f,difficultyValue=0.f,friendsValue=0.f;float cvar_get(const char* n){if(!std::strcmp(n,"sc_friends"))return friendsValue;if(!std::strcmp(n,"sc_collision"))return collisionCvarValue;if(!std::strcmp(n,"difficulty"))return difficultyValue;return 0.f;}
 int map_valid(char* m){for(const char* v:{"s4_start","cof_campaign_story4","s4_lake_e0","s4_lake_e1"})if(!std::strcmp(m,v))return 1;return 0;}
 int index(Edict* e){for(int i=0;i<10;++i)if(e==&entities[i])return i;return -1;}
 Edict* byindex(int i){return i>=0&&i<10?&entities[i]:nullptr;}
@@ -199,6 +199,8 @@ int main(int argc,char** argv_){
  {reset_players();serverCommands.clear();lines.clear();collisionCvarValue=0.f;difficultyValue=3.f;store(globals,0x90,3);store(globals,0x0c,12);story_entry_redirect();
   assert(serverCommands.back()=="disconnect;maxplayers 3;mp_footsteps 1;sv_maxupdaterate 100;sv_lan 0;difficulty 3;map s4_basement_e0\n"&&sessionOptions.have&&sessionOptions.maxPlayers==3&&sessionOptions.collision==0);
   assert(logged("HOST Chapter-2-Who-is-that-Doctor: players=3 collision=off extras=locked difficulty=3"));
+  // v0.12.0: the window's "Steam friends join via Steam" (sc_friends): a LAN server for the relay; off, joins by IP address.
+  friendsValue=1.f;assert(host_start_command(sessionOptions,3,"s4_basement_e0")=="disconnect;maxplayers 3;mp_footsteps 1;sv_maxupdaterate 100;sv_lan 1;difficulty 3;map s4_basement_e0\n");friendsValue=0.f;
   // v0.7 Unlock extras: each line's locked token turns into its unlocked token in the engine's buffer (same length).
   {std::string f="x\n\nl2\nz3,4lj)4b!9g7vgi4x5a\nl4\nl5\nl6\nye&ole1^0(fcanb3v5t4\n";for(int i=8;i<=14;++i)f+="l"+std::to_string(i)+"\n";f+="v9agjak+p)(,o3qb)aq4\r\n";
    std::string g=f;assert(extras_unlock(g.data(),static_cast<int>(g.size()))==3&&g.size()==f.size()&&g.find("z3,4rj)4b!9g7vgi4x5a")!=std::string::npos&&g.find("ye&0le1^0(fcanb3v5t4")!=std::string::npos&&g.find("v9agjak+p)(,03qb)aq4\r\n")!=std::string::npos);

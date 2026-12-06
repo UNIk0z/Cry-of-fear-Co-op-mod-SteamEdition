@@ -81,8 +81,8 @@ play **Simon's single-player story** together instead.
 
 - **Cry of Fear** from Steam, on every PC (on Linux, through Steam Proton).
 - A way to reach each other's PC: Steam friends join through Steam (on by default). Anyone else needs
-  **Radmin VPN** or a forwarded port **27015**, and then the host types `sc_friends 0` in the console
-  (**`~`**) before hosting.
+  **Radmin VPN** or a forwarded port **27015**, and the host unticks *Steam friends join via Steam* in the
+  Create Server window (it remembers the choice).
 
 ## Quick start
 
@@ -119,11 +119,11 @@ Every player clicks **Run Co-op Mod** in the launcher.
   *Chapter-7-Only-Safe-at-Home*) or a save (*Load-Save-Slot-1* to *5*), set the
   number of players (2 to 4), the difficulty, player collision, *Unlock
   extras*, the revive time and the auto respawn time, and the v0.10 options
-  (run timer, outlines, harder with more players, Hunted, hardcore, respawn takes your items, no teleports, DownPour; all off), and click **Start**.
+  (run timer, outlines, harder with more players, Hunted, hardcore, respawn takes your items, no teleports, DownPour, limp; all off), and click **Start**.
   More host settings are in `cryoffear/storycoop_server.cfg` in the game folder. A chapter starts where its title card shows, with the weapons
-  Simon has found by then. Steam friends can join right away. For
-  anyone else, type `sc_friends 0` in the console (**`~`**) before you host, and give them your address (for
-  example your Radmin VPN IP).
+  Simon has found by then. Steam friends can join right away. To let
+  anyone else join by IP address, untick *Steam friends join via Steam* (the window remembers it) and give them your
+  address (for example your Radmin VPN IP).
 - **Steam friend:** press **`~`** to open the console and type `sc_friends_list`. It lists your friends who are
   hosting. Type `sc_friends_join 1` to join the first one (the number is the row). `sc_friends_stop` ends it.
 - **Friend by IP address:** click *Join Simon's Story*. A box opens: type the host's IP

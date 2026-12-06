@@ -6,7 +6,8 @@
 // v0.10.3: doors that change the map wait for every living player (sc_doorwait,
 // on). v0.10.9: a respawn takes the items after 60 s (sc_loseitems, off).
 // v0.11.0: DownPour (sc_downpour, off) and no teleports (sc_noteleports, off,
-// v0.10.2, until now only in storycoop_server.cfg). v0.12.0: the limp under 25 health (sc_limp, off). v0.9: revive time (sv_coopcprtime)
+// v0.10.2, until now only in storycoop_server.cfg). v0.12.0: the limp under 25 health (sc_limp, off) and who can join
+// (sc_friends, on: Steam friends through Steam, the server on sv_lan 1; off: anyone by IP address, sv_lan 0). v0.9: revive time (sv_coopcprtime)
 // and auto respawn (sv_auto_respawn_time) are the game's own cvars. v0.10: run
 // timer, outlines, scaling, hunted and the hardcore options; sv_coop_nosave,
 // sv_morphinetriptime and sv_disablehints are the game's own.
@@ -38,6 +39,13 @@ DESCRIPTION SERVER_OPTIONS
 		"#Valve_Server_Password"
 		{ STRING }
 		{ "" }
+	}
+
+	"sc_friends"
+	{
+		"Steam friends join via Steam (off: by IP, e.g. Radmin VPN)"
+		{ BOOL }
+		{ "1" }
 	}
 
 	"difficulty"

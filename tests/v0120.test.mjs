@@ -22,3 +22,14 @@ test('v0.12.0 package: the DownPour models are catalog extras with their source 
  for(const h of ['fe5388333bf894f3155c132b69e98b764c76438596d5207b139842725c443389','7488128c75234c19719697a61c8a45cc9f6feb05827ec2e653dfd47afe62f501'])assert.ok(V09_DEFAULTS['storycoop_server.cfg'].includes(h),h);
  assert.ok(read('scripts/menu/storycoop_server.cfg').includes('// sc_limp 0'));
 });
+
+test('who can join is a Create Server option: Steam friends through Steam (on), or anyone by IP address (off)',()=>{
+ // Katz: "fix it so its automatic, maybe like a server option in host settings". The window keeps the last choice; on,
+ // the host runs sv_lan 1 for the relay (the engine then turns away addresses outside the LAN: Radmin VPN, a forwarded
+ // port); off, sv_lan 0 as before v0.12.0 (session-runtime.hpp host_start_command).
+ assert.match(read('scripts/menu/sc_setup.scr'),/"sc_friends"\s*\{\s*"Steam friends join via Steam \(off: by IP, e\.g\. Radmin VPN\)"\s*\{ BOOL \}\s*\{ "1" \}\s*\}/);
+ const ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py');
+ assert.ok(ps.includes("-and $setupText -match 'sc_limp' -and $setupText -match 'sc_friends';")&&ps.includes("'sc_noteleports','sc_limp','sc_friends' |"));
+ assert.ok(py.includes("and 'sc_limp' in text and 'sc_friends' in text")&&py.includes("'sc_noteleports', 'sc_limp', 'sc_friends')"));
+ assert.ok(read('native/rc4/test-session.cpp').includes('sv_lan 1;difficulty 3;map s4_basement_e0'));
+});
