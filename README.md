@@ -124,8 +124,9 @@ Every player clicks **Run Co-op Mod** in the launcher.
   Simon has found by then. Steam friends can join right away. To let
   anyone else join by IP address, untick *Steam friends join via Steam* (the window remembers it) and give them your
   address (for example your Radmin VPN IP).
-- **Steam friend:** press **`~`** to open the console and type `sc_friends_list`. It lists your friends who are
-  hosting. Type `sc_friends_join 1` to join the first one (the number is the row). `sc_friends_stop` ends it.
+- **Steam friend:** click *Join Simon's Story*. The **Steam Friends** page lists your friends who are hosting
+  (it updates by itself). **Join** joins the marked game, **Next** marks the next one, and after the last one
+  **Next** opens the box for joining by IP address.
 - **Friend by IP address:** click *Join Simon's Story*. A box opens: type the host's IP
   address, then the port (leave it empty for 27015), and click **Join**. Typing the
   address with its port, like `192.168.1.1:27015`, works too. You can

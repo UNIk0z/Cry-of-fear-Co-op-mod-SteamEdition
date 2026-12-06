@@ -17,6 +17,7 @@
 // client; test-relay.cpp to a fake network), so the whole relay runs in the fixture over real loopback sockets.
 #pragma once
 #include <winsock2.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -253,5 +254,26 @@ private:
   rows_=rows;if(missing&&quickScans_>0){--quickScans_;nextScan_=now_+QuickScanMs;}
  }
 };
+
+// v0.12.0 (Katz 2026-12-06: "make buttons in the menu for steam friends instead of commands"): the text of the Steam
+// Friends page the Join button opens (relay-runtime.hpp friends_box). The game's computer panel shows it in a box of
+// 211 x 152 pixels: lines of at most about 28 characters, at most 9 lines, so 4 games around the marked one, names
+// cut to 14 characters, a longer note broken into lines.
+inline std::string friends_wrap(const std::string& s,std::size_t width=26){
+ std::string out,line,word;
+ auto put=[&]{if(word.empty())return;if(!line.empty()&&line.size()+1+word.size()>width){out+=line+"\n";line.clear();}line+=(line.empty()?"":" ")+word.substr(0,width);word.clear();};
+ for(char c:s){if(c==' '||c=='\n')put();else word+=c;}
+ put();if(!line.empty())out+=line+"\n";return out;
+}
+inline std::string friends_page_text(const std::vector<HostRow>& rows,std::size_t marked,const std::string& note,const std::string& linking){
+ if(!linking.empty())return "\n"+friends_wrap("Joining "+linking.substr(0,14)+" through Steam...")+"\nNext: stop and go back\n";
+ if(rows.empty())return "\n"+(note.empty()?std::string():friends_wrap(note))+"No Steam friend is hosting\nco-op right now. The list\nupdates by itself.\n\nNext: join by IP address\n";
+ if(marked>=rows.size())marked=rows.size()-1;
+ std::string t="\n"+(note.empty()?std::string("Friends hosting co-op:\n"):friends_wrap(note));
+ const std::size_t first=marked<2?0:(std::min)(marked-2,rows.size()>4?rows.size()-4:std::size_t{0});
+ for(std::size_t i=first;i<rows.size()&&i<first+4;++i){const auto& r=rows[i];
+  t+=(i==marked?"> ":"   ")+r.name.substr(0,14)+"  "+std::to_string(r.players)+"/"+std::to_string(r.maxPlayers)+(r.full?" full":"")+(r.sameVersion?"":" "+r.version.substr(0,8))+"\n";}
+ return t+"\nJoin: join the marked game\n"+(marked+1>=rows.size()?"Next: join by IP address\n":"Next: mark the next game\n");
+}
 
 }  // namespace steamrelay

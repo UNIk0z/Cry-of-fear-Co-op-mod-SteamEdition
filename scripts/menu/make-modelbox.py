@@ -16,6 +16,12 @@ is a map of the same arm for the player's own hand skins (cryoffear/models/hands
 client-menu.hpp hands_skin_picture): in the preview frame each pixel's red and
 green are the texture's u and v (0-255), its blue the part (sleeve 1, fingers 2,
 gloves 3, times 64) plus the light (0-63); the rest is black.
+v0.12.0 (Katz 2026-12-06: "make buttons in the menu for steam friends instead of commands"): the
+Steam Friends page the Join button opens (relay-runtime.hpp friends_box) has its own picture,
+sc_mbf.tga, titled "Steam Friends", its buttons reading Join and Next, two figures in the frame:
+
+  python -I scripts/menu/make-modelbox.py --friends <game>/cryoffear <out folder>
+
 Needs Pillow (on the packaging PC only).
 """
 import importlib.util
@@ -265,7 +271,7 @@ def render_uv(tris, textures, size, project):
     return out
 
 
-def base_picture(source, title='Player Model'):
+def base_picture(source, title='Player Model', ok='Next', cancel='Done'):
     header, img, tail = joinbox.read_tga(source)
     if img.size != (554, 480):
         raise SystemExit('unexpected computer_logon.tga size')
@@ -290,8 +296,8 @@ def base_picture(source, title='Player Model'):
     joinbox.text(draw, (335, 118), 'CRY OF FEAR', ImageFont.truetype(FONTS + 'arialbd.ttf', 26), (250, 246, 248), (92, 66, 62), 'mm')
     joinbox.text(draw, (335, 142), 'Co-op', plain(14), (238, 226, 226), (92, 66, 62), 'mm')
     dark = (40, 26, 22)
-    joinbox.text(draw, (194, 331), 'Next', plain(12), dark, anchor='mm')
-    joinbox.text(draw, (275, 331), 'Done', plain(12), dark, anchor='mm')
+    joinbox.text(draw, (194, 331), ok, plain(12), dark, anchor='mm')
+    joinbox.text(draw, (275, 331), cancel, plain(12), dark, anchor='mm')
     return header, img, tail
 
 
@@ -352,7 +358,27 @@ def hands(game, source, out, size):
     print('made sc_mbhuv')
 
 
+def friends(game, out):
+    """The Steam Friends page's picture (sc_mbf.tga): Join (OK) and Next (Cancel), two figures in the frame."""
+    source = os.path.join(game, 'gfx', 'vgui', 'puzzle', 'computer', 'computer_logon.tga')
+    header, picture, tail = base_picture(source, 'Steam Friends', 'Join', 'Next')
+    img = picture.copy()
+    draw = ImageDraw.Draw(img)
+    draw.rectangle(BOX, fill=(46, 40, 44), outline=(96, 70, 60))
+    cx, cy = (BOX[0] + BOX[2]) // 2, (BOX[1] + BOX[3]) // 2
+    for dx, shade in ((-18, (150, 136, 140)), (18, (220, 210, 205))):   # the one behind first
+        x = cx + dx
+        draw.ellipse((x - 13, cy - 40, x + 13, cy - 14), fill=shade)
+        draw.pieslice((x - 26, cy - 8, x + 26, cy + 44), 180, 360, fill=shade)
+    os.makedirs(out, exist_ok=True)
+    joinbox.write_tga(os.path.join(out, 'sc_mbf.tga'), header, img, tail)
+    print('made sc_mbf')
+
+
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
+    if len(sys.argv) == 4 and sys.argv[1] == '--friends':
+        friends(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4:
+        main(sys.argv[1], sys.argv[2], sys.argv[3])
+    else:
         raise SystemExit(__doc__)
-    main(sys.argv[1], sys.argv[2], sys.argv[3])

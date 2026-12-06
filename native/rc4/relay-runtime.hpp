@@ -204,11 +204,68 @@ void steam_id_announce(){
  steamAnnounce.done=true;eng<void(__cdecl*)(const char*)>(39)((std::string("setinfo ")+SteamKey+" "+std::to_string(id)+"\n").c_str());log("[STORYCOOP_RC4] STEAM ID set for this game\n");
 }
 void relay_notice(const std::string& text){if(engine[80]){auto e=eng<Edict*(__cdecl*)(int)>(72)(1);if(live(e))eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,1,text.c_str());}}
+// v0.12.0 (Katz 2026-12-06: "make buttons in the menu for steam friends instead of commands"): Join on the co-op main
+// menu opens the Steam Friends page first. It is the game's computer panel in the Player Model box's state (no text
+// fields, OK sends computercheck, the text box shows our text: client-menu.hpp model_box_text) with its own picture,
+// sc_mbf.tga (make-modelbox.py --friends), whose OK reads "Join" and Cancel "Next". Join links to the marked friend's
+// game through the relay; Next marks the next game, and after the last one opens the IP join box as before. Cancel and
+// the power button close the panel in the client and send stopcomputer, so Next shows the page again (as the Hands
+// page does). The relay scans the friends' games every 3 s while the page is open, and the page follows the list.
+// Without Steam, the picture or the panel, Join opens the IP join box at once. The console commands stay.
+struct FriendsBox {Edict* who=nullptr;int serial=-1;std::size_t marked=0;std::uint64_t markedLobby=0;std::vector<steamrelay::HostRow> rows;std::string shown,note,linking;};
+FriendsBox friendsBox;
+constexpr const char* FriendsPicture="gfx/vgui/sc_mbf.tga";
+void friends_box_show(bool force){
+ auto& b=friendsBox;if(computerMessage<=0||!live(b.who))return;
+ if(!b.rows.empty()){std::size_t at=0;while(at<b.rows.size()&&b.rows[at].lobby!=b.markedLobby)++at;b.marked=at<b.rows.size()?at:(std::min)(b.marked,b.rows.size()-1);b.markedLobby=b.rows[b.marked].lobby;}else b.marked=0;
+ const std::string text=steamrelay::friends_page_text(b.rows,b.marked,b.note,b.linking);if(!force&&text==b.shown)return;b.shown=text;
+ eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,computerMessage,nullptr,b.who);
+ for(int v:{1,0,0,1})eng<void(__cdecl*)(int)>(48)(v);   // logged on, wrong user, wrong password, silent
+ eng<void(__cdecl*)(const char*)>(54)(text.c_str());eng<void(__cdecl*)()>(47)();
+}
+void friends_box_close(const char* line){
+ auto& b=friendsBox;if(!b.who)return;model_box_set_picture("");model_box_text(false);b={};
+ if(relayRuntime.ready){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->listing(false,CoopVersion);}
+ if(line)log(line);
+}
+bool friends_picture_ready(){const auto dir=game_dir_path();std::error_code error;return !dir.empty()&&std::filesystem::is_regular_file(dir/L"gfx"/L"vgui"/L"sc_mbf.tga",error);}
+bool friends_box_command(Edict* e,const char* command){
+ if(!command||!globals||std::strcmp(map_name(),"c_game_menu1"))return false;
+ auto& b=friendsBox;
+ if(!std::strcmp(command,"sc_modelbox")){friends_box_close(nullptr);return false;}
+ if(!std::strcmp(command,"sc_joinbox")){
+  friends_box_close(nullptr);
+  if(computerMessage<=0||!live(e)||!friends_picture_ready()||!relay_ready())return false;   // the IP join box (client-menu.hpp)
+  model_box_close(nullptr);if(joinBox.who)join_box_close(nullptr);
+  if(!model_box_text(true))return false;
+  if(!model_box_set_picture(FriendsPicture)){model_box_text(false);return false;}
+  b.who=e;b.serial=serial(e);
+  {std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_join();relayRuntime.connectSent=false;relayRuntime.core->listing(true,CoopVersion);b.rows=relayRuntime.core->rows();}
+  friends_box_show(true);char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FRIENDS page open: %u game(s) listed\n",static_cast<unsigned>(b.rows.size()));log(line);return true;
+ }
+ if(!b.who||e!=b.who||serial(e)!=b.serial)return false;
+ if(!std::strcmp(command,"stopcomputer")){   // Next
+  if(!b.linking.empty()){b.linking.clear();b.note.clear();{std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_join();relayRuntime.connectSent=false;relayRuntime.core->listing(true,CoopVersion);}
+   log("[STORYCOOP_RC4] FRIENDS join stopped\n");friends_box_show(true);return true;}
+  b.note.clear();
+  if(b.rows.empty()||b.marked+1>=b.rows.size()){friends_box_close("[STORYCOOP_RC4] FRIENDS page: Next opens the IP join box\n");join_box_command(e,"sc_joinbox");return true;}
+  ++b.marked;b.markedLobby=b.rows[b.marked].lobby;friends_box_show(true);return true;
+ }
+ if(std::strcmp(command,"computercheck"))return false;   // Join
+ if(!b.linking.empty()||b.rows.empty()){friends_box_show(true);return true;}
+ const auto row=b.rows[b.marked];
+ if(!row.sameVersion){b.note="That host has co-op "+row.version.substr(0,10)+", you have "+CoopVersion+".";friends_box_show(true);return true;}
+ if(row.full){b.note="That game is full.";friends_box_show(true);return true;}
+ b.note.clear();b.linking=row.name.empty()?std::string("your friend"):row.name;
+ {std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.connectSent=false;relayRuntime.core->join(row.lobby,CoopVersion);}
+ log("[STORYCOOP_RC4] FRIENDS page: joining a friend's game through Steam\n");friends_box_show(true);return true;
+}
 // Every frame of this game's own server (the host's game, or the menu map): the log, the lobby's data, the connect.
 // The frame never waits for the relay thread (a Join list scan asks Steam about every friend): busy, next frame.
 void relay_frame(){
  auto& r=relayRuntime;if(!r.ready||!globals)return;std::vector<std::string> lines;steamrelay::JoinState state;unsigned short port=0;std::string problem;
- {std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;lines.swap(r.core->lines);state=r.core->join_state();port=r.core->local_port();problem=r.core->join_problem();
+ std::vector<steamrelay::HostRow> rows;const bool page=friendsBox.who&&friendsBox.linking.empty();
+ {std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;lines.swap(r.core->lines);state=r.core->join_state();if(page)rows=r.core->rows();port=r.core->local_port();problem=r.core->join_problem();
   const float now=load<float>(globals,0);
   if(r.core->hosting())r.ports=r.core->peer_ports();else r.ports.clear();
   if(r.core->hosting()&&(now>=r.nextInfo||now<r.nextInfo-5.f)){r.nextInfo=now+2.f;const char* map=map_name();
@@ -217,9 +274,12 @@ void relay_frame(){
  for(const auto& l:lines)log(l.c_str());
  if(state!=r.lastState){r.lastState=state;
   if(state==steamrelay::JoinState::Ready&&!r.connectSent&&port){r.connectSent=true;pendingJoin={"127.0.0.1:"+std::to_string(port),GetTickCount64()+300};}
-  if(state==steamrelay::JoinState::Refused||state==steamrelay::JoinState::Lost)relay_notice(problem);}
+  if(state==steamrelay::JoinState::Refused||state==steamrelay::JoinState::Lost){
+   if(friendsBox.who&&!friendsBox.linking.empty()){friendsBox.linking.clear();friendsBox.note=problem;{std::lock_guard<std::mutex> guard(r.lock);r.core->listing(true,CoopVersion);}friends_box_show(true);}
+   else relay_notice(problem);}}
+ if(page){friendsBox.rows=rows;friends_box_show(false);}
 }
-// The friends' Join list until the Join window has its own tab: sc_friends_list, sc_friends_join <n>, sc_friends_stop.
+// The console's Join list (the Steam Friends page above does the same with buttons): sc_friends_list, sc_friends_join <n>, sc_friends_stop.
 void relay_print(const std::string& text){if(engine[81])eng<void(__cdecl*)(const char*)>(81)(text.c_str());}
 void __cdecl relay_list_command(){
  if(!relay_ready()){relay_print("Steam relay unavailable: "+relayRuntime.why+"\n");return;}

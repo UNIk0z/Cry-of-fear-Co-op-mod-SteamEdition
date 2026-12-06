@@ -485,7 +485,7 @@ void __cdecl think(Edict* e){crumb("think",e);LadderQueueScope ladderQueue(e);  
 void __cdecl put(Edict* e){crumb("putinserver",e);native<void(__cdecl*)(Edict*)>(18)(e);void* p=nullptr;std::size_t n=0;if(scoped()&&player_memory(e,p,n))puzzle_on_player_initialized(e,p,n);}
 void __cdecl client_command(Edict* e){
  crumb("command",e);
- const char* early=eng<const char*(__cdecl*)(int)>(83)(0);menu_command(early);stuck_command(e,early);if(qol_client_command(e,early)||qol2_client_command(e,early)||model_box_command(e,early)||join_box_command(e,early)||skip_client_command(e,early)||model_report_command(e,early))return;
+ const char* early=eng<const char*(__cdecl*)(int)>(83)(0);menu_command(early);stuck_command(e,early);if(qol_client_command(e,early)||qol2_client_command(e,early)||friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)||skip_client_command(e,early)||model_report_command(e,early))return;
  // Every story co-op map, the passive opening included: no police flashlight.
  if(campaign_map()&&early&&!std::strcmp(early,"flashlight")){if(!light_command(e,early)&&!openingLightLogged){openingLightLogged=true;log("[STORYCOOP_RC4] LIGHT police flashlight refused (F key); other lights allowed\n");}return;}
  if(!scoped()){native<void(__cdecl*)(Edict*)>(19)(e);return;}
@@ -519,7 +519,7 @@ void __cdecl activate(Edict* list,int count,int clients){
  coop_version_redirect();story_entry_redirect();
  localServerActive=true;session_state("local");server_cfg_exec();language_activate();
 }
-void __cdecl deactivate(){deathmatch_close();checkpoint_game_over_check();state_deactivate();localServerActive=false;qol_map_changed();qol2_map_changed();downpour_map_changed();join_box_close(nullptr);model_box_close(nullptr);crumb("deactivate");everyone(true);for(int i=1;i<=load<int>(globals,0x90);++i){checkpoint_capture_departing(eng<Edict*(__cdecl*)(int)>(72)(i));carry_departing(eng<Edict*(__cdecl*)(int)>(72)(i));}carry_map_changed();coop_map_changed();story_adopt();story_map_changed();rejoin_map_changed();logo_reset();score_reset();netTuned.clear();pose_reset();checkpoint_map_changed();native<void(__cdecl*)()>(22)();camera_reset();keydoor_reset();ladder_map_reset();pp_reset();boat_reset();keypad_map_changed();objective_reset();light_reset();pause_reset();menu_credit_reset();saveChoice={};mirror={};spawnRecords.clear();allocations.clear();puzzle_map_changed();}
+void __cdecl deactivate(){deathmatch_close();checkpoint_game_over_check();state_deactivate();localServerActive=false;qol_map_changed();qol2_map_changed();downpour_map_changed();friends_box_close(nullptr);join_box_close(nullptr);model_box_close(nullptr);crumb("deactivate");everyone(true);for(int i=1;i<=load<int>(globals,0x90);++i){checkpoint_capture_departing(eng<Edict*(__cdecl*)(int)>(72)(i));carry_departing(eng<Edict*(__cdecl*)(int)>(72)(i));}carry_map_changed();coop_map_changed();story_adopt();story_map_changed();rejoin_map_changed();logo_reset();score_reset();netTuned.clear();pose_reset();checkpoint_map_changed();native<void(__cdecl*)()>(22)();camera_reset();keydoor_reset();ladder_map_reset();pp_reset();boat_reset();keypad_map_changed();objective_reset();light_reset();pause_reset();menu_credit_reset();saveChoice={};mirror={};spawnRecords.clear();allocations.clear();puzzle_map_changed();}
 // Movement/jitter evidence: each client's own network settings once per map,
 // and server frame gaps. Observational only; no rate or prediction changes.
 void client_net_evidence(Edict* e){

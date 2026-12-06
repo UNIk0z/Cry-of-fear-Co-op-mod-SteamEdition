@@ -127,8 +127,12 @@ std::unordered_map<Edict*,int> scaledMonsters;float scaleNext=0;int scaleLogged=
 std::set<std::string> scaleBarTargets;bool scaleBarsRead=false;
 int party_size(){int n=0;for(auto e:connected_players())if(live(e))++n;return n<1?1:n;}
 float scale_factor(int players){return 1.f+0.35f*static_cast<float>((players<1?1:players>4?4:players)-1);}
+bool downpour_on();   // downpour-runtime.hpp: DownPour is on for this map
+// v0.12.0: x1.1 for all but bosses, in DownPour only (Katz: "make enemies stronger by 10% (not the bosses obv)", then
+// "DownPour only").
 constexpr float EnemyHealth=1.1f;
-float monster_health_factor(int players){return EnemyHealth*(hostOptions.scale?scale_factor(players):1.f);}
+float downpour_enemy_health(){return downpour_on()?EnemyHealth:1.f;}
+float monster_health_factor(int players){return downpour_enemy_health()*(hostOptions.scale?scale_factor(players):1.f);}
 // Review 2026-11-06: a map state or a save brings monsters back with the health they had (scaled once
 // already); state_activate marks them so a revisit or a load does not scale them again.
 void downpour_restored(Edict* e);   // downpour-runtime.hpp (phase 3): its health buff is not given twice either
@@ -150,10 +154,10 @@ void scale_frame(){
   if(scale_kept(e))continue;
   store(v,0x164,load<float>(v,0x164)*f);if(load<float>(v,0x1b4)>0)store(v,0x1b4,load<float>(v,0x1b4)*f);++count;
  }
- const int key=hostOptions.scale?players:0;
+ const int key=(hostOptions.scale?players:0)+(downpour_on()?10:0);
  if(count&&scaleLogged!=key){scaleLogged=key;char line[180]{};
-  if(hostOptions.scale)std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health x%.2f for all but bosses, x%.2f for %d players (%d monster(s) so far)\n",EnemyHealth,scale_factor(players),players,count);
-  else std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health x%.2f for all but bosses, sc_scale off (%d monster(s) so far)\n",EnemyHealth,count);log(line);}
+  if(hostOptions.scale)std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health for all but bosses: x%.2f for %d players, x%.2f DownPour (%d monster(s) so far)\n",scale_factor(players),players,downpour_enemy_health(),count);
+  else std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCALE monster health for all but bosses: x%.2f DownPour, sc_scale off (%d monster(s) so far)\n",downpour_enemy_health(),count);log(line);}
 }
 
 // --- #21 Dodge on/off kept --------------------------------------------------------------

@@ -136,15 +136,18 @@ int main(int argc,char** argv_){
  store(p1,0,1);store(pd(p2),PlayerAutoRevive,8.f);norespawn_frame(p2);assert(load<float>(pd(p2),PlayerAutoRevive)==8.f);store(p1,0,0);   // nobody left to revive him: the game's own respawn
  store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);cvars["sc_norespawn"]=0;now(7.4f);host_options_frame();
 
- // --- #9 Monster health: x1.1 for all but bosses (v0.12.0, Katz: "make enemies stronger by 10% (not the bosses obv)"),
- // and by party size with sc_scale: off, one player, two players, bosses, once each.
+ // --- #9 Monster health: x1.1 for all but bosses in DownPour only (v0.12.0, Katz: "make enemies stronger by 10% (not
+ // the bosses obv)", then "DownPour only"), and by party size with sc_scale: neither, DownPour, one player, two players,
+ // bosses, once each, sc_scale without DownPour.
  auto z0=monster(12,"monster_zombie",100.f);auto boss=monster(11,"monster_bosschainsaw",1000.f);
- scale_frame();assert(std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health x1.10 for all but bosses, sc_scale off"));
- cvars["sc_scale"]=1;now(8.f);host_options_frame();store(p2,0,1);auto z1=monster(13,"monster_zombie",100.f);scale_frame();assert(std::fabs(load<float>(ev(z1),0x164)-110.f)<0.01f);   // alone: x1.1
- store(p2,0,0);auto z=monster(10,"monster_zombie",100.f);now(8.6f);scale_frame();
- assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z),0x1b4)-148.5f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health x1.10 for all but bosses, x1.35 for 2 players"));
- now(9.2f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f);   // once
- qol2_map_changed();host_options_frame();scale_restored(z);now(9.5f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f);   // a revisit or a load restores it scaled: not again
+ scale_frame();assert(load<float>(ev(z0),0x164)==100.f&&!logged("SCALE monster health"));   // no DownPour, no sc_scale: the game's own health
+ downpour.on=true;now(8.f);scale_frame();assert(std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health for all but bosses: x1.10 DownPour, sc_scale off"));
+ cvars["sc_scale"]=1;now(8.6f);host_options_frame();store(p2,0,1);auto z1=monster(13,"monster_zombie",100.f);scale_frame();assert(std::fabs(load<float>(ev(z1),0x164)-110.f)<0.01f);   // alone: x1.1
+ store(p2,0,0);auto z=monster(10,"monster_zombie",100.f);now(9.2f);scale_frame();
+ assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z),0x1b4)-148.5f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health for all but bosses: x1.35 for 2 players, x1.10 DownPour"));
+ now(9.8f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f);   // once
+ qol2_map_changed();host_options_frame();scale_restored(z);now(10.1f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f);   // a revisit or a load restores it scaled: not again
+ downpour.on=false;{auto plain=monster(14,"monster_zombie",100.f);now(10.7f);scale_frame();assert(std::fabs(load<float>(ev(plain),0x164)-135.f)<0.01f&&logged("SCALE monster health for all but bosses: x1.35 for 2 players, x1.00 DownPour"));store(plain,0,1);}   // sc_scale without DownPour: no x1.1
  store(z0,0,1);store(z1,0,1);
  assert(std::fabs(scale_factor(4)-2.05f)<0.001f&&scale_factor(9)==scale_factor(4));
  cvars["sc_scale"]=0;now(9.8f);host_options_frame();store(z,0,1);store(boss,0,1);
@@ -222,7 +225,7 @@ int main(int argc,char** argv_){
   auto bar=&entities[21];*bar={};store(bar,0,0);store(bar,4,421);store(ev(bar),0,intern("cof_bosshealthbar"));store(ev(bar),0x1d0,intern("bossbar"));store(ev(bar),0x1d8,intern("theboss"));
   // Monster health by party size: the bar's target and a monster_generic keep theirs.
   cvars["sc_scale"]=1;hostOptions.next=-1;host_options_frame();auto z2=monster(23,"monster_zombie",100.f);scale_frame();
-  assert(load<float>(ev(holder),0x164)==100.f&&load<float>(ev(saw),0x164)==1000.f&&std::fabs(load<float>(ev(z2),0x164)-148.5f)<0.01f);cvars["sc_scale"]=0;host_options_frame();
+  assert(load<float>(ev(holder),0x164)==100.f&&load<float>(ev(saw),0x164)==1000.f&&std::fabs(load<float>(ev(z2),0x164)-135.f)<0.01f);   // no DownPour: x1.35 onlycvars["sc_scale"]=0;host_options_frame();
   // A death before the fight is not a game over; neither does a fall wait out the boss.
   store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);boss_frame();assert(!bossOver&&!boss_fight());
   boss_bar_lookup(nullptr,"targetname","bossbar",bar);assert(bossBarSeen&&boss_fight()&&logged("BOSS fight starts")&&bossDownBefore.size()==1);

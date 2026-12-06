@@ -33,3 +33,15 @@ test('who can join is a Create Server option: Steam friends through Steam (on), 
  assert.ok(py.includes("and 'sc_limp' in text and 'sc_friends' in text")&&py.includes("'sc_noteleports', 'sc_limp', 'sc_friends')"));
  assert.ok(read('native/rc4/test-session.cpp').includes('sv_lan 1;difficulty 3;map s4_basement_e0'));
 });
+
+test('Steam friends join with buttons: Join opens the Steam Friends page (Join, Next), then the IP box',()=>{
+ // Katz 2026-12-06: "make buttons in the menu for steam friends instead of commands". The page's picture is built at
+ // install like the Player Model ones (an XOR delta of computer_logon.tga); its text is tested in test-relay.cpp.
+ const pack=read('scripts/package-state-rc4.mjs'),adapter=read('native/rc4/adapter.cpp'),relay=read('native/rc4/relay-runtime.hpp');
+ assert.ok(pack.includes("...(friends?['sc_mbf']:[])]")&&pack.includes('extras.push(...modelboxExtras(v0105,v0120),'));
+ assert.ok(read('scripts/install-story-package.ps1').includes(String.raw`'^gfx/vgui/(sc_mb[a-z0-9]+)\.tga$'`));   // sc_mbf passes the installer's name check
+ assert.ok(read('scripts/menu/make-modelbox.py').includes("base_picture(source, 'Steam Friends', 'Join', 'Next')"));
+ assert.ok(adapter.includes('friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)')&&adapter.includes('friends_box_close(nullptr);join_box_close(nullptr);'));
+ assert.ok(relay.includes('constexpr const char* FriendsPicture="gfx/vgui/sc_mbf.tga";')&&relay.includes('join_box_command(e,"sc_joinbox");return true;'));
+ assert.ok(read('docs/V0120_RELEASE.md').includes('the Steam Friends page lists')&&read('docs/V0120_START.md').includes('Steam Friends page')&&!read('docs/V0120_START.md').includes('sc_friends_join'));   // the console commands stay, as a fallback
+});

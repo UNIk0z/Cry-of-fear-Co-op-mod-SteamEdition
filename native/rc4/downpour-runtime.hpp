@@ -265,6 +265,7 @@ struct Downpour {
  std::unordered_map<Edict*,DownpourMonster> monsters;float nextMonsters=0;int buffed=0,drops=0,syringes=0;
 };
 Downpour downpour;
+bool downpour_on(){return downpour.on;}
 bool downpourDark=false;   // this map is a dark copy (set at its world spawn, whatever sc_downpour says)
 std::string downpourEaseMap;int downpourGameOvers=0;   // kept across map changes: a game over eases the next try
 struct DownpourCarry {bool set=false,fresh=false;float tension=0,restFloor=0;int phase=0;};

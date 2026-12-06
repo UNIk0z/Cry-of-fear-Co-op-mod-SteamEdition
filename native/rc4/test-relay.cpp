@@ -98,6 +98,20 @@ int main(int argc,char** argv){
  // Nothing a relay logs names a player or an ID.
  for(const auto* r:{&host,&buddy,&stranger,&other})for(const auto& l:r->lines)assert(l.find("player")==std::string::npos||l.find("player in the lobby")!=std::string::npos);
  closesocket(game);closesocket(server);WSACleanup();
- std::puts("PASS relay fixture: friends-only lobby with the Join list data, friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded. No Steam or game.");
+ // v0.12.0: the Steam Friends page's text (Join on the main menu): the marked game, 4 at most, Next to the IP box after the last.
+ {using steamrelay::HostRow;std::vector<HostRow> rows;
+  for(int i=0;i<6;++i){HostRow r;r.lobby=100+i;r.name="Friend"+std::to_string(i)+(i==0?"WithAVeryLongName":"");r.version="v0.12.0";r.players=1;r.maxPlayers=4;r.sameVersion=true;rows.push_back(r);}
+  rows[1].full=true;rows[1].players=4;rows[2].sameVersion=false;rows[2].version="v0.11.2";
+  std::string t=steamrelay::friends_page_text({},0,"","");assert(t.find("No Steam friend is hosting")!=std::string::npos&&t.find("Next: join by IP address")!=std::string::npos&&t.find("Join:")==std::string::npos);
+  t=steamrelay::friends_page_text(rows,0,"","");
+  assert(t.rfind("\nFriends hosting co-op:\n> Friend0WithAVe  1/4\n   Friend1  4/4 full\n   Friend2  1/4 v0.11.2\n   Friend3  1/4\n\nJoin: join the marked game\nNext: mark the next game\n",0)==0&&t.find("Friend4")==std::string::npos);
+  t=steamrelay::friends_page_text(rows,5,"","");assert(t.find("> Friend5")!=std::string::npos&&t.find("   Friend2")!=std::string::npos&&t.find("Friend1")==std::string::npos&&t.find("Next: join by IP address")!=std::string::npos);   // the last 4
+  t=steamrelay::friends_page_text(rows,3,"","");assert(t.find("   Friend1")!=std::string::npos&&t.find("> Friend3")!=std::string::npos&&t.find("   Friend4")!=std::string::npos&&t.find("Friend5")==std::string::npos);
+  t=steamrelay::friends_page_text(rows,9,"","");assert(t.find("> Friend5")!=std::string::npos);   // a row that went away: the last one
+  t=steamrelay::friends_page_text(rows,1,"The host has co-op v0.11.2, you have v0.12.0.","");assert(t.rfind("\nThe host has co-op\nv0.11.2, you have v0.12.0.\n   Friend0WithAVe  1/4\n> Friend1  4/4 full\n",0)==0);   // a note in place of the heading
+  t=steamrelay::friends_page_text(rows,1,"","Friend1");assert(t=="\nJoining Friend1 through\nSteam...\n\nNext: stop and go back\n");
+  for(const auto& page:{steamrelay::friends_page_text(rows,2,"That game is full.",""),steamrelay::friends_page_text({},0,"",""),steamrelay::friends_page_text(rows,0,"",rows[0].name)}){
+   std::size_t lines=0,from=0;while(from<page.size()){const auto end=page.find('\n',from);assert(end!=std::string::npos&&end-from<=28);++lines;from=end+1;}assert(lines<=10);}}
+ std::puts("PASS relay fixture: friends-only lobby with the Join list data, friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines). No Steam or game.");
  return 0;
 }
