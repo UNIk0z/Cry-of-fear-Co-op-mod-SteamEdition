@@ -20,7 +20,6 @@
 
 ### **[Click here to download Cry of Fear Co-op v0.12.0 for Linux](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v0.12.0/Cry.of.Fear.Co-op.v0.12.0.Linux.tar.gz)**
 
-v0.12.0 is an update for v0.11.2. What changed is in the release notes.
 
 > [!NOTE]
 > **Linux is supported now.** Cry of Fear runs through Steam Proton, and Linux and Windows players can play together. See the Linux steps below the Windows ones.
