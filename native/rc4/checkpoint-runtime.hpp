@@ -50,9 +50,24 @@ std::vector<Edict*> connected_players(){std::vector<Edict*> out;if(!globals)retu
 // tells the players apart. 12 characters of base32 (60 bits), "\_sc\" and all: 17 bytes of the 256 a userinfo holds.
 constexpr const char* InstallKey="_sc";
 bool install_id_valid(const std::string& s){return s.size()==12&&std::all_of(s.begin(),s.end(),[](char c){return (c>='a'&&c<='z')||(c>='2'&&c<='7');});}
+// v0.12.1 (Katz 2026-12-08: "the host had save file and after the update it didnt give me back my inventory"): a game's
+// userinfo is often full (CoF's own keys; "Info string length exceeded" for both setinfo in his console), so neither
+// "_sc" nor "_sid" reaches the host, and on sv_lan 1 the engine gives no Steam ID either. Each game also sends both
+// IDs with its sc_mdl answer (client-menu.hpp model_report_send, words 7 and 8); they are kept per connection (the
+// engine's user ID) and used when the userinfo has none.
+struct CommandIds {std::string install,steam;};std::map<int,CommandIds> commandIds;
+std::string steam_text(unsigned long long id);
+int user_id(Edict* e);
+void ids_reported(Edict* e,const std::string& install,const std::string& steam64){
+ if(!live(e))return;auto& ids=commandIds[user_id(e)];
+ if(install_id_valid(install))ids.install=install;
+ if(!steam64.empty()&&steam64.size()<=20&&std::all_of(steam64.begin(),steam64.end(),[](char c){return c>='0'&&c<='9';})){const auto s=steam_text(std::strtoull(steam64.c_str(),nullptr,10));if(!s.empty())ids.steam=s;}
+}
+const CommandIds* command_ids(Edict* e){auto it=commandIds.find(user_id(e));return it!=commandIds.end()?&it->second:nullptr;}
 std::string install_identity(Edict* e){
  if(!live(e)||!engine[106]||!engine[107])return {};char* info=eng<char*(__cdecl*)(Edict*)>(106)(e);
- const char* v=info?eng<char*(__cdecl*)(char*,char*)>(107)(info,const_cast<char*>(InstallKey)):nullptr;const std::string s=v?v:"";
+ const char* v=info?eng<char*(__cdecl*)(char*,char*)>(107)(info,const_cast<char*>(InstallKey)):nullptr;std::string s=v?v:"";
+ if(!install_id_valid(s)){const auto ids=command_ids(e);s=ids?ids->install:"";}
  return install_id_valid(s)?"id:"+s:std::string{};
 }
 bool unique_install(Edict* e,const std::vector<Edict*>& players){
@@ -97,7 +112,8 @@ std::string relay_steam(Edict* e){
 }
 std::string reported_steam(Edict* e){
  if(!live(e)||!engine[106]||!engine[107])return {};char* info=eng<char*(__cdecl*)(Edict*)>(106)(e);
- const char* v=info?eng<char*(__cdecl*)(char*,char*)>(107)(info,const_cast<char*>(SteamKey)):nullptr;if(!v||!*v)return {};
+ const char* v=info?eng<char*(__cdecl*)(char*,char*)>(107)(info,const_cast<char*>(SteamKey)):nullptr;
+ if(!v||!*v){const auto ids=command_ids(e);return ids?ids->steam:std::string{};}   // v0.12.1: a full userinfo; his sc_mdl answer
  unsigned long long id=0;for(const char* c=v;*c;++c){if(*c<'0'||*c>'9'||c-v>=20)return {};id=id*10+static_cast<unsigned>(*c-'0');}
  return steam_text(id);
 }

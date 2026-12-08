@@ -598,5 +598,5 @@ void qol2_map_changed(){downs.clear();downLines=0;pingSprite=0;scaledMonsters.cl
 // crash-rejoin offer) got neither, so his model, language, colour and black and white waited for the next map,
 // and the slot's last player's model and language stood in for his.
 void qol2_disconnect(Edict* e){downs.erase(e);dodgeApplied.erase(e);noirSent.erase(e);pingUsed.erase(e);
- if(!live(e))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);playerPrefs.erase(index);netTuned.erase(index);modelReports.erase(index);playerLanguage.erase(index);modelStates.erase(index);}
+ if(!live(e))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);playerPrefs.erase(index);netTuned.erase(index);modelReports.erase(index);playerLanguage.erase(index);modelStates.erase(index);commandIds.erase(user_id(e));}
 void qol2_new_game(){caughtUp.clear();}

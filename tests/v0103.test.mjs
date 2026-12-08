@@ -19,7 +19,7 @@ test('map names reduce to the base the adapter looks up (coop-runtime.hpp map_ba
 });
 
 test('the door wait is a host option, on by default, in the Create Server window and the server cfg',()=>{
- const setup=read('scripts/menu/sc_setup.scr');assert.match(setup,/"sc_doorwait"\s*\{\s*"Doors that change the map wait for everyone"\s*\{ BOOL \}\s*\{ "1" \}\s*\}/);
+ const setup=read('scripts/menu/sc_setup.scr');assert.match(setup,/"sc_doorwait"\s*\{\s*"Level doors wait for all"\s*\{ BOOL \}\s*\{ "1" \}\s*\}/);
  assert.match(read('scripts/menu/storycoop_server.cfg'),/\n\/\/ sc_doorwait 1\r?\n/);
  assert.match(read('native/rc4/qol2-runtime.hpp'),/cvar_t doorwaitCvar\{const_cast<char\*>\("sc_doorwait"\),const_cast<char\*>\("1"\),0,1\.f,nullptr\}/);
  // An older Create Server file is replaced once so the option shows up, on Windows and on Linux.

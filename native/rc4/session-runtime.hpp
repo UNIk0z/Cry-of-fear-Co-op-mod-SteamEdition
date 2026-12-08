@@ -211,6 +211,7 @@ bool model_report_command(Edict* e,const char* command){
  auto& r=modelReports[index];if(r.model!=model||r.hands!=hands||r.skins!=skins){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d reports model %.32s, hands %.40s\n",index,model.c_str(),hands.c_str());log(line);}
  r={model,hands,skins};
  player_prefs_report(index,arg(4),arg(5));
+ ids_reported(e,arg(7),arg(8));   // v0.12.1: his install ID and Steam ID, for a full userinfo (checkpoint-runtime.hpp)
  const std::string language=arg(3);if(language.size()==1&&language[0]>='0'&&language[0]<='7'&&!checkpoint_host(e)){const int l=language[0]-'0';const auto known=playerLanguage.find(index);if(known==playerLanguage.end()||known->second!=l){char note[100]{};std::snprintf(note,sizeof(note),"[STORYCOOP_RC4] LANGUAGE player=%d reads subtitles in %d\n",index,l);log(note);}playerLanguage[index]=l;}
  return true;
 }
@@ -385,12 +386,15 @@ std::string menu_host_command(int mode,std::string& notice){
  // v0.5: the server takes the playthrough's player count (setup, or the save's)
  // and a load its own difficulty (D1), never the one the menu page just chose.
  constexpr const char* back="disconnect;maxplayers 1;deathmatch 0;map c_game_menu1\n";
- if(mode==1){run_timer_set(0);reset();checkpointWorldStarted=false;checkpointPrepared=false;sessionOptions=SessionOptions{};sessionOptions.have=true;return host_start_command(sessionOptions,0,"cof_campaign_story4");}
+ // v0.12.1 (Katz 2026-12-08: "we have unticked the player collision and it didnt work"): Player collision is always the
+ // window's current choice; a save keeps its player count and difficulty only.
+ const int collision=engine[57]&&eng<float(__cdecl*)(const char*)>(57)("sc_collision")==0.f?0:1;
+ if(mode==1){run_timer_set(0);reset();checkpointWorldStarted=false;checkpointPrepared=false;sessionOptions=SessionOptions{};sessionOptions.have=true;sessionOptions.collision=collision;return host_start_command(sessionOptions,0,"cof_campaign_story4");}
  const auto dir=checkpoint_directory();int best=0;std::filesystem::file_time_type newest{};Checkpoint chosen;bool chosenBackup=false;
  for(int slot=1;slot<=5;++slot){if(mode>10&&slot!=mode-10)continue;Checkpoint value;bool backup=false;std::filesystem::file_time_type time{};if(!menu_slot_usable(dir,slot,value,backup,time))continue;
   if(!best||time>newest){best=slot;newest=time;chosen=std::move(value);chosenBackup=backup;}}
  if(!best){notice=mode>10?"Save slot "+std::to_string(mode-10)+" is empty.\n":std::string("No co-op save was found. Use a tape recorder in a co-op game first.\n");return back;}
- reset();checkpointWorldStarted=false;const std::string map=chosen.map;const int difficulty=chosen.difficulty;if(chosen.options.have)sessionOptions=chosen.options;
+ reset();checkpointWorldStarted=false;const std::string map=chosen.map;const int difficulty=chosen.difficulty;if(chosen.options.have)sessionOptions=chosen.options;sessionOptions.have=true;sessionOptions.collision=collision;
  run_timer_set(run_timer_saved(best));loadedCheckpoint=std::move(chosen);checkpointSlot=best;checkpointPrepared=true;checkpointPreparedBackup=chosenBackup;
  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP] PREPARE accepted from the main menu: slot%d map=%s%s difficulty=%s\n",best,map.c_str(),chosenBackup?" (backup)":"",difficulty?std::to_string(difficulty).c_str():"menu choice (older save)");log(line);
  return host_start_command(sessionOptions,difficulty,map);
@@ -615,7 +619,7 @@ void wardrobe_frame(){
 const StoryEntry* story_entry(const char* map){if(!map)return nullptr;for(const auto& s:StoryEntries)if(!_stricmp(map,s.file))return &s;return nullptr;}
 std::string story_entry_command(const StoryEntry& s,std::string& notice){
  extrasUnlocked=engine[57]&&eng<float(__cdecl*)(const char*)>(57)("sc_extras")!=0.f;extrasLogged=false;   // v0.7: Unlock extras (this game only)
- if(s.slot)return menu_host_command(10+s.slot,notice);   // saved players, collision and difficulty win
+ if(s.slot)return menu_host_command(10+s.slot,notice);   // saved players and difficulty win; collision is the window's
  reset();checkpointWorldStarted=false;checkpointPrepared=false;sessionOptions=SessionOptions{};sessionOptions.have=true;
  const int slots=globals?load<int>(globals,0x90):2;sessionOptions.maxPlayers=slots<2?2:slots>4?4:slots;
  sessionOptions.collision=engine[57]&&eng<float(__cdecl*)(const char*)>(57)("sc_collision")==0.f?0:1;
@@ -655,7 +659,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.12.1 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.12.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}

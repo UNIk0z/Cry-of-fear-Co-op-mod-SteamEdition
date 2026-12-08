@@ -526,13 +526,13 @@ def install_package(game, catalog, verify_only=False, progress=None):
         if extra.get('mutable') and target == 'sc_setup.scr':
             # v0.9: an older one without the revive options is replaced once, like v0.7's Unlock extras (v0.10.3: the door wait).
             text = read(path).decode('latin-1') if present else ''
-            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text and 'sc_friends' in text
+            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text and 'sc_friends' in text and 'Steam friends can join' in text
             setup_replace = present and not keep
             # v0.10.10: the window writes its copy in the game's root folder and reads that one first; an outdated
             # root copy hid every option added since. It gets the same file, the old one kept as .storycoop-old.
             root_setup = find(os.path.dirname(os.path.normpath(game)), 'sc_setup.scr')
             root_text = read(root_setup).decode('latin-1') if os.path.isfile(root_setup) else None
-            root_stale = root_text is not None and not all(o in root_text for o in ('sc_extras', 'sv_coopcprtime', 'sc_hunted', 'sc_doorwait', 'sc_loseitems', 'sc_downpour', 'sc_noteleports', 'sc_limp', 'sc_friends'))
+            root_stale = root_text is not None and not all(o in root_text for o in ('sc_extras', 'sv_coopcprtime', 'sc_hunted', 'sc_doorwait', 'sc_loseitems', 'sc_downpour', 'sc_noteleports', 'sc_limp', 'sc_friends', 'Steam friends can join'))
             if keep:
                 prepared.append(dict(path=path, exists=True))
                 if root_stale:

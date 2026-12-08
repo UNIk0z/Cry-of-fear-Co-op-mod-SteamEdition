@@ -373,6 +373,18 @@ int main(int argc,char** argv){
   playerBank.clear();{SavedPlayer h;h.identity="auto:host";playerBank.push_back(h);SavedPlayer gst;gst.identity="auto:guest";gst.health=21;playerBank.push_back(gst);}
   logged.clear();it=checkpoint_record_for(&edicts[2],player_identity(&edicts[2]));assert(it!=playerBank.end()&&it->health==21&&it->identity=="STEAM_0:1:42"&&logged_line({"the save's one guest record"}));
   assert(checkpoint_record_for(&edicts[1],player_identity(&edicts[1]))==playerBank.end());   // the host's own record goes by the owner (role)
+  // v0.12.1 (Katz 2026-12-08: "the host had save file and after the update it didnt give me back my inventory"): the
+  // guest's userinfo is full ("Info string length exceeded" for both setinfo), so neither "_sc" nor "_sid" reaches the
+  // host, and on sv_lan 1 the engine gives no Steam ID. The save also holds a third player, so no role match either.
+  // His game's sc_mdl answer carries both IDs (words 7 and 8): his record is found by his Steam ID.
+  authIds.clear();installIds.clear();reportedIds={{&edicts[1],"76561197960265742"}};oldSave();{SavedPlayer third;third.identity="STEAM_0:0:99";third.health=12;playerBank.push_back(third);}
+  assert(player_identity(&edicts[2])!="STEAM_0:1:42"&&checkpoint_record_for(&edicts[2],player_identity(&edicts[2]))==playerBank.end());
+  ids_reported(&edicts[2],"bbbbbbbbbbbb","76561197960265813");assert(both("STEAM_0:0:7","STEAM_0:1:42"));
+  it=checkpoint_record_for(&edicts[2],player_identity(&edicts[2]));assert(it!=playerBank.end()&&it->health==55);
+  ids_reported(&edicts[2],"-","-");assert(both("STEAM_0:0:7","STEAM_0:1:42"));   // an empty answer keeps what he reported
+  installIds={{&edicts[2],"cccccccccccc"}};reportedIds[&edicts[2]]="76561197960265813";assert(install_identity(&edicts[2])=="id:cccccccccccc");   // his userinfo wins when it has them
+  commandIds.clear();ids_reported(&edicts[2],"BAD!","7656119796026581x");installIds.clear();reportedIds.erase(&edicts[2]);assert(install_identity(&edicts[2]).empty()&&reported_steam(&edicts[2]).empty());   // bad values: nothing
+  commandIds.clear();
   authIds.clear();installIds.clear();reportedIds.clear();playerBank.clear();loadedCheckpoint={};}
  // v0.3 audit: the main menu map ends the game; a Continue prepared for the next map survives.
  {carryBank["auto:host"]=SavedPlayer{};mapStates["s4_apartment1"]=MapState{};checkpointRestoreFailed=true;gameOverMap="s4_start_e0";

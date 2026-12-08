@@ -122,6 +122,9 @@ int main(int argc,char** argv_){
  // --- Each player's colour and black-and-white choice from sc_mdl (older games send neither).
  argv={"sc_mdl","simon","auto","1","3","1"};assert(model_report_command(p2,"sc_mdl")&&playerPrefs[2].colour==3&&playerPrefs[2].noir);
  argv={"sc_mdl","simon","auto"};assert(model_report_command(p2,"sc_mdl")&&playerPrefs[2].colour==3);
+ // v0.12.1: words 7 and 8, the game's install ID and Steam ID, kept for a full userinfo (checkpoint-runtime.hpp).
+ argv={"sc_mdl","simon","auto","1","3","1","0","bbbbbbbbbbbb","76561197960265813"};assert(model_report_command(p2,"sc_mdl")&&command_ids(p2)&&command_ids(p2)->install=="bbbbbbbbbbbb"&&command_ids(p2)->steam=="STEAM_0:1:42");
+ commandIds.clear();
  assert((player_colour(2)==std::array<unsigned char,3>{235,220,50})&&(player_colour(1)==std::array<unsigned char,3>{230,40,40})&&(player_colour(4)==std::array<unsigned char,3>{235,220,50}));
 
  // --- #19 No saves: the co-op save is refused. No respawn: the native waits are pushed ahead.

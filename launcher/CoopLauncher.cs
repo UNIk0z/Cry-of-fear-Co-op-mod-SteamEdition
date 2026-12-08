@@ -147,7 +147,7 @@ namespace CofCoop
 
             int y = S(150), step = S(34), x = S(30);
             runLine = AddLine("RUN CO-OP MOD", "Starts Cry of Fear with the co-op main menu. Host or join from the game's menu.", x, ref y, step, true);
-            updateLine = AddLine("CHECK FOR UPDATES", "Asks GitHub if a newer version is out. Nothing is changed.", x, ref y, step, false);
+            updateLine = AddLine("CHECK FOR UPDATES", "Asks GitHub for a newer version and installs it if there is one. Saves stay.", x, ref y, step, false);
             installLine = AddLine("INSTALL", "Installs this version into the game. Your saves stay. Close the game first.", x, ref y, step, true);
             uninstallLine = AddLine("UNINSTALL", "Removes the co-op mod. Saves and your playermodels folder stay.", x, ref y, step, true);
             settingsLine = AddLine("SETTINGS", "Field of view, head bob and the co-op keys (unstuck, HUD off, spray).", x, ref y, step, false);
@@ -700,18 +700,28 @@ namespace CofCoop
             return client;
         }
 
+        // v0.12.2 (Katz: "whenever the launcher opens it auto checks for an update ... the update button itself must be
+        // clicked once"): the launcher checks when it opens. A newer version: it asks once and updates on Yes; on No the
+        // button reads UPDATE TO <version> and one click updates. The button with nothing found yet checks and, when a
+        // newer version is out, updates in the same click. No answer from GitHub: "No connection to the internet".
+        // On the newest version the check at start says nothing.
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!busy && working == null) CheckForUpdates(true);
+        }
+
         void UpdateClicked()
         {
             if (busy || working != null) return;
-            if (newerAsset != null) InstallUpdate(); else CheckForUpdates();
+            if (newerAsset != null) InstallUpdate(); else CheckForUpdates(false);
         }
 
-        async void CheckForUpdates()
+        async void CheckForUpdates(bool atStart)
         {
             busy = true; UpdateEnabled();
-            ShowProgress(0, false);
-            Say("Checking GitHub for a newer version...");
-            bool ok = false;
+            if (!atStart) { ShowProgress(0, false); Say("Checking GitHub for a newer version..."); }
+            bool ok = false, install = false;
             try
             {
                 int[] mine = VersionParts(version);
@@ -724,9 +734,9 @@ namespace CofCoop
                 Dictionary<string, object> release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
                 string latest = Str(Get(release, "tag_name"));
                 int[] theirs = VersionParts(latest);
-                if (mine == null || theirs == null) { Say("Could not check for updates: unexpected version names. Nothing was changed."); return; }
+                if (mine == null || theirs == null) { if (!atStart) Say("Could not check for updates: unexpected version names. Nothing was changed."); return; }
                 ok = true;
-                if (CompareVersions(theirs, mine) <= 0) { Say("You have the newest version (" + version + ")."); return; }
+                if (CompareVersions(theirs, mine) <= 0) { if (!atStart) Say("You have the newest version (" + version + ")."); return; }
                 releasePage = Str(Get(release, "html_url"));
                 newerAsset = null; newerTag = latest;
                 IEnumerable assets = Get(release, "assets") as IEnumerable;
@@ -738,17 +748,23 @@ namespace CofCoop
                         // v0.8 (Katz: the update took the Linux ZIP): never the Linux package.
                         if (Str(Get(asset, "name")).EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && Str(Get(asset, "name")).IndexOf("linux", StringComparison.OrdinalIgnoreCase) < 0 && Str(Get(asset, "browser_download_url")).StartsWith(DownloadPrefix, StringComparison.Ordinal)) { newerAsset = asset; break; }
                     }
-                if (newerAsset == null) { Say("A newer version is out: " + latest + ". Opening its release page..."); OpenPage(releasePage); return; }
+                if (newerAsset == null)
+                {
+                    Say("A newer version is out: " + latest + ".");
+                    if (!atStart || MessageBox.Show(this, latest + " is out (you have " + version + "). Open its download page?", "Cry of Fear Co-op", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) OpenPage(releasePage);
+                    return;
+                }
                 updateLine.Text = "UPDATE TO " + latest;
                 updateLine.Hint = "Downloads " + latest + ", unpacks it next to this folder and installs it. Saves stay.";
                 Say("A newer version is out: " + latest + " (you have " + version + "). Click UPDATE TO " + latest + ".");
+                install = !atStart || MessageBox.Show(this, latest + " is out (you have " + version + ").\n\nUpdate now? It downloads the new version, unpacks it next to this folder and installs it. Your saves stay.", "Cry of Fear Co-op", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Exception inner = ex.InnerException ?? ex;
-                Say("Could not check for updates (" + inner.Message.TrimEnd('.') + "). Check your internet and try later. Nothing was changed.");
+                Say("No connection to the internet: could not check for updates.");
             }
-            finally { busy = false; EndProgress(ok); UpdateEnabled(); }
+            finally { busy = false; if (!atStart) EndProgress(ok); UpdateEnabled(); }
+            if (install) InstallUpdate();
         }
 
         async void InstallUpdate()

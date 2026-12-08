@@ -149,7 +149,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.12.1 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.12.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.
@@ -209,6 +209,10 @@ int main(int argc,char** argv_){
   store(globals,0x90,1);story_entry_redirect();assert(sessionOptions.maxPlayers==2);   // a 1-slot window still makes a co-op server
   // A save entry loads that slot with its own saved settings.
   store(globals,0x90,2);store(globals,0x0c,13);story_entry_redirect();assert(checkpointPrepared&&checkpointSlot==1&&serverCommands.back().find("map s4_start2\n")!=std::string::npos);
+  // v0.12.1 (Katz 2026-12-08: "unticking collisions doesnt do nothing"): a loaded save takes Player collision from the
+  // window as it is now, not from the save (the players stay the save's).
+  for(const float box:{0.f,1.f}){collisionCvarValue=box;story_entry_redirect();assert(sessionOptions.have&&sessionOptions.collision==static_cast<int>(box));}
+  {std::string unused;collisionCvarValue=0.f;assert(!menu_host_command(1,unused).empty()&&sessionOptions.collision==0);collisionCvarValue=1.f;}
   store(globals,0x0c,1);serverCommands.clear();story_entry_redirect();assert(serverCommands.empty());   // any other map: nothing
   // Collision off: the others are not solid during one player's move, and back after.
   sessionOptions.have=true;sessionOptions.collision=0;store(ev(&entities[1]),0x10c,3);store(ev(&entities[2]),0x10c,3);collision_pre(&entities[1]);assert(load<int>(ev(&entities[2]),0x10c)==0&&load<int>(ev(&entities[1]),0x10c)==3);

@@ -43,7 +43,7 @@ DESCRIPTION SERVER_OPTIONS
 
 	"sc_friends"
 	{
-		"Steam friends join from the Join page (IP joins work too)"
+		"Steam friends can join"
 		{ BOOL }
 		{ "1" }
 	}
@@ -57,35 +57,35 @@ DESCRIPTION SERVER_OPTIONS
 
 	"sc_collision"
 	{
-		"Player collision (off: walk through each other)"
+		"Player collision"
 		{ BOOL }
 		{ "1" }
 	}
 
 	"sc_doorwait"
 	{
-		"Doors that change the map wait for everyone"
+		"Level doors wait for all"
 		{ BOOL }
 		{ "1" }
 	}
 
 	"sc_extras"
 	{
-		"Unlock extras (Chapter 1 secret room)"
+		"Unlock extras"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sv_coopcprtime"
 	{
-		"Revive time (seconds)"
+		"Revive time (s)"
 		{ NUMBER 1.000000 30.000000 }
 		{ "5.000000" }
 	}
 
 	"sv_auto_respawn_time"
 	{
-		"Auto respawn while down (seconds)"
+		"Auto respawn (s)"
 		{ NUMBER 10.000000 999.000000 }
 		{ "384.000000" }
 	}
@@ -99,21 +99,21 @@ DESCRIPTION SERVER_OPTIONS
 
 	"sc_outline"
 	{
-		"Outline far teammates"
+		"Outline teammates"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sc_scale"
 	{
-		"Harder with more players (monster health)"
+		"Scale monsters"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sc_hunted"
 	{
-		"Hunted: Book Simon stalks you (experimental)"
+		"Hunted (experimental)"
 		{ BOOL }
 		{ "0" }
 	}
@@ -127,49 +127,49 @@ DESCRIPTION SERVER_OPTIONS
 
 	"sc_norespawn"
 	{
-		"Hardcore: no respawn while down (revive only)"
+		"Hardcore: revive only"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sc_loseitems"
 	{
-		"Respawn takes your items (60 s wait)"
+		"Respawn loses items"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sc_noteleports"
 	{
-		"No teleports: stay where you are after scenes"
+		"No teleports"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sc_downpour"
 	{
-		"DownPour: storm, haunting, meaner monsters (from the next map)"
+		"DownPour"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sc_limp"
 	{
-		"Limp when low on health (under 25)"
+		"Limp at low health"
 		{ BOOL }
 		{ "0" }
 	}
 
 	"sv_morphinetriptime"
 	{
-		"Morphine trip time (seconds)"
+		"Morphine time (s)"
 		{ NUMBER 5.000000 120.000000 }
 		{ "35.000000" }
 	}
 
 	"sv_disablehints"
 	{
-		"No hint pop-ups (objective, key prompt)"
+		"No hint pop-ups"
 		{ BOOL }
 		{ "0" }
 	}

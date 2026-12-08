@@ -14,6 +14,7 @@ struct FakeNet {
  std::set<std::pair<std::uint64_t,std::uint64_t>> friends;
  std::map<std::uint64_t,FakeLobby> lobbies;std::uint64_t nextLobby=900;
  std::map<std::string,std::uint64_t> games;   // who plays in which lobby (friends_in_game)
+ std::map<std::uint64_t,std::pair<std::uint32_t,std::uint16_t>> servers;   // the game server Steam shows for a player (v0.12.1)
  bool befriend(std::uint64_t a,std::uint64_t b){friends.insert({a,b});friends.insert({b,a});return true;}
 };
 struct FakeSteam : steamrelay::RelaySteam {
@@ -23,11 +24,12 @@ struct FakeSteam : steamrelay::RelaySteam {
  bool send(std::uint64_t to,const void* d,int n,bool,int ch) override {steamrelay::Message m;m.from=id;m.data.assign(static_cast<const char*>(d),static_cast<const char*>(d)+n);net.queues[ch][to].push_back(m);++sent;return true;}
  void receive(int ch,std::vector<steamrelay::Message>& out) override {auto& q=net.queues[ch][id];while(!q.empty()){out.push_back(q.front());q.pop_front();}}
  void accept(std::uint64_t) override {}
+ std::string status;std::string link_status(std::uint64_t) override {return status;}
  void close(std::uint64_t peer) override {for(auto& q:net.queues){auto& d=q[peer];d.erase(std::remove_if(d.begin(),d.end(),[&](const steamrelay::Message& m){return m.from==id;}),d.end());}}
  bool is_friend(std::uint64_t other) override {return net.friends.count({id,other})>0;}
  std::string name(std::uint64_t other) override {return "player"+std::to_string(other);}
  int scans=0;std::set<std::uint64_t> asked,known;
- std::vector<steamrelay::FriendGame> friends_in_game() override {++scans;std::vector<steamrelay::FriendGame> out;for(auto& [lobbyId,l]:net.lobbies)if(is_friend(l.owner))out.push_back({l.owner,lobbyId});return out;}
+ std::vector<steamrelay::FriendGame> friends_in_game() override {++scans;std::vector<steamrelay::FriendGame> out;for(auto& [lobbyId,l]:net.lobbies)if(is_friend(l.owner)){steamrelay::FriendGame g{l.owner,lobbyId};auto sv=net.servers.find(l.owner);if(sv!=net.servers.end()){g.ip=sv->second.first;g.port=sv->second.second;}out.push_back(g);}return out;}
  std::uint64_t create_lobby(int) override {const auto c=nextCall++;calls[c]={1,0};return c;}
  std::uint64_t join_lobby(std::uint64_t lobby) override {const auto c=nextCall++;calls[c]={2,lobby};return c;}
  int created(std::uint64_t call,std::uint64_t& lobby) override {auto& c=calls.at(call);if(c.first!=1)return -1;lobby=net.nextLobby++;net.lobbies[lobby].owner=id;net.lobbies[lobby].members={id};c.first=0;return 1;}
@@ -65,9 +67,16 @@ int main(int argc,char** argv){
  // The friend's list shows him; the stranger's does not (not a friend).
  buddy.listing(true,"v0.12.0");stranger.listing(true,"v0.12.0");run({&buddy,&stranger},1);assert(buddy.rows().empty());run({&buddy,&stranger},6);
  assert(buddy.rows().size()==1&&buddy.rows()[0].name=="player1"&&buddy.rows()[0].map=="s4_park_e0"&&buddy.rows()[0].players==1&&buddy.rows()[0].sameVersion&&!buddy.rows()[0].full&&stranger.rows().empty());
- // Join: lobby, link, ready; the friend's game gets a local port.
- buddy.join(host.lobby(),"v0.12.0");const int scansBefore=fs.scans;run({&host,&buddy},12);assert(fs.scans==scansBefore);
- assert(buddy.join_state()==steamrelay::JoinState::Ready&&buddy.local_port()>=steamrelay::FriendPortBase&&host.friends_linked()==1&&logged(host,"a friend linked"));
+ // v0.12.1 (Katz: "the server browser should join with steam"): the server browser and Steam's Join Game connect to the
+ // address Steam shows for a friend's game. That address finds the friend's lobby; another port, a stranger's game, a
+ // lobby of another co-op version or a friend without a lobby does not (those connect by IP as before).
+ net.servers[1]={0x5DB8D822u,std::uint16_t(27015)};net.servers[3]={0x01020304u,std::uint16_t(27015)};
+ assert(buddy.game_at(0x5DB8D822u,27015,"v0.12.0")==host.lobby()&&buddy.game_at(0x5DB8D822u,27016,"v0.12.0")==0&&buddy.game_at(0x01020304u,27015,"v0.12.0")==0);
+ assert(buddy.game_at(0x5DB8D822u,27015,"v0.11.0")==0&&stranger.game_at(0x5DB8D822u,27015,"v0.12.0")==0&&buddy.game_at(0,0,"v0.12.0")==0);
+ // Join: lobby, link, ready. The friend's game gets its local port at once (v0.12.1: the connect from the server
+ // browser goes there right away; the game retries its first packets until the link is up).
+ buddy.join(host.lobby(),"v0.12.0");const unsigned short early=buddy.local_port();assert(early>=steamrelay::FriendPortBase);const int scansBefore=fs.scans;run({&host,&buddy},12);assert(fs.scans==scansBefore);
+ assert(buddy.join_state()==steamrelay::JoinState::Ready&&buddy.local_port()==early&&host.friends_linked()==1&&logged(host,"a friend linked"));
  // The friend's game talks to the host's server and back, unchanged.
  SOCKET game=steamrelay::udp_local(0);send_to(game,buddy.local_port(),"\xff\xff\xff\xffgetchallenge steam\n");run({&host,&buddy},4,10);
  std::vector<std::string> atServer;sockaddr_in client{};assert(drain(server,atServer,&client)==1&&atServer[0]=="\xff\xff\xff\xffgetchallenge steam\n"&&client.sin_addr.s_addr==htonl(INADDR_LOOPBACK));
@@ -100,6 +109,12 @@ int main(int argc,char** argv){
   other.start_host(serverPort,2,"v0.12.0");run({&other},2);assert(other.lobby()&&other.lobby()!=first&&!net.lobbies.count(first));}
  other.stop_host();
  host.stop_host();run({&buddy},2);assert(buddy.join_state()==steamrelay::JoinState::Lost&&buddy.join_problem()=="The host stopped hosting."&&net.lobbies.empty());
+ // v0.12.1 (Katz 2026-12-08, "stuck on joining": in the host's lobby, then 30 s of silence): when the host's game never
+ // answers, the friend's log says what Steam knows of the link (numbers only).
+ fs.status="relay network 100, session 2, end reason 0, last send error none";host.start_host(serverPort,4,"v0.12.0");run({&host},3);
+ buddy.join(host.lobby(),"v0.12.0");run({&buddy},4);assert(buddy.join_state()==steamrelay::JoinState::Linking);
+ run({&buddy},2,16000);assert(buddy.join_state()==steamrelay::JoinState::Lost&&logged(buddy,"RELAY link status: relay network 100, session 2, end reason 0, last send error none"));
+ host.stop_host();run({&host,&buddy},2);for(auto& q:net.queues)q.clear();
  // Nothing a relay logs names a player or an ID.
  for(const auto* r:{&host,&buddy,&stranger,&other})for(const auto& l:r->lines)assert(l.find("player")==std::string::npos||l.find("player in the lobby")!=std::string::npos);
  closesocket(game);closesocket(server);WSACleanup();
@@ -116,7 +131,14 @@ int main(int argc,char** argv){
   t=steamrelay::friends_page_text(rows,1,"The host has co-op v0.11.2, you have v0.12.0.","");assert(t.rfind("\nThe host has co-op\nv0.11.2, you have v0.12.0.\n   Friend0WithAVe  1/4\n> Friend1  4/4 full\n",0)==0);   // a note in place of the heading
   t=steamrelay::friends_page_text(rows,1,"","Friend1");assert(t=="\nJoining Friend1 through\nSteam...\n\nNext: stop and go back\n");
   for(const auto& page:{steamrelay::friends_page_text(rows,2,"That game is full.",""),steamrelay::friends_page_text({},0,"",""),steamrelay::friends_page_text(rows,0,"",rows[0].name)}){
-   std::size_t lines=0,from=0;while(from<page.size()){const auto end=page.find('\n',from);assert(end!=std::string::npos&&end-from<=28);++lines;from=end+1;}assert(lines<=10);}}
+   std::size_t lines=0,from=0;while(from<page.size()){const auto end=page.find('\n',from);assert(end!=std::string::npos&&end-from<=28);++lines;from=end+1;}assert(lines<=10);}
+  // v0.12.1 (Katz's crash, 2026-12-08: vgui.dll+0x20CBC with a friend hosting): the game's panel font crashes on a byte
+  // above 127, and Steam names are UTF-8 (here a tag character and a right-to-left isolate). The page is plain ASCII.
+  std::vector<HostRow> named(2,rows[0]);named[0].name="\xF3\xA0\x81\xB3" "Bob\xE2\x81\xA7";named[1].name="\xE5\xA4\xA7\xE5\x90\x8D";named[1].sameVersion=false;named[1].version="v0.1\xC3\xA9";
+  const auto page=steamrelay::friends_page_text(named,0,"","");assert(page.find("> Bob  1/4\n")!=std::string::npos&&page.find("   Steam friend  1/4 v0.1\n")!=std::string::npos);
+  for(const auto& p:{page,steamrelay::friends_page_text(named,1,"The host has co-op v\xC3\xA9.",""),steamrelay::friends_page_text(named,0,"",named[0].name),steamrelay::friends_page_text(named,0,"",named[1].name)})
+   for(const unsigned char c:p)assert(c=='\n'||(c>=0x20&&c<0x7f));
+  assert(steamrelay::friends_page_text(named,0,"",named[1].name).find("Joining Steam friend")!=std::string::npos);}
  std::puts("PASS relay fixture: friends-only lobby with the Join list data, friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines). No Steam or game.");
  return 0;
 }

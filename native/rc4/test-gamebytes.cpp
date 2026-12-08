@@ -76,6 +76,22 @@ int main(int argc,char** argv){
   assert(std::equal(refusal.begin(),refusal.end(),lan.begin()+(0x01DD9906-SprayHwBase)));
   apply("engine_lan_patches",engine_lan_patches(),lan,true);assert(std::equal(lan.begin(),lan.end(),hardware.begin()));}
  std::puts("PASS engine LAN check: with sv_lan 1 every address may join; sv_lan 0 unchanged");
+ // v0.12.1 (Katz: "the server browser should join with steam"): relay-runtime.hpp relay_connect_hook swaps the handler
+ // of the engine's "connect" command in its command list (head ConnectCommandList; nodes {next, name, function}) and
+ // reads the address the way the handler does (Cmd_Args, the engine's pfnCmd_Args, slot 82).
+ {const auto at=[&](std::uint32_t va,const std::vector<unsigned char>& want){return std::equal(want.begin(),want.end(),hardware.begin()+(va-SprayHwBase));};
+  assert(at(ConnectCommandName,{'c','o','n','n','e','c','t',0}));
+  const std::vector<unsigned char> registration{0x68,0xdd,0x1c,0xd3,0x01,0x68,0x50,0xe4,0xea,0x01,0xe8};   // push handler; push "connect"; call Cmd_AddCommand
+  assert(ConnectCommandHandler==0x01D31CDD&&ConnectCommandName==0x01EAE450&&at(0x01D3422D,registration));
+  assert(at(0x01D44F44,{0xa1,0x90,0xb2,0x06,0x02})&&ConnectCommandList==0x0206B290);   // Cmd_AddCommand walks the list from its head
+  assert(at(0x01D44F51,{0x8b,0x11})&&at(0x01D44F5F,{0x8b,0x48,0x04})&&at(0x01D44FB9,{0x89,0x51,0x08}));   // next +0, name +4, function +8
+  assert(at(0x01D31D36,{0xe8,0xf1,0x2f,0x01,0x00}));                                                          // the handler: Cmd_Args (01D44D2C)
+  assert(load<std::uint32_t>(hardware.data(),0x01ECEE60-SprayHwBase)==0x01D44D2C&&load<std::uint32_t>(hardware.data(),0x01ECEE64-SprayHwBase)==0x01D44CFE);}   // engine table: Cmd_Args, then Cmd_Argv
+ {std::uint32_t ip=0;std::uint16_t port=0;
+  assert(connect_address("203.0.113.34:27016",ip,port)&&ip==0xCB007122u&&port==27016);
+  assert(connect_address(" \"10.0.0.2\" ",ip,port)&&ip==0x0A000002u&&port==27015);
+  for(const char* bad:{"host.example:27015","1.2.3","1.2.3.4.5","256.1.1.1","1.2.3.4:","1.2.3.4:70000","1..3.4","","1.2.3.4x"})assert(!connect_address(bad,ip,port));}
+ std::puts("PASS engine connect command: handler, name and list layout as the connect hook expects");
  const std::vector<unsigned char> passGuard{0x83,0x3d,0x48,0x6b,0x55,0x10,0};
  assert(std::equal(passGuard.begin(),passGuard.end(),shipped.begin()+0x93cf0));
  // Independent retail API initializer: nested callback parameters are not table fields.

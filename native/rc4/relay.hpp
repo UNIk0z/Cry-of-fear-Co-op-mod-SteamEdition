@@ -31,7 +31,7 @@
 namespace steamrelay {
 
 struct Message {std::uint64_t from=0;std::vector<char> data;};
-struct FriendGame {std::uint64_t id=0,lobby=0;};
+struct FriendGame {std::uint64_t id=0,lobby=0;std::uint32_t ip=0;std::uint16_t port=0;};   // ip/port: the game server Steam shows (host order)
 // The Steam side. Call results: 0 still pending, 1 done, -1 failed.
 struct RelaySteam {
  virtual ~RelaySteam()=default;
@@ -53,6 +53,8 @@ struct RelaySteam {
  virtual void request_lobby(std::uint64_t lobby)=0;
  virtual std::vector<std::uint64_t> lobby_members(std::uint64_t lobby)=0;
  virtual std::uint64_t lobby_owner(std::uint64_t lobby)=0;
+ // v0.12.1: what Steam knows of the link to a player, numbers only (relay-runtime.hpp); written when the link times out.
+ virtual std::string link_status(std::uint64_t){return {};}
 };
 
 constexpr int MaxGamePacket=8192,MaxPacketsPerSecond=3000;
@@ -62,6 +64,14 @@ constexpr const char* Proto="SCR1";
 
 // One row of the friends' Join list.
 struct HostRow {std::uint64_t lobby=0,host=0;std::string name,map,version;int players=0,maxPlayers=0;bool full=false,sameVersion=false;};
+// v0.12.1 (Katz's crash 2026-12-08, vgui.dll+0x20CBC as soon as a friend hosted): Steam names are UTF-8, and the game's
+// panel font (VGUI1) crashes on any byte above 127. What the page and the console list show is printable ASCII only;
+// a name with nothing left is "Steam friend".
+inline std::string friends_ascii(const std::string& s,bool lines=false){std::string o;for(const unsigned char c:s)if((c>=0x20&&c<0x7f)||(lines&&c=='\n'))o+=static_cast<char>(c);return o;}
+inline std::string friends_name(const std::string& s){
+ const std::string n=friends_ascii(s);const auto a=n.find_first_not_of(' ');if(a==std::string::npos)return "Steam friend";
+ return n.substr(a,n.find_last_not_of(' ')-a+1);
+}
 enum class JoinState {Off,Entering,Linking,Ready,Refused,Lost};
 
 struct Flood {std::uint64_t second=0;int count=0;bool allow(std::uint64_t now){const auto s=now/1000;if(s!=second){second=s;count=0;}return ++count<=MaxPacketsPerSecond;}};
@@ -131,6 +141,10 @@ public:
  void join(std::uint64_t lobby,const std::string& version){
   stop_host();stop_join();listing_=false;version_=version;joinLobby_=lobby;joinCall_=steam_.join_lobby(lobby);
   if(!joinCall_){end_join(JoinState::Refused,"Steam would not join the lobby.","RELAY join refused: Steam would not join the lobby");return;}
+  // v0.12.1: the local port opens at once, so a connect from the server browser can go to it right away (the game
+  // repeats its first packets until the link is up; before that they go nowhere).
+  for(unsigned short i=0;i<20&&local_==INVALID_SOCKET;++i){local_=udp_local(static_cast<unsigned short>(FriendPortBase+i));if(local_!=INVALID_SOCKET)localPort_=static_cast<unsigned short>(FriendPortBase+i);}
+  if(local_==INVALID_SOCKET){end_join(JoinState::Refused,"No free local port near 27115.","RELAY no free local port near 27115");return;}
   state_=JoinState::Entering;why_.clear();say("RELAY joining a friend's lobby");
  }
  void stop_join(){
@@ -143,6 +157,16 @@ public:
  // ---- the friends' Join list ----
  void listing(bool on,const std::string& version){if(on&&!listing_){nextScan_=0;quickScans_=4;}listing_=on;version_=version;}
  const std::vector<HostRow>& rows() const {return rows_;}
+ // v0.12.1 (Katz: "the server browser should join with steam"): the lobby of the Steam friend whose game Steam shows at
+ // this address (the one the server browser and Steam's Join Game connect to), 0 if none. A lobby whose data says it is
+ // not a co-op game or has another version is not used: that address is joined by IP as before.
+ std::uint64_t game_at(std::uint32_t ip,std::uint16_t port,const std::string& version){
+  if(!ip||!port)return 0;
+  for(const auto& f:steam_.friends_in_game()){if(!f.lobby||f.ip!=ip||f.port!=port)continue;steam_.request_lobby(f.lobby);
+   const auto sc=steam_.lobby_data(f.lobby,"sc"),v=steam_.lobby_data(f.lobby,"version");
+   if((!sc.empty()&&sc!="1")||(!v.empty()&&v!=version))return 0;return f.lobby;}
+  return 0;
+ }
 
  void step(std::uint64_t now){
   now_=now;messages_.clear();steam_.receive(1,messages_);for(auto& m:messages_)control(m);
@@ -178,7 +202,7 @@ private:
     if(word!="hello")return;
     if(!members_.count(m.from))return;   // not in the lobby (yet: the member list is read every 0.5 s; the friend says hello again)
     if(!steam_.is_friend(m.from)){if(refusedLogged_.insert(m.from).second)say("RELAY refused a player in the lobby who is not a Steam friend");return;}
-    if(arg!=version_){send_control(m.from,"version "+version_);say("RELAY refused a friend with another co-op version ("+arg.substr(0,20)+")");return;}
+    if(arg!=version_){send_control(m.from,"version "+version_);say("RELAY refused a friend with another co-op version ("+friends_ascii(arg).substr(0,20)+")");return;}
     if(static_cast<int>(peers_.size())>=maxPlayers_-1){send_control(m.from,"full");return;}
     Peer p;p.sock=udp_local(0);if(p.sock==INVALID_SOCKET){say("RELAY could not open a local port for a friend");return;}
     sockaddr_in server{};server.sin_family=AF_INET;server.sin_addr.s_addr=htonl(INADDR_LOOPBACK);server.sin_port=htons(gamePort_);
@@ -192,7 +216,7 @@ private:
   if(state_==JoinState::Off||!host_||m.from!=host_)return;
   hostHeard_=now_;
   if(word=="ok"&&state_==JoinState::Linking){state_=JoinState::Ready;say("RELAY linked to the host; connecting the game");}
-  else if(word=="version")end_join(JoinState::Refused,"The host has co-op "+arg.substr(0,20)+", you have "+version_+".","RELAY the host runs another co-op version");
+  else if(word=="version")end_join(JoinState::Refused,"The host has co-op "+friends_ascii(arg).substr(0,20)+", you have "+version_+".","RELAY the host runs another co-op version");
   else if(word=="full")end_join(JoinState::Refused,"The host's game is full.","RELAY the host's game is full");
   else if(word=="bye")end_join(JoinState::Lost,"The host stopped hosting.","RELAY the host stopped hosting");
  }
@@ -223,7 +247,7 @@ private:
    auto& p=it->second;const auto id=it->first;++it;
    for(int n=0;n<256;++n){const int got=recv(p.sock,buffer_,MaxGamePacket+1,0);if(got<=0)break;if(got<=MaxGamePacket)steam_.send(id,buffer_,got,false,0);}
    if(now_>=p.pinged+KeepaliveMs){p.pinged=now_;send_control(id,"ping");}
-   if(now_>p.heard+PeerTimeoutMs)drop_peer(id,"timed out");
+   if(now_>p.heard+PeerTimeoutMs){const auto status=steam_.link_status(id);drop_peer(id,"timed out");if(!status.empty())say("RELAY link status: "+status);}
   }
  }
  void join_step(){
@@ -231,8 +255,6 @@ private:
    if(r<0){end_join(JoinState::Refused,"Steam could not enter the host's lobby.","RELAY could not enter the lobby");return;}
    if(r==0)return;const auto owner=steam_.lobby_owner(joinLobby_);
    if(!owner||!steam_.is_friend(owner)){end_join(JoinState::Refused,"The host is not on your Steam friends list.","RELAY the lobby's host is not a Steam friend");return;}
-   for(unsigned short i=0;i<20&&local_==INVALID_SOCKET;++i){local_=udp_local(static_cast<unsigned short>(FriendPortBase+i));if(local_!=INVALID_SOCKET)localPort_=static_cast<unsigned short>(FriendPortBase+i);}
-   if(local_==INVALID_SOCKET){end_join(JoinState::Refused,"No free local port near 27115.","RELAY no free local port near 27115");return;}
    host_=owner;
    state_=JoinState::Linking;hostHeard_=now_;nextHello_=0;say("RELAY in the host's lobby; linking through Steam");
   }
@@ -241,7 +263,7 @@ private:
   if(state_==JoinState::Ready&&now_>=nextPing_){nextPing_=now_+KeepaliveMs;send_control(host_,"ping");}
   for(int n=0;n<256;++n){sockaddr_in from{};int len=sizeof(from);const int got=recvfrom(local_,buffer_,MaxGamePacket+1,0,reinterpret_cast<sockaddr*>(&from),&len);if(got<=0)break;
    if(from.sin_addr.s_addr!=htonl(INADDR_LOOPBACK)||got>MaxGamePacket)continue;gameAddr_=from;steam_.send(host_,buffer_,got,false,0);}
-  if(now_>hostHeard_+PeerTimeoutMs)end_join(JoinState::Lost,"The host stopped answering.","RELAY the host stopped answering");
+  if(now_>hostHeard_+PeerTimeoutMs){const auto status=steam_.link_status(host_);end_join(JoinState::Lost,"The host stopped answering.","RELAY the host stopped answering");if(!status.empty())say("RELAY link status: "+status);}
  }
  // A friend's lobby data arrives a moment after request_lobby (Steam downloads it): while some is missing, the first
  // few scans come 0.5 s apart instead of 3 s, so the list fills at once. A lobby that is not ours never gets an "sc".
@@ -249,9 +271,9 @@ private:
  void scan(){
   std::vector<HostRow> rows;bool missing=false;
   for(const auto& f:steam_.friends_in_game()){if(!f.lobby)continue;steam_.request_lobby(f.lobby);const auto sc=steam_.lobby_data(f.lobby,"sc");missing=missing||sc.empty();if(sc!="1")continue;
-   HostRow r;r.lobby=f.lobby;r.host=f.id;r.name=steam_.name(f.id);r.map=steam_.lobby_data(f.lobby,"map");r.version=steam_.lobby_data(f.lobby,"version");
+   HostRow r;r.lobby=f.lobby;r.host=f.id;r.name=friends_name(steam_.name(f.id));r.map=friends_ascii(steam_.lobby_data(f.lobby,"map"));r.version=steam_.lobby_data(f.lobby,"version");
    r.players=std::atoi(steam_.lobby_data(f.lobby,"players").c_str());r.maxPlayers=std::atoi(steam_.lobby_data(f.lobby,"max").c_str());
-   r.full=r.maxPlayers>0&&r.players>=r.maxPlayers;r.sameVersion=r.version==version_;rows.push_back(r);}
+   r.full=r.maxPlayers>0&&r.players>=r.maxPlayers;r.sameVersion=r.version==version_;r.version=friends_ascii(r.version);rows.push_back(r);}
   rows_=rows;if(missing&&quickScans_>0){--quickScans_;nextScan_=now_+QuickScanMs;}
  }
 };
@@ -266,15 +288,18 @@ inline std::string friends_wrap(const std::string& s,std::size_t width=26){
  for(char c:s){if(c==' '||c=='\n')put();else word+=c;}
  put();if(!line.empty())out+=line+"\n";return out;
 }
-inline std::string friends_page_text(const std::vector<HostRow>& rows,std::size_t marked,const std::string& note,const std::string& linking){
- if(!linking.empty())return "\n"+friends_wrap("Joining "+linking.substr(0,14)+" through Steam...")+"\nNext: stop and go back\n";
+inline std::string friends_page_body(const std::vector<HostRow>& rows,std::size_t marked,const std::string& note,const std::string& linking){
+ if(!linking.empty())return "\n"+friends_wrap("Joining "+friends_name(linking).substr(0,14)+" through Steam...")+"\nNext: stop and go back\n";
  if(rows.empty())return "\n"+(note.empty()?std::string():friends_wrap(note))+"No Steam friend is hosting\nco-op right now. The list\nupdates by itself.\n\nNext: join by IP address\n";
  if(marked>=rows.size())marked=rows.size()-1;
  std::string t="\n"+(note.empty()?std::string("Friends hosting co-op:\n"):friends_wrap(note));
  const std::size_t first=marked<2?0:(std::min)(marked-2,rows.size()>4?rows.size()-4:std::size_t{0});
  for(std::size_t i=first;i<rows.size()&&i<first+4;++i){const auto& r=rows[i];
-  t+=(i==marked?"> ":"   ")+r.name.substr(0,14)+"  "+std::to_string(r.players)+"/"+std::to_string(r.maxPlayers)+(r.full?" full":"")+(r.sameVersion?"":" "+r.version.substr(0,8))+"\n";}
+  t+=(i==marked?"> ":"   ")+friends_name(r.name).substr(0,14)+"  "+std::to_string(r.players)+"/"+std::to_string(r.maxPlayers)+(r.full?" full":"")+(r.sameVersion?"":" "+friends_ascii(r.version).substr(0,8))+"\n";}
  return t+"\nJoin: join the marked game\n"+(marked+1>=rows.size()?"Next: join by IP address\n":"Next: mark the next game\n");
+}
+inline std::string friends_page_text(const std::vector<HostRow>& rows,std::size_t marked,const std::string& note,const std::string& linking){
+ return friends_ascii(friends_page_body(rows,marked,note,linking),true);   // the note can carry another host's version text
 }
 
 }  // namespace steamrelay

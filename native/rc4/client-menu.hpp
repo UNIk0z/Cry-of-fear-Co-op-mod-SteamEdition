@@ -190,6 +190,7 @@ void skip_key_poll(bool gameuiActive){
  skipKeyDown=focused&&(state&0x8000)!=0;
 }
 void qol_timer();void team_line_patch();void session_join_started(const std::string& target);void session_joined_report();   // qol-runtime.hpp (v0.9)
+std::uint64_t steam_own_id();   // relay-runtime.hpp (v0.12.1: sent with sc_mdl)
 void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
  // v0.7.1: R does not depend on the pause guard. A game whose engine or GameUI build is
  // not the pinned one had no R at all, and its player's missing vote blocked everybody.
@@ -448,7 +449,11 @@ void __cdecl model_report_send(){
  const int colour=engine[57]?static_cast<int>(eng<float(__cdecl*)(const char*)>(57)("sc_color")):0;const bool noir=engine[57]&&eng<float(__cdecl*)(const char*)>(57)("sc_noir")!=0.f;
  // v0.10.5: then which parts of a hand skin this game has (session-runtime.hpp model_report_command).
  const std::string hands=hands_saved();const int parts=hands_skin_name(hands)?hands_skin_parts(hands.substr(3)):0;
- const std::string text="cmd sc_mdl "+model+" "+hands+" "+std::to_string(language<0||language>7?1:language)+" "+std::to_string(colour<0||colour>8?0:colour)+" "+(noir?"1":"0")+" "+std::to_string(parts)+"\n";if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
+ // v0.12.1: then this game's install ID and its Steam account's ID ("-" if none): the userinfo is often too full for
+ // "_sc" and "_sid", and the host keys saves by them (checkpoint-runtime.hpp ids_reported).
+ const std::string install=dir.empty()?std::string{}:install_id_local(dir);const auto steam=steam_own_id();
+ const std::string text="cmd sc_mdl "+model+" "+hands+" "+std::to_string(language<0||language>7?1:language)+" "+std::to_string(colour<0||colour>8?0:colour)+" "+(noir?"1":"0")+" "+std::to_string(parts)
+  +" "+(install.empty()?std::string("-"):install)+" "+(steam?std::to_string(steam):std::string("-"))+"\n";if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
  session_joined_report();
 }
 // --- Up to ten syringes in co-op (v0.6.1) ---------------------------------------------

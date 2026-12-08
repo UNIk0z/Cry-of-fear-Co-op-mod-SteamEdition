@@ -18,12 +18,12 @@ const sha=s=>crypto.createHash('sha256').update(s).digest('hex');
 const ascii=s=>/^[\x09\x0a\x0d\x20-\x7e]*$/.test(s);
 
 test('sc_loseitems: a host option, off by default, in the Create Server window, the server file, the installers and the READ ME',()=>{
- assert.match(read('scripts/menu/sc_setup.scr'),/"sc_loseitems"\s*\{\s*"Respawn takes your items \(60 s wait\)"\s*\{ BOOL \}\s*\{ "0" \}\s*\}/);
+ assert.match(read('scripts/menu/sc_setup.scr'),/"sc_loseitems"\s*\{\s*"Respawn loses items"\s*\{ BOOL \}\s*\{ "0" \}\s*\}/);
  assert.match(read('scripts/menu/storycoop_server.cfg'),/\n\/\/ sc_loseitems 0\r?\n/);
  assert.ok(read('native/rc4/qol2-runtime.hpp').includes('cvar_t loseitemsCvar{const_cast<char*>("sc_loseitems"),const_cast<char*>("0"),0,0.f,nullptr};'));
  assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_loseitems'"));   // a kept window file without it is replaced once (DownPour adds sc_downpour after it)
  assert.ok(read('linux/coop-linux.py').includes("and 'sc_loseitems' in text"));
- assert.ok(readMe('v0.10.9').includes('Respawn takes your items')&&linuxReadMe('v0.10.9').includes('sc_loseitems'));
+ assert.ok(readMe('v0.10.9').includes('Respawn loses items')&&linuxReadMe('v0.10.9').includes('sc_loseitems'));
  for(const f of ['scripts/menu/sc_setup.scr','scripts/menu/storycoop_server.cfg','scripts/install-story-package.ps1'])assert.ok(ascii(read(f)),f);
 });
 
