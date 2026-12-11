@@ -304,6 +304,36 @@ int main(int argc,char** argv){
   proFontMessage=keepPro;suicidePrompts.clear();drownedVictims.clear();
   for(auto who:{p1,p2}){store(priv(who),0x252c,0u);for(int k=0;k<6;++k){store(priv(who),0x2514+k*4,0u);store(priv(who),0x2200+k*4,0);}store(ev(who),8,0.f);}
   for(int i=firstSlot;i<nextEntity;++i){release(&edicts[i]);free_(&edicts[i]);edicts[i]={};}nextEntity=firstSlot;}
+ // v0.12.3 (Katz: "if i took a pistol in 1 level and then took a shotgun, the state of inventory that gets saved to the
+ // rest of the players is -1 move ... so only the pistol gets saved"). One item of the partner's that could not be read
+ // made his whole once-a-second read fail, so a save and the next level change used his record from before the
+ // shotgun. Now everything else he holds is read, and a save reads a busy partner now instead of using that record.
+ {const int firstSlot=nextEntity;auto p1=&edicts[1],p2=&edicts[2];const float t=load<float>(g.data(),0);carry_reset();store(g.data(),0x0c,2);
+  for(auto who:{p1,p2}){store(priv(who),0x252c,0u);for(int k=0;k<6;++k){store(priv(who),0x2514+k*4,0u);store(priv(who),0x2200+k*4,0);}}
+  give_weapon(p1,"weapon_glock",5);give_weapon(p2,"weapon_glock",5);carry_frame(p1);carry_frame(p2);
+  const auto id=player_identity(p2);assert(!id.empty()&&carry_settled(p2)&&carryBank.at(id).weapons.size()==1);
+  std::vector<unsigned char> odd(0x240);store(priv(p2),0x2518,reinterpret_cast<std::uint32_t>(odd.data()));   // an item the adapter does not know
+  give_weapon(p2,"weapon_shotgun",4);   // the next pickup, held now
+  const auto has=[](const SavedPlayer& s,const char* w){return std::any_of(s.weapons.begin(),s.weapons.end(),[&](const SavedWeapon& x){return x.name==w;});};
+  const auto unshotgun=[&]{auto& w=carryBank[id].weapons;w.erase(std::remove_if(w.begin(),w.end(),[](const SavedWeapon& x){return x.name=="weapon_shotgun";}),w.end());assert(w.size()==1);carryBank[id].equipped=w[0].name;};
+  logged.clear();store(g.data(),0,t+2.f);carry_frame(p2);
+  assert(has(carryBank.at(id),"weapon_shotgun")&&has(carryBank.at(id),"weapon_glock")&&carryBank.at(id).equipped=="weapon_shotgun");
+  assert(logged_line({"CARRY player=2 record read without 1 unreadable item"}));
+  // The host saves while the partner is busy (here: that item): what he holds now goes into the save, shotgun included.
+  unshotgun();   // as the record was before this fix
+  requestedRecorder=421;checkpointSlot=3;std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");logged.clear();checkpoint_save(p1);
+  Checkpoint written;bool writtenBackup=false;assert(read_checkpoint(checkpoint_directory(),3,written,writtenBackup));
+  {const auto r=std::find_if(written.players.begin(),written.players.end(),[&](const SavedPlayer& s){return s.identity==id;});
+   assert(r!=written.players.end()&&has(*r,"weapon_shotgun")&&has(*r,"weapon_glock")&&logged_line({"SAVE player 2 busy (","his inventory read now is saved"}));}
+  // The level change reads him too.
+  unshotgun();assert(carry_departing(p2)&&has(carryBank.at(id),"weapon_shotgun"));
+  // A partner not settled on this map yet (his carried inventory not given back) keeps his record in a save.
+  unshotgun();carryDone.clear();std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");logged.clear();checkpoint_save(p1);
+  assert(read_checkpoint(checkpoint_directory(),3,written,writtenBackup));
+  {const auto r=std::find_if(written.players.begin(),written.players.end(),[&](const SavedPlayer& s){return s.identity==id;});assert(r!=written.players.end()&&!has(*r,"weapon_shotgun"));}
+  store(priv(p2),0x2518,0u);std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");checkpointSlot=1;carry_reset();store(g.data(),0,t);
+  for(auto who:{p1,p2}){store(priv(who),0x252c,0u);for(int k=0;k<6;++k){store(priv(who),0x2514+k*4,0u);store(priv(who),0x2200+k*4,0);}}
+  for(int i=firstSlot;i<nextEntity;++i){release(&edicts[i]);free_(&edicts[i]);edicts[i]={};}nextEntity=firstSlot;}
  // v0.1: a level change reads every player at once, a player frozen in a
  // scene included (a weapon the scene just gave is carried); a dead player
  // keeps their last good record.

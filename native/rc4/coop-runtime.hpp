@@ -32,7 +32,7 @@ void carry_seed(const std::vector<SavedPlayer>& saved){for(const auto& p:saved)i
 bool carry_departing(Edict* e){
  if(!scoped()||checkpointRestoreFailed||!live(e)||std::strcmp(classname(e),"player"))return false;
  if(loadingCheckpoint){auto r=restoredPlayers.find(e);if(r==restoredPlayers.end()||r->second!=serial(e))return false;}
- const auto identity=player_identity(e);SavedPlayer p;if(identity.empty()||!client_ready(e)||!capture_player(e,p,false))return false;
+ const auto identity=player_identity(e);SavedPlayer p;if(identity.empty()||!client_ready(e)||!capture_player(e,p,false,true))return false;
  carryBank[identity]=std::move(p);return true;
 }
 // v0.1: every map change of the story goes through the engine's ChangeLevel
@@ -88,10 +88,17 @@ void carry_frame(Edict* e){
   carryEntry[identity]=now;carryBank[identity]=std::move(now);return;
  }
  const float t=load<float>(globals,0);auto& next=carryNext[e];if(t<next)return;next=t+1.f;
- SavedPlayer latest;if(capture_player(e,latest,false)){carryBank[identity]=std::move(latest);carryStale.erase(e);return;}
- // v0.12.3 (Katz: a save kept a partner's inventory one pickup behind, "only the pistol gets saved"): the record of
- // a living player that cannot be read is the one a save, a respawn and a rejoin fall back on. Why it was not read
- // goes to the log once per reason (a death is not logged: the record before it is the one wanted).
+ // v0.12.3 (Katz: "if i took a pistol in 1 level and then took a shotgun, the state of inventory that gets saved to the
+ // rest of the players is -1 move ... so only the pistol gets saved"): one item that could not be read failed this whole
+ // read, so the record stayed at what he had before, and a save, a respawn, a rejoin and the next level change all used
+ // it. Now it is read around such an item (left out, logged once with what was left out).
+ SavedPlayer latest;
+ if(capture_player(e,latest,false,true)){carryBank[identity]=std::move(latest);auto& note=carryStale[e];
+  if(!captureNote.empty()&&(note.first!=serial(e)||note.second!=captureNote)){note={serial(e),captureNote};char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CARRY player=%d record read without %.150s\n",index,captureNote.c_str());carry_log(line);}
+  else if(captureNote.empty())carryStale.erase(e);
+  return;}
+ // A living player whose record cannot be read at all: why goes to the log once per reason (a death is not logged:
+ // the record before it is the one wanted).
  if(checkpointFailure=="player dead or down")return;auto& stale=carryStale[e];
  if(stale.first!=serial(e)||stale.second!=checkpointFailure){stale={serial(e),checkpointFailure};char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CARRY player=%d record not refreshed: %.150s\n",index,checkpointFailure.c_str());carry_log(line);}
 }

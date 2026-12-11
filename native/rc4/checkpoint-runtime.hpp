@@ -170,6 +170,16 @@ bool weapon_list(Edict* actor,std::vector<std::pair<Edict*,void*>>& list){
   list.emplace_back(entity,memory);bits=load<std::uint32_t>(memory,0x164);
  }}return true;
 }
+// v0.12.3: every item of the player that can be read; one that cannot is counted and left out (its chain goes on when
+// its memory is known), so one odd item no longer hides the rest. Only the records a save, a respawn and a level change
+// fall back on use it; restores and the saver's own read stay strict.
+int weapon_list_readable(Edict* actor,std::vector<std::pair<Edict*,void*>>& list){
+ void* p=nullptr;std::size_t n=0;if(!player_memory(actor,p,n))return 0;std::set<std::uint32_t> visited;int skipped=0;
+ for(int k=0;k<6;++k){auto bits=load<std::uint32_t>(p,0x2514+k*4);while(bits&&list.size()<32&&visited.insert(bits).second){Edict* entity=nullptr;void* memory=nullptr;
+  if(item_object(bits,entity,memory))list.emplace_back(entity,memory);else{++skipped;if(!memory)break;}
+  bits=load<std::uint32_t>(memory,0x164);
+ }}return skipped;
+}
 // Diagnostic reason for the latest capture/restore refusal. Real two-client
 // tests must report WHICH step failed; conditions themselves are unchanged.
 std::string checkpointFailure;
@@ -222,14 +232,19 @@ void quick_notice_frame(Edict* e){
 // scene or steering the boat (+0x2500 bit 8) is read as well. Only saves and
 // restores need a free-moving player; a scene that gives a weapon and then
 // changes the level must not lose that weapon.
-bool capture_player(Edict* actor,SavedPlayer& result,bool strict=true){
- void* p=nullptr;std::size_t n=0;auto ev=vars(actor);if(!ev||!player_memory(actor,p,n))return checkpoint_fail("player memory unavailable");
+// readable=true (v0.12.3, the fall-back records only): an inventory name or an item that cannot be read is left out
+// (captureNote says what) instead of failing the whole read, and a held item that is not among them is no reason to fail.
+std::string captureNote;
+bool capture_player(Edict* actor,SavedPlayer& result,bool strict=true,bool readable=false){
+ captureNote.clear();void* p=nullptr;std::size_t n=0;auto ev=vars(actor);if(!ev||!player_memory(actor,p,n))return checkpoint_fail("player memory unavailable");
  if(load<int>(ev,0x174)!=0||load<float>(ev,0x164)<=0)return checkpoint_fail("player dead or down");
  if(strict&&(load<int>(p,0x2500)&8))return checkpoint_fail("native player state 2500 bit8 set");
  if(strict&&(load<int>(ev,0x1a8)&0x80))return checkpoint_fail("player controls frozen");
  result={};result.identity=player_identity(actor);if(!checkpoint_identity(result.identity))return checkpoint_fail("no stable identity; host must run sc_checkpoint_bind USERID KEY");result.health=load<float>(ev,0x164);result.stamina=load<float>(p,0x21f0);
  std::memcpy(result.ammo.data(),static_cast<unsigned char*>(p)+0x2540,sizeof(result.ammo));std::memcpy(result.items.data(),static_cast<unsigned char*>(p)+0x22c8,sizeof(result.items));
- for(std::size_t i=0;i<6;++i){const char* s=string_at(load<int>(p,0x2200+i*4));if(!s)return checkpoint_fail("inventory name unavailable");std::size_t j=0;while(j<128&&s[j])++j;if(j==128)return checkpoint_fail("inventory name too long");result.inventory[i]=std::string(s,j);}
+ int badNames=0;
+ for(std::size_t i=0;i<6;++i){const char* s=string_at(load<int>(p,0x2200+i*4));std::size_t j=0;if(s)while(j<128&&s[j])++j;
+  if(!s||j==128){if(!readable)return checkpoint_fail(s?"inventory name too long":"inventory name unavailable");++badNames;continue;}result.inventory[i]=std::string(s,j);}
  result.tapes=load<int>(p,0x1ef4);result.battery=load<int>(p,0x22a8);result.usedSyringe=load<unsigned char>(p,0x226c)!=0;
  const int cap=load<int>(p,0x60c);result.healthCap=cap>=0&&cap<=2?cap:0;result.nightVision=load<unsigned char>(p,0x434)!=0;
  quick_capture(p,result);
@@ -237,7 +252,8 @@ bool capture_player(Edict* actor,SavedPlayer& result,bool strict=true){
  // phone model body that CMobile re-syncs on deploy, 10052E90) and
  // m_iPhoneDisabled (+0x1F14). A rebuilt player showed the first SMS again.
  result.phoneMessage=load<int>(p,0x5cc);result.phoneDisabled=load<int>(p,0x1f14);
- std::vector<std::pair<Edict*,void*>> list;if(!weapon_list(actor,list))return checkpoint_fail("weapon list invalid or unrecognized object");
+ std::vector<std::pair<Edict*,void*>> list;int badItems=0;
+ if(!weapon_list(actor,list)){if(!readable)return checkpoint_fail("weapon list invalid or unrecognized object");list.clear();badItems=weapon_list_readable(actor,list);}
  const auto active=load<std::uint32_t>(p,0x252c);bool foundActive=active==0;
  // weapon_dualweapon (coop-fixes-006) only pairs two owned weapons: it is
  // not saved; a dual wielder is saved holding the weapon hand (pose_item).
@@ -246,6 +262,9 @@ bool capture_player(Edict* actor,SavedPlayer& result,bool strict=true){
  // v0.5 (schema 8): which two weapons the dual wield pairs (item ids at +0x1E70/+0x1E74).
  if(dual)for(const auto& item:list){const std::string name=classname(item.first);if(name=="weapon_action"||name=="weapon_dualweapon")continue;const int id=load<int>(item.second,0x168);if(id==load<int>(p,0x1e70)&&result.dualA.empty())result.dualA=name;else if(id==load<int>(p,0x1e74)&&result.dualB.empty())result.dualB=name;}
  if(dual){const int hand=pose_item(load<int>(p,0x1e70),load<int>(p,0x1e74));for(const auto& item:list){const std::string name=classname(item.first);if(name!="weapon_action"&&name!="weapon_dualweapon"&&(result.equipped.empty()||load<int>(item.second,0x168)==hand)&&(load<int>(item.second,0x168)==load<int>(p,0x1e70)||load<int>(item.second,0x168)==load<int>(p,0x1e74)))result.equipped=name;}}
+ if(readable){
+  const auto add=[](int count,const char* what){if(!count)return;if(!captureNote.empty())captureNote+=", ";captureNote+=std::to_string(count)+" unreadable "+what+(count==1?"":"s");};
+  add(badItems,"item");add(badNames,"inventory name");if(!foundActive)captureNote+=captureNote.empty()?"the held item":", the held item";return true;}
  return foundActive||checkpoint_fail("active weapon is not in the owned weapon list");
 }
 // Non-identifying evidence line: slot/record index, never Steam IDs or keys.
@@ -373,7 +392,7 @@ void checkpoint_saved_notice(int slot,Edict* actor){
 // coop-fixes-013: a refused save is also shown on the saver's screen (the
 // user saw nothing happen at a recorder); the full reason stays in the log.
 void save_failed(Edict* actor,const char* full,const char* shown){checkpoint_notice(actor,full);if(!autosaveQuiet&&live(actor)&&engine[80]){std::string text=std::string("Could not save:\n")+shown+"\n";eng<void(__cdecl*)(Edict*,int,const char*)>(80)(actor,1,text.c_str());}}
-const SavedPlayer* carry_record(Edict* e);
+const SavedPlayer* carry_record(Edict* e);bool carry_settled(Edict* e);
 bool hardcore_nosave();void run_timer_save(int slot);   // qol2-runtime.hpp (v0.10)
 bool camera_view(Edict* host);bool spawn_boxed(Edict* e);   // coop-runtime.hpp (v0.10.9: no saved pose in a staging or spawn room)
 void checkpoint_save(Edict* actor){
@@ -395,9 +414,18 @@ void checkpoint_save(Edict* actor){
   auto allocation=allocations.find(e);
   if(allocation==allocations.end()||allocation->second.rejection){save_failed(actor,"[STORYCOOP] Save refused: native journal contains uncaptured/rejected state; existing checkpoint retained.\n","notes could not be read");return;}
   const char* refusal=!client_ready(e)?"client HUD not ready":!capture_player(e,p)?checkpointFailure.c_str():!connected.insert(p.identity).second?"duplicate identity; bind distinct profiles":nullptr;
+  const std::string refusalText=refusal?refusal:"";if(refusal)refusal=refusalText.c_str();   // a later read rewrites checkpointFailure
   // coop-fixes-013: the saver's partner may be busy (ladder, scene, revive,
   // loading); their last good record is saved and lands beside the saver.
   if(refusal&&e!=actor&&std::strcmp(refusal,"duplicate identity; bind distinct profiles")){
+   // v0.12.3 (Katz: "the state of inventory that gets saved to the rest of the players is -1 move ... so only the
+   // pistol gets saved"): what he holds now, read the way his record is, goes in before that record does. Not before
+   // his carried inventory came back on this map: until then the record is the right one.
+   SavedPlayer now;
+   if(client_ready(e)&&carry_settled(e)&&capture_player(e,now,false,true)){
+    char text[260]{};std::snprintf(text,sizeof(text),"[STORYCOOP] SAVE player %d busy (%.80s): his inventory read now is saved%s%.80s\n",i,refusal,captureNote.empty()?"":", without ",captureNote.c_str());log(text);
+    now.hasPose=false;auto it=std::find_if(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==now.identity;});if(it==next.end())next.push_back(now);else *it=now;continue;
+   }
    if(const SavedPlayer* last=carry_record(e)){
     char text[220]{};std::snprintf(text,sizeof(text),"[STORYCOOP] SAVE player %d busy (%s): their last good record is saved\n",i,refusal);log(text);
     SavedPlayer kept=*last;kept.hasPose=false;auto it=std::find_if(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==kept.identity;});if(it==next.end())next.push_back(kept);else *it=kept;continue;
