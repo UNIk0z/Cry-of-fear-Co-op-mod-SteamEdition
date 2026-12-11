@@ -583,9 +583,17 @@ void fall_back_frame(Edict* e){
   if(!b.itemsDone){
    SavedPlayer current;const bool read=capture_player(e,current,false);if(!read&&now-b.due<5.f)return;   // not readable yet: wait a little
    b.itemsDone=true;
-   const bool lost=read&&current.weapons.empty()&&std::all_of(current.inventory.begin(),current.inventory.end(),[](const std::string& s){return s.empty();});
-   const bool keep=!lose_items_on(),restored=lost&&keep&&b.have&&restore_player(e,b.record,false,false,false);if(restored)equip_want(e,b.record);
-   char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RESPAWN player=%d back: %s\n",index,!read?"inventory not readable, left as it is":!lost?(b.revived?"revived, items kept":"items kept"):!keep?"items lost (sc_loseitems 1)":restored?"inventory restored (the respawn took it)":b.have?"restore FAILED":"no record to restore");log(line);
+   // v0.12.3 (Katz: "if a player dies and after boss cutscene gets spawned in his inventory goes completely empty"):
+   // a scene's weapon owed while he was dead (give_owed_frame) arrives on his first live frame, so he was not empty
+   // any more and nothing came back. What counts is what the respawn took: any weapon of his record he does not
+   // have now. Those come back (nothing he has now is taken); the respawn's health and stamina stay.
+   int took=0;if(read&&b.have)for(const auto& w:b.record.weapons)if(std::none_of(current.weapons.begin(),current.weapons.end(),[&](const SavedWeapon& c){return c.name==w.name;}))++took;
+   const bool emptied=read&&current.weapons.empty()&&std::all_of(current.inventory.begin(),current.inventory.end(),[](const std::string& s){return s.empty();});
+   const bool lost=took>0||emptied;
+   SavedPlayer back=b.record;if(read){back.health=current.health;back.stamina=current.stamina;}
+   const bool keep=!lose_items_on(),restored=lost&&keep&&b.have&&restore_player(e,back,false,false,false);if(restored)equip_want(e,b.record);
+   char what[80]{};std::snprintf(what,sizeof(what),"inventory restored (the respawn took %d weapon(s))",took);
+   char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RESPAWN player=%d back: %s\n",index,!read?"inventory not readable, left as it is":!lost?(b.revived?"revived, items kept":"items kept"):!keep?"items lost (sc_loseitems 1)":restored?what:b.have?"restore FAILED":"no record to restore");log(line);
   }
   if(b.revived){fallBacks.erase(it);return;}   // up where his body lay, beside whoever revived him
   Edict* partner=rescue_partner(e);
@@ -1319,13 +1327,28 @@ Edict* drowned_enemy(Edict* monster){
  auto v=vars(enemy);if(!v||load<int>(v,0x174)!=0||load<float>(v,0x164)<=0)return nullptr;return enemy;
 }
 void drowned_begin(Edict* e){drownedThinker=live(e)&&!std::strcmp(classname(e),"monster_crazybitch")?e:nullptr;}
+// v0.12.3 (Katz: "the white witch ... targets the host only ... the enemy must target the closest player"): her attack
+// goes to the closest living player she can see who holds a gun she can turn on him (the item's m_bCanSuicide,
+// item+0x13C; hl.dll save table: m_bCanSuicide 0x13C, m_iSuicideState 0x140, checked with m_iClip 0x1E4 and m_iId
+// 0x168), not to the enemy her AI happens to hold (it keeps one for a whole schedule). Nobody like that: her enemy,
+// then the engine's player 1, as before.
+constexpr std::size_t ItemCanSuicide=0x13c,ItemSuicideState=0x140;
+bool boss_target_valid(Edict* p);bool boss_sees(Edict* boss,Edict* p);float boss_distance(Edict* boss,Edict* p);   // below
+void* active_item(Edict* p){void* pp=nullptr;std::size_t n=0;if(!player_memory(p,pp,n))return nullptr;const auto bits=load<std::uint32_t>(pp,0x252c);Edict* w=nullptr;void* m=nullptr;return bits&&item_object(bits,w,m)?m:nullptr;}
+Edict* drowned_closest(Edict* her){
+ if(!globals||!engine[72])return nullptr;Edict* best=nullptr;float bestDistance=0;
+ for(int i=1;i<=load<int>(globals,0x90);++i){auto p=eng<Edict*(__cdecl*)(int)>(72)(i);if(!boss_target_valid(p))continue;
+  void* item=active_item(p);if(!item||!load<unsigned char>(item,ItemCanSuicide)||!boss_sees(her,p))continue;
+  const float d=boss_distance(her,p);if(!best||d<bestDistance){best=p;bestDistance=d;}}
+ return best;
+}
 void drowned_end(){drownedThinker=nullptr;}
 Edict* drowned_index(int index,Edict* engineAnswer){
  if(index!=1||!drownedThinker)return engineAnswer;
- auto enemy=drowned_enemy(drownedThinker);auto victim=enemy?enemy:engineAnswer;
+ auto closest=drowned_closest(drownedThinker);auto enemy=drowned_enemy(drownedThinker);auto victim=closest?closest:enemy?enemy:engineAnswer;
  const int slot=victim?eng<int(__cdecl*)(Edict*)>(71)(victim):0;
  auto& last=drownedVictims[drownedThinker];
- if(last!=slot&&drownedLines<60){++drownedLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DROWNED monster %d attack victim player=%d (%s)\n",eng<int(__cdecl*)(Edict*)>(71)(drownedThinker),slot,enemy?"its enemy":"no live player enemy; engine player 1");log(line);}
+ if(last!=slot&&drownedLines<60){++drownedLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DROWNED monster %d attack victim player=%d (%s)\n",eng<int(__cdecl*)(Edict*)>(71)(drownedThinker),slot,closest?"the closest player she sees with a gun":enemy?"its enemy":"no live player enemy; engine player 1");log(line);}
  last=slot;return victim;
 }
 // v0.3 (s4_roofs2): CRoofBoss::MonsterThink (decomp CoF_RoofBoss.cpp) turns to,

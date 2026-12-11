@@ -34,7 +34,7 @@ std::vector<std::string> serverCommands;void server_command(const char* c){serve
 int listen_(){return 0;}
 std::string coopMusic;void cvar_set(const char* n,const char* value){if(n&&!std::strcmp(n,"sv_coop_music"))coopMusic=value?value:"";}
 void dir_(char* p){std::strcpy(p,gameDir.c_str());}
-void begin_(int,int,const float*,Edict*){}void end_(){++menuMessages;}void byte_(int){}void string_(const char*){}
+void begin_(int,int,const float*,Edict*){}void end_(){++menuMessages;}void byte_(int){}std::string lastText;void string_(const char* s){lastText=s?s:"";}
 Edict* named(int id){assert(nextEntity<63);auto e=&edicts[nextEntity++];store(e,0,0);store(e,4,nextEntity);store(ev(e),0,id);allocate(e,0x100);return e;}
 void remove_(Edict* e){release(e);store(e,0,1);}
 int spawn_(Edict*){return 0;}
@@ -262,6 +262,48 @@ int main(int argc,char** argv){
   store(ev(&edicts[2]),0x174,0);give_owed_frame(&edicts[2]);assert(grants==before+3&&owns_weapon(&edicts[2],"weapon_branch")&&!giveOwed.count("auto:guest")&&logged_line({"STORYITEM weapon_branch given to player=2 after the revive"}));
   give_owed_frame(&edicts[2]);store(ev(&edicts[2]),0x174,2);give_lookup(nullptr,"targetname","givebranch",again);give_flush();store(ev(&edicts[2]),0x174,0);give_owed_frame(&edicts[2]);assert(grants==before+3);
   give_owed_reset();}
+ // v0.12.3 (Katz: "if a player dies and after boss cutscene gets spawned in his inventory goes completely empty"): the
+ // respawn strips him, and the scene's weapon he was owed while dead arrives on his first live frame, before the
+ // respawn check. With that one weapon he no longer counted as stripped, nothing came back, and his record was then
+ // read empty. Now whatever the respawn took comes back; the scene's weapon stays, and so does the respawn's health.
+ {fallBacks.clear();downs.clear();auto p2=&edicts[2];const float t=load<float>(g.data(),0);const int firstSlot=nextEntity;
+  store(priv(p2),0x252c,0u);for(int k=0;k<6;++k){store(priv(p2),0x2514+k*4,0u);store(priv(p2),0x2200+k*4,0);}
+  give_weapon(p2,"weapon_glock",7);give_weapon(p2,"weapon_shotgun",2);store(ev(p2),0x164,40.f);
+  SavedPlayer had;assert(capture_player(p2,had,false)&&had.weapons.size()==2);carryBank["auto:guest"]=had;
+  store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);store(g.data(),0,t+1.f);respawn_unlock_frame(p2);assert(fallBacks.count(p2)&&fallBacks.at(p2).have);
+  store(priv(p2),0x252c,0u);for(int k=0;k<6;++k){store(priv(p2),0x2514+k*4,0u);store(priv(p2),0x2200+k*4,0);}   // the native respawn: RemoveAllItems
+  store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);give_weapon(p2,"weapon_branch",0);   // the scene's weapon, owed while he was dead
+  logged.clear();store(g.data(),0,t+2.f);fall_frame(p2);store(g.data(),0,t+2.6f);fall_frame(p2);
+  assert(logged_line({"RESPAWN player=2 back: inventory restored (the respawn took 2 weapon(s))"}));
+  assert(owns_weapon(p2,"weapon_glock")&&owns_weapon(p2,"weapon_shotgun")&&owns_weapon(p2,"weapon_branch")&&load<float>(ev(p2),0x164)==100.f);
+  // A revive keeps everything: nothing is missing, nothing is given.
+  fallBacks.clear();downs.clear();const int before=grants;store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);store(g.data(),0,t+10.f);respawn_unlock_frame(p2);
+  store(ev(p2),0x174,0);store(ev(p2),0x164,20.f);logged.clear();store(g.data(),0,t+11.f);fall_frame(p2);store(g.data(),0,t+11.6f);fall_frame(p2);
+  assert(grants==before&&logged_line({"RESPAWN player=2 back:","items kept"})&&load<float>(ev(p2),0x164)==20.f);
+  fallBacks.clear();downs.clear();carry_reset();store(priv(p2),0x252c,0u);for(int k=0;k<6;++k){store(priv(p2),0x2514+k*4,0u);store(priv(p2),0x2200+k*4,0);}store(ev(p2),0x164,100.f);store(g.data(),0,t);
+  for(int i=firstSlot;i<nextEntity;++i){release(&edicts[i]);free_(&edicts[i]);edicts[i]={};}nextEntity=firstSlot;}   // the fixture has 64 slots
+ // v0.12.3 (Katz: "the white witch is still very funky and targets the host only ... the enemy must target the closest
+ // player and there must be a text with input to resist ... after the player succesfully resisted ... the text
+ // disappears"). Her attack goes to the closest player she sees whose gun she can turn on him, not to her enemy.
+ {const int firstSlot=nextEntity;auto her=named(intern("monster_crazybitch"));allocate(her,0x400);auto p1=&edicts[1],p2=&edicts[2];
+  auto arm=[&](Edict* who){store(priv(who),0x252c,0u);for(int k=0;k<6;++k)store(priv(who),0x2514+k*4,0u);give_weapon(who,"weapon_glock",5);const auto bits=load<std::uint32_t>(priv(who),0x2514);store(priv(who),0x252c,bits);return reinterpret_cast<void*>(bits);};
+  void* gun1=arm(p1);void* gun2=arm(p2);store<unsigned char>(gun1,0x13c,1);store<unsigned char>(gun2,0x13c,1);
+  store(ev(her),8,0.f);store(ev(p1),8,1000.f);store(ev(p2),8,100.f);store(ev(p1),0x164,100.f);store(ev(p2),0x164,100.f);
+  store(priv(her),0x184,p1);store(priv(her),0x188,load<int>(p1,4));   // her AI holds the host
+  logged.clear();drowned_begin(her);assert(drowned_index(1,p1)==p2);drowned_end();assert(logged_line({"victim player=2 (the closest player she sees with a gun)"}));
+  store<unsigned char>(gun2,0x13c,0);drowned_begin(her);assert(drowned_index(1,p1)==p1);drowned_end();   // the partner's weapon cannot be turned: the host
+  store(ev(p1),8,50.f);store<unsigned char>(gun2,0x13c,1);drowned_begin(her);assert(drowned_index(1,p1)==p1);drowned_end();   // the host is closer now
+  assert(drowned_index(1,p1)==p1);   // outside her think: the engine's answer
+  // The resist prompt: shown while the gun turns on him (m_iSuicideState 2), cleared once he resisted.
+  const int keepPro=proFontMessage;proFontMessage=90;logged.clear();lastText="none";
+  suicide_prompt_frame(p2);assert(lastText=="none");
+  store<int>(gun2,0x140,2);suicide_prompt_frame(p2);assert(lastText=="Tap Mouse 1 (attack) to resist!"&&logged_line({"SUICIDE player=2 struggles: resist prompt shown"}));
+  lastText="none";suicide_prompt_frame(p2);assert(lastText=="none");   // once, not every frame
+  store<int>(gun2,0x140,0);suicide_prompt_frame(p2);assert(lastText.empty()&&logged_line({"SUICIDE player=2 free again: resist prompt cleared"}));
+  store<int>(gun2,0x140,2);suicide_prompt_frame(p2);store(ev(p2),0x174,2);suicide_prompt_frame(p2);assert(lastText.empty());store(ev(p2),0x174,0);   // he died: cleared
+  proFontMessage=keepPro;suicidePrompts.clear();drownedVictims.clear();
+  for(auto who:{p1,p2}){store(priv(who),0x252c,0u);for(int k=0;k<6;++k){store(priv(who),0x2514+k*4,0u);store(priv(who),0x2200+k*4,0);}store(ev(who),8,0.f);}
+  for(int i=firstSlot;i<nextEntity;++i){release(&edicts[i]);free_(&edicts[i]);edicts[i]={};}nextEntity=firstSlot;}
  // v0.1: a level change reads every player at once, a player frozen in a
  // scene included (a weapon the scene just gave is carried); a dead player
  // keeps their last good record.

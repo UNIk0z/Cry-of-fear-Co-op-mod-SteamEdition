@@ -31,7 +31,18 @@
 struct SaveTable {int id=0;Edict* pent=nullptr;int location=0,size=0,flags=0,classname=0;};
 static_assert(sizeof(SaveTable)==24,"SDK ENTITYTABLE ABI (x86)");
 constexpr int StateTokens=0xfff;   // the engine's own token table size
-constexpr std::size_t StateBuffer=24u<<20,StateFileLimit=192u<<20;
+// v0.12.3 (a tester's game died mid-save, the log cut off after "CHECKPOINT save player=2", and after "doors that
+// required long loading"): every capture made a new zero-filled 24 MB vector, and Cry of Fear is a 32-bit game. After
+// a long session no free 24 MB piece was left, the allocation threw, and nothing caught it: the process ended with no
+// crash log. The biggest map state in the logs is about 180 KB. One 8 MB buffer is taken once (GameInit, while the
+// address space is fresh) and reused; if even that fails, the map state is not kept and the game goes on.
+constexpr std::size_t StateBuffer=8u<<20,StateFileLimit=192u<<20;
+int stateBufferAllocations=0;
+unsigned char* state_buffer(){
+ static unsigned char* buffer=nullptr;static bool tried=false;
+ if(!tried){tried=true;buffer=static_cast<unsigned char*>(VirtualAlloc(nullptr,StateBuffer,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));if(buffer)++stateBufferAllocations;}
+ return buffer;
+}
 struct StateEntity {int id=0;std::string key,type;int location=0,size=0;};
 struct MapState {std::string map;std::vector<unsigned char> data;std::vector<std::string> tokens;std::vector<StateEntity> entities;std::vector<std::string> removed;std::uint32_t layout=0;std::map<std::string,unsigned> pickups;};
 std::map<std::string,MapState> mapStates;
@@ -169,9 +180,9 @@ bool state_capture(MapState& out,std::string& why){
   if(type.rfind("monster_",0)!=0||state_client(load<Edict*>(p,0x19c))||state_client(load<Edict*>(p,0x198))||hunt_entity(e))continue;
   list.push_back({e,"new:"+type,type,false});++created;
  }
- std::vector<unsigned char> buffer(StateBuffer);std::vector<char*> tokens(StateTokens,nullptr);std::vector<SaveTable> table(list.size());
+ unsigned char* buffer=state_buffer();if(!buffer){why="no memory for the map state";return false;}std::vector<char*> tokens(StateTokens,nullptr);std::vector<SaveTable> table(list.size());
  for(std::size_t i=0;i<list.size();++i){table[i].id=static_cast<int>(i);table[i].pent=list[i].e;table[i].classname=eng<int(__cdecl*)(const char*)>(67)(list[i].type.c_str());}
- SaveData data;data.base=reinterpret_cast<char*>(buffer.data());data.current=data.base;data.capacity=static_cast<int>(buffer.size());data.tokenCount=StateTokens;data.tokens=tokens.data();
+ SaveData data;data.base=reinterpret_cast<char*>(buffer);data.current=data.base;data.capacity=static_cast<int>(StateBuffer);data.tokenCount=StateTokens;data.tokens=tokens.data();
  data.tableCount=static_cast<int>(table.size());data.table=table.data();data.time=load<float>(globals,0);std::snprintf(data.map,sizeof(data.map),"%s",map_name());
  for(std::size_t i=0;i<list.size();++i){
   data.currentIndex=static_cast<int>(i);const int before=data.size;crumb("mapstate save",list[i].e);
@@ -181,7 +192,7 @@ bool state_capture(MapState& out,std::string& why){
   out.entities.push_back({static_cast<int>(i),list[i].key,list[i].type,table[i].location,data.size-table[i].location});
  }
  if(data.size<0||data.current!=data.base+data.size){why="inconsistent save buffer";return false;}
- out.data.assign(buffer.begin(),buffer.begin()+data.size);
+ out.data.assign(buffer,buffer+data.size);
  out.tokens.resize(StateTokens);for(int i=0;i<StateTokens;++i)if(tokens[i]){std::size_t n=0;while(n<200&&tokens[i][n])++n;out.tokens[i].assign(tokens[i],n);}
  (void)created;return true;
 }
@@ -197,8 +208,9 @@ void state_deactivate(){
  if(changeTo.empty()){log("[STORYCOOP_RC4] MAPSTATE not kept: the map ended without a level change (quit, error or crash)\n");return;}
  if(!gameOverMap.empty()){log("[STORYCOOP_RC4] MAPSTATE not kept: game over restarts this map\n");return;}
  if(checkpointRestoreFailed){log("[STORYCOOP_RC4] MAPSTATE not kept: failed restore in this session\n");return;}
- MapState s;std::string why;
- if(!state_capture(s,why)){std::string text="[STORYCOOP_RC4] MAPSTATE NOT kept for "+std::string(map_name())+": "+why+"; the next visit loads the map fresh\n";log(text.c_str());mapStates.erase(state_source(map_name()));return;}
+ MapState s;std::string why;bool captured=false;
+ try{captured=state_capture(s,why);}catch(const std::bad_alloc&){why="out of memory";}   // v0.12.3: never an uncaught throw into the engine
+ if(!captured){std::string text="[STORYCOOP_RC4] MAPSTATE NOT kept for "+std::string(map_name())+": "+why+"; the next visit loads the map fresh\n";log(text.c_str());mapStates.erase(state_source(map_name()));return;}
  state_log_kept("kept",s);mapStates[state_source(s.map)]=std::move(s);
 }
 // ServerActivate, before the native one: every entity has spawned and
@@ -360,7 +372,12 @@ bool state_commit(const std::filesystem::path& dir,int slot,const std::vector<un
   else okay=DeleteFileW(p.c_str())&&MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_WRITE_THROUGH)!=0;   // unreadable primary: the .bak stays
  }DeleteFileW(tmp.c_str());return okay;
 }
+bool state_save_slot_inner(const std::filesystem::path& dir,int slot,const Checkpoint& value,std::string& why);
+// v0.12.3: out of memory refuses the save (the last one is kept) instead of ending the game.
 bool state_save_slot(const std::filesystem::path& dir,int slot,const Checkpoint& value,std::string& why){
+ try{return state_save_slot_inner(dir,slot,value,why);}catch(const std::bad_alloc&){why="out of memory";return false;}
+}
+bool state_save_slot_inner(const std::filesystem::path& dir,int slot,const Checkpoint& value,std::string& why){
  if(state_off()){log("[STORYCOOP_RC4] MAPSTATE off: save has no map-state file\n");return true;}
  auto states=mapStates;
  if(state_scope()){MapState now;if(!state_capture(now,why))return false;state_log_kept("saved",now);states[state_source(now.map)]=std::move(now);}

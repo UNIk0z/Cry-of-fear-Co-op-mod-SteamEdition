@@ -590,8 +590,21 @@ bool qol2_client_command(Edict* e,const char* command){
 void qol2_after_command(Edict* e,const char* command){if(command&&!std::strcmp(command,"dodgetoggle"))dodge_noted(e);}
 void qol2_world_spawned(){if(!scoped())return;ping_precache();hunt_precache();}
 void qol2_frame(){host_options_frame();scale_frame();run_timer_frame();hunt_frame();phone_frame();}
-void qol2_player_frame(Edict* e){if(!live(e)||std::strcmp(classname(e),"player"))return;respawn_unlock_frame(e);norespawn_frame(e);if(!scoped())return;dodge_frame(e);catch_up_frame(e);noir_frame(e);}
-void qol2_map_changed(){downs.clear();downLines=0;pingSprite=0;scaledMonsters.clear();scaleBarTargets.clear();scaleBarsRead=false;scaleNext=0;scaleLogged=-1;dodgeApplied.clear();noirSent.clear();pingUsed.clear();hunt=Hunt{};hostOptions.next=-1;runTimer.last=-1;runTimer.splitDue=-1;runTimer.next=0;
+// v0.12.3 (Katz: "there is no text that appears in single player (like press mouse 1 to resist) ... after the player
+// succesfully resisted like in the normal sp mode, the text disappears"): the game's prompt is ShowHint("suicide"),
+// which returns at once in multiplayer (decomp player.cpp 14872), and a hint stays 5 s whatever happens. While one of
+// a player's guns turns on him (m_iSuicideState 2: the taps count, CGlock::ItemPostFrame) he gets the white notice
+// below; it is cleared as soon as he resists, dies, or the gun is put down.
+std::unordered_map<Edict*,std::pair<int,bool>> suicidePrompts;int suicideLines=0;
+bool in_suicide(Edict* p){std::vector<std::pair<Edict*,void*>> list;if(!weapon_list(p,list))return false;for(const auto& w:list)if(load<int>(w.second,ItemSuicideState)==2)return true;return false;}
+void suicide_prompt_frame(Edict* e){
+ if(!scoped()||!globals)return;auto& s=suicidePrompts[e];if(s.first!=serial(e))s={serial(e),false};
+ const bool now=view_alive(e)&&in_suicide(e);if(now==s.second)return;s.second=now;
+ down_text(e,now?"Tap Mouse 1 (attack) to resist!":"");
+ if(suicideLines<60){++suicideLines;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SUICIDE player=%d %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),now?"struggles: resist prompt shown":"free again: resist prompt cleared");log(line);}
+}
+void qol2_player_frame(Edict* e){if(!live(e)||std::strcmp(classname(e),"player"))return;respawn_unlock_frame(e);suicide_prompt_frame(e);norespawn_frame(e);if(!scoped())return;dodge_frame(e);catch_up_frame(e);noir_frame(e);}
+void qol2_map_changed(){downs.clear();downLines=0;suicidePrompts.clear();pingSprite=0;scaledMonsters.clear();scaleBarTargets.clear();scaleBarsRead=false;scaleNext=0;scaleLogged=-1;dodgeApplied.clear();noirSent.clear();pingUsed.clear();hunt=Hunt{};hostOptions.next=-1;runTimer.last=-1;runTimer.splitDue=-1;runTimer.next=0;
  doorWaitLogged=false;dropUsed.clear();dropLines=0;doorsOut.clear();doorWaitShown.clear();doorWaitLines=0;phoneSeen.clear();phoneNext=0;cardLockNames.clear();rs_guard(true);}
 // v0.10.1 (review): what is kept per player slot goes with the player. netTuned (story-runtime.hpp) asks each
 // slot once per map for its tuning and sc_report: a player who rejoined the same slot on the same map (the
