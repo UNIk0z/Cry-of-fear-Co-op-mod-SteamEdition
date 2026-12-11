@@ -8,15 +8,13 @@ import {V0121_PARENT} from '../scripts/package-state-rc4.mjs';
 
 const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
-test('v0.12.2 package: the published v0.12.1 is the parent, its own README and start page, version and menu credit',()=>{
+test('v0.12.2 package: the published v0.12.1 is the parent, its own README and start page',()=>{
  assert.equal(V0121_PARENT,'eab2c7cc2c5534159f6eb7a039b67783a3d7a3f697421200049ee3d8a2ede6ed');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v0122=args[6]==='v0122',v0121=args[6]==='v0121'||v0122,")&&pack.includes("id:'v0.12.2',version:'v0.12.2',parentCatalog:V0121_PARENT"));
- assert.equal(pack.split('(v0122?V0121_PARENT:v0121?V0120_PARENT:').length,3);   // the parent check and the known builds
+ assert.ok(pack.includes("v0122=args[6]==='v0122'||v0123,v0121=args[6]==='v0121'||v0122,")&&pack.includes("id:'v0.12.2',version:'v0.12.2',parentCatalog:V0121_PARENT"));
+ assert.equal(pack.split('v0122?V0121_PARENT:v0121?V0120_PARENT:').length,3);   // the parent check and the known builds
  assert.ok(pack.includes("v0122&&target==='README.md'?'docs/V0122_RELEASE.md'")&&pack.includes("v0122?'docs/V0122_START.md'"));
  assert.ok(read('docs/V0122_RELEASE.md').startsWith('# Cry of Fear co-op v0.12.2')&&read('docs/V0122_START.md').includes('"Cry of Fear Co-op v0.12.2.zip"'));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.2 developed by'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('constexpr const char* CoopVersion="v0.12.2";'));   // Steam friends join hosts of the same version
  const readme=read('docs/V0122_RELEASE.md');
  assert.ok(readme.includes('goes through Steam every time')&&readme.includes('Steam friends can join'));
  assert.ok(!/RebuiltSimon|not played|verified in game/i.test(readme));

@@ -659,7 +659,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.12.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.12.3 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}
@@ -692,7 +692,10 @@ void menu_credit_frame(){
 // Launching from Steam with launch options keeps no qconsole archive; every
 // adapter line also goes to cryoffear/storycoop_logs/rc4-<time>.log (last 20).
 std::ofstream sessionLog;bool sessionLogTried=false;
+// v0.12.3: the relay thread writes here too (relay-runtime.hpp relay_step).
+std::mutex sessionLogLock;
 void session_log(const char* s){
+ std::lock_guard<std::mutex> guard(sessionLogLock);
  if(!sessionLogTried)try{sessionLogTried=true;char dir[MAX_PATH]{};if(engine[99]){eng<void(__cdecl*)(char*)>(99)(dir);}
   if(dir[0]&&std::memchr(dir,0,MAX_PATH)){std::error_code error;const auto folder=std::filesystem::path(dir)/L"storycoop_logs";std::filesystem::create_directories(folder,error);
    SYSTEMTIME t{};GetLocalTime(&t);wchar_t name[64]{};std::swprintf(name,64,L"rc4-%04u%02u%02u-%02u%02u%02u.log",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);

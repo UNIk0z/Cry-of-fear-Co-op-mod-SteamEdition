@@ -85,7 +85,7 @@ class NetUtils004 {public:
 #undef SC_PAD
 }  // namespace steamabi
 
-constexpr const char* CoopVersion="v0.12.2";
+constexpr const char* CoopVersion="v0.12.3";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -103,7 +103,10 @@ public:
   utils_=static_cast<steamabi::Utils010*>(c->GetISteamUtils(pipe,"SteamUtils010"));mm_=static_cast<steamabi::Matchmaking009*>(c->GetISteamMatchmaking(user,pipe,"SteamMatchMaking009"));
   net_=static_cast<steamabi::NetMessages002*>(c->GetISteamGenericInterface(user,pipe,"SteamNetworkingMessages002"));netUtils_=static_cast<steamabi::NetUtils004*>(c->GetISteamGenericInterface(user,pipe,"SteamNetworkingUtils004"));
   if(!user_||!friends_||!utils_||!mm_||!net_||!netUtils_){why="the Steam client did not hand out its networking interfaces";return false;}
-  const int zero=0;netUtils_->SetConfigValue(104,1,0,1,&zero);   // k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, global, int32 0: relay only, no IP shared
+  const int zero=0;iceOff=netUtils_->SetConfigValue(104,1,0,1,&zero);   // k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, global, int32 0: relay only, no IP shared
+  // v0.12.3: as CoFLink: a 16 MB send buffer and 256 KB/s to 2 MB/s send rates (SendBufferSize 9, SendRateMin 10,
+  // SendRateMax 11), so a burst of game packets is not dropped.
+  const int buffer=16*1024*1024,rateMin=256*1024,rateMax=2*1024*1024;netUtils_->SetConfigValue(9,1,0,1,&buffer);netUtils_->SetConfigValue(10,1,0,1,&rateMin);netUtils_->SetConfigValue(11,1,0,1,&rateMax);
   netUtils_->CheckPingDataUpToDate(1e10f);                      // InitRelayNetworkAccess
   me_=user_->GetSteamID().value;if(!me_){why="not logged on to Steam";return false;}
   return true;
@@ -151,7 +154,8 @@ public:
  void request_lobby(std::uint64_t lobby) override {mm_->RequestLobbyData(lobby);}
  std::vector<std::uint64_t> lobby_members(std::uint64_t lobby) override {std::vector<std::uint64_t> out;const int n=mm_->GetNumLobbyMembers(lobby);for(int i=0;i<n&&i<16;++i)out.push_back(mm_->GetLobbyMemberByIndex(lobby,i).value);return out;}
  std::uint64_t lobby_owner(std::uint64_t lobby) override {return mm_->GetLobbyOwner(lobby).value;}
- bool releaseBroken=false;
+ bool releaseBroken=false,iceOff=false;
+ int relay_network(){return netUtils_?netUtils_->GetRelayNetworkStatus(nullptr):0;}
 private:
  steamabi::User023* user_=nullptr;steamabi::Friends017* friends_=nullptr;steamabi::Utils010* utils_=nullptr;steamabi::Matchmaking009* mm_=nullptr;
  steamabi::NetMessages002* net_=nullptr;steamabi::NetUtils004* netUtils_=nullptr;std::uint64_t me_=0;int(__cdecl* pipe_)()=nullptr;void* releaseChecked_=nullptr;int lastSendError_=0;
@@ -174,8 +178,13 @@ struct RelayRuntime {
  std::map<unsigned short,std::uint64_t> ports;   // copied each frame from the core while hosting (relay_peer_for_port)
 };
 RelayRuntime relayRuntime;
+// v0.12.3: the relay thread writes the core's lines to the session log itself (session_log is locked). On a friend's
+// PC the game's own server stops when it connects through the relay, and with it this adapter's frame: before, the
+// lines after "linking through Steam" (the link, the timeout, the link status) never reached the log.
 void relay_step(void*){
- if(relayRuntime.steam.alive()){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->step(GetTickCount64());}
+ std::vector<std::string> lines;
+ if(relayRuntime.steam.alive()){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->step(GetTickCount64());lines.swap(relayRuntime.core->lines);}
+ for(const auto& l:lines)session_log(l.c_str());
  Sleep(1);
 }
 // Made on first use (hosting with sc_friends, the Join list, a join). False without Steam: the relay stays off.
@@ -185,7 +194,7 @@ bool relay_ready(){
  if(!r.steam.bind(r.why)){log(("[STORYCOOP_RC4] RELAY off: "+r.why+"\n").c_str());return false;}
  r.core=new steamrelay::Relay(r.steam);timeBeginPeriod(1);
  if(!r.worker.start(&relay_step,nullptr)){r.why="no thread for the relay";log("[STORYCOOP_RC4] RELAY off: no thread\n");return false;}
- r.ready=true;log("[STORYCOOP_RC4] RELAY ready (Steam relay network, no direct connections)\n");return true;
+ r.ready=true;log(("[STORYCOOP_RC4] RELAY ready (Steam relay network "+std::to_string(r.steam.relay_network())+(r.steam.iceOff?", no direct connections)\n":", direct connections could not be turned off)\n")).c_str());return true;
 }
 // DllMain, DLL_PROCESS_DETACH: when the engine unloads this DLL (it quits, or restarts its video) the relay thread
 // must not run on in it. At process end (reserved set) Windows has already stopped the thread.
@@ -287,15 +296,14 @@ bool friends_box_command(Edict* e,const char* command){
 // Every frame of this game's own server (the host's game, or the menu map): the log, the lobby's data, the connect.
 // The frame never waits for the relay thread (a Join list scan asks Steam about every friend): busy, next frame.
 void relay_frame(){
- auto& r=relayRuntime;if(!r.ready||!globals)return;std::vector<std::string> lines;steamrelay::JoinState state;unsigned short port=0;std::string problem;
+ auto& r=relayRuntime;if(!r.ready||!globals)return;steamrelay::JoinState state;unsigned short port=0;std::string problem;
  std::vector<steamrelay::HostRow> rows;const bool page=friendsBox.who&&friendsBox.linking.empty();
- {std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;lines.swap(r.core->lines);state=r.core->join_state();if(page)rows=r.core->rows();port=r.core->local_port();problem=r.core->join_problem();
+ {std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;state=r.core->join_state();if(page)rows=r.core->rows();port=r.core->local_port();problem=r.core->join_problem();
   const float now=load<float>(globals,0);
   if(r.core->hosting())r.ports=r.core->peer_ports();else r.ports.clear();
   if(r.core->hosting()&&(now>=r.nextInfo||now<r.nextInfo-5.f)){r.nextInfo=now+2.f;const char* map=map_name();
    r.core->set_info({{"sc","1"},{"version",CoopVersion},{"map",map?map:""},{"players",std::to_string(connected_players().size())},{"max",std::to_string(load<int>(globals,0x90))}});}}
  if(r.steam.releaseBroken&&!r.shownProblem){r.shownProblem=true;log("[STORYCOOP_RC4] RELAY warning: Steam messages are not released (layout differs); leaking instead of crashing\n");}
- for(const auto& l:lines)log(l.c_str());
  if(state!=r.lastState){r.lastState=state;
   if(state==steamrelay::JoinState::Ready&&!r.connectSent&&port){r.connectSent=true;pendingJoin={"127.0.0.1:"+std::to_string(port),GetTickCount64()+300};}
   if(state==steamrelay::JoinState::Refused||state==steamrelay::JoinState::Lost){

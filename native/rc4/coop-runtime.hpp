@@ -22,6 +22,7 @@
 std::unordered_map<std::string,SavedPlayer> carryBank,carryEntry;
 std::unordered_map<Edict*,int> carryDone;
 std::unordered_map<Edict*,float> carryNext;
+std::unordered_map<Edict*,std::pair<int,std::string>> carryStale;   // v0.12.3: last logged reason a record was not refreshed
 int carryLines=0;
 void carry_log(const char* line){if(carryLines<200){++carryLines;log(line);}}
 void carry_reset(){carryBank.clear();carryEntry.clear();carryDone.clear();carryNext.clear();carryLines=0;}
@@ -50,7 +51,7 @@ void carry_level_change(const char* map){
 // ServerDeactivate, after every player was banked.
 void carry_map_changed(){
  if(!gameOverMap.empty()&&!carryEntry.empty()){for(const auto& [id,entry]:carryEntry)carryBank[id]=entry;carry_log("[STORYCOOP_RC4] CARRY game over: every player goes back to what they had on arrival\n");}
- carryEntry.clear();carryDone.clear();carryNext.clear();
+ carryEntry.clear();carryDone.clear();carryNext.clear();carryStale.clear();
 }
 void carry_frame(Edict* e){
  void* p=nullptr;std::size_t n=0;
@@ -87,7 +88,12 @@ void carry_frame(Edict* e){
   carryEntry[identity]=now;carryBank[identity]=std::move(now);return;
  }
  const float t=load<float>(globals,0);auto& next=carryNext[e];if(t<next)return;next=t+1.f;
- SavedPlayer latest;if(capture_player(e,latest,false))carryBank[identity]=std::move(latest);
+ SavedPlayer latest;if(capture_player(e,latest,false)){carryBank[identity]=std::move(latest);carryStale.erase(e);return;}
+ // v0.12.3 (Katz: a save kept a partner's inventory one pickup behind, "only the pistol gets saved"): the record of
+ // a living player that cannot be read is the one a save, a respawn and a rejoin fall back on. Why it was not read
+ // goes to the log once per reason (a death is not logged: the record before it is the one wanted).
+ if(checkpointFailure=="player dead or down")return;auto& stale=carryStale[e];
+ if(stale.first!=serial(e)||stale.second!=checkpointFailure){stale={serial(e),checkpointFailure};char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CARRY player=%d record not refreshed: %.150s\n",index,checkpointFailure.c_str());carry_log(line);}
 }
 // v0.5.7: the carried inventory (or a loaded save) has been applied to this player on this map.
 bool carry_settled(Edict* e){auto d=carryDone.find(e);return d!=carryDone.end()&&d->second==serial(e);}

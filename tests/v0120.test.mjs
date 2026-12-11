@@ -13,7 +13,7 @@ test('v0.12.0 package: the delivered v0.11.2 is the parent, its own README and s
  assert.ok(pack.includes("v0120=args[6]==='v0120'||v0121,v0112=args[6]==='v0112'||v0120,")&&pack.includes("id:'v0.12.0',version:'v0.12.0',parentCatalog:V0112_PARENT"));
  assert.ok(pack.includes("v0120&&target==='README.md'?'docs/V0120_RELEASE.md'")&&pack.includes("v0120?'docs/V0120_START.md'"));
  assert.ok(read('docs/V0120_RELEASE.md').startsWith('# Cry of Fear co-op v0.12.0')&&read('docs/V0120_START.md').includes('"Cry of Fear Co-op v0.12.0.zip"'));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.2 developed by'));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.3 developed by'));
 });
 
 test('v0.12.0 package: the DownPour models are catalog extras with their source and faces; an unchanged v0.11.2 server file is replaced once',()=>{

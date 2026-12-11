@@ -16,14 +16,22 @@ struct FakeNet {
  std::map<std::string,std::uint64_t> games;   // who plays in which lobby (friends_in_game)
  std::map<std::uint64_t,std::pair<std::uint32_t,std::uint16_t>> servers;   // the game server Steam shows for a player (v0.12.1)
  bool befriend(std::uint64_t a,std::uint64_t b){friends.insert({a,b});friends.insert({b,a});return true;}
+ // v0.12.3: Steam's session rule (isteamnetworkingmessages.h): a message waits until its receiver accepts the sender's
+ // session request (AcceptSessionWithUser, only once a request is pending) or sends to the sender himself.
+ // acceptWorks=false: AcceptSessionWithUser never takes (the friend's join then waited for ever).
+ bool strict=false,acceptWorks=true;std::set<std::pair<std::uint64_t,std::uint64_t>> open;   // {receiver, sender}
+ std::map<std::pair<std::uint64_t,std::uint64_t>,std::deque<std::pair<int,steamrelay::Message>>> held;
+ void open_session(std::uint64_t receiver,std::uint64_t sender){if(!open.insert({receiver,sender}).second)return;auto it=held.find({receiver,sender});if(it==held.end())return;for(auto& [ch,m]:it->second)queues[ch][receiver].push_back(m);held.erase(it);}
 };
 struct FakeSteam : steamrelay::RelaySteam {
  FakeNet& net;std::uint64_t id;std::map<std::uint64_t,std::pair<int,std::uint64_t>> calls;std::uint64_t nextCall=1;int sent=0;
  FakeSteam(FakeNet& n,std::uint64_t i):net(n),id(i){}
  std::uint64_t me() override {return id;}
- bool send(std::uint64_t to,const void* d,int n,bool,int ch) override {steamrelay::Message m;m.from=id;m.data.assign(static_cast<const char*>(d),static_cast<const char*>(d)+n);net.queues[ch][to].push_back(m);++sent;return true;}
+ bool send(std::uint64_t to,const void* d,int n,bool,int ch) override {steamrelay::Message m;m.from=id;m.data.assign(static_cast<const char*>(d),static_cast<const char*>(d)+n);++sent;
+  if(!net.strict){net.queues[ch][to].push_back(m);return true;}
+  net.open_session(id,to);if(net.open.count({to,id}))net.queues[ch][to].push_back(m);else net.held[{to,id}].push_back({ch,m});return true;}
  void receive(int ch,std::vector<steamrelay::Message>& out) override {auto& q=net.queues[ch][id];while(!q.empty()){out.push_back(q.front());q.pop_front();}}
- void accept(std::uint64_t) override {}
+ void accept(std::uint64_t from) override {if(net.strict&&net.acceptWorks&&net.held.count({id,from}))net.open_session(id,from);}
  std::string status;std::string link_status(std::uint64_t) override {return status;}
  void close(std::uint64_t peer) override {for(auto& q:net.queues){auto& d=q[peer];d.erase(std::remove_if(d.begin(),d.end(),[&](const steamrelay::Message& m){return m.from==id;}),d.end());}}
  bool is_friend(std::uint64_t other) override {return net.friends.count({id,other})>0;}
@@ -82,6 +90,7 @@ int main(int argc,char** argv){
  std::vector<std::string> atServer;sockaddr_in client{};assert(drain(server,atServer,&client)==1&&atServer[0]=="\xff\xff\xff\xffgetchallenge steam\n"&&client.sin_addr.s_addr==htonl(INADDR_LOOPBACK));
  sendto(server,"\xff\xff\xff\xff" "A00000000 12345",19,0,reinterpret_cast<sockaddr*>(&client),sizeof(client));run({&host,&buddy},4,10);
  std::vector<std::string> atGame;assert(drain(game,atGame)==1&&atGame[0]==std::string("\xff\xff\xff\xff" "A00000000 12345",19));
+ assert(logged(host,"a friend entered the lobby; linking through Steam")&&logged(host,"hello from a friend in the lobby")&&logged(buddy,"the host reached us through Steam"));
  // A packet bigger than any GoldSrc packet is dropped; so is a flood past 3000 a second.
  {std::string big(steamrelay::MaxGamePacket+1,'x');fs.send(1,big.data(),static_cast<int>(big.size()),false,0);run({&host},1,1);atServer.clear();assert(drain(server,atServer)==0);
   for(int i=0;i<3100;++i)fs.send(1,"p",1,false,0);host.step(clock_ms);Sleep(20);atServer.clear();drain(server,atServer);assert(atServer.size()<=3000&&atServer.size()>2900);}
@@ -114,7 +123,25 @@ int main(int argc,char** argv){
  fs.status="relay network 100, session 2, end reason 0, last send error none";host.start_host(serverPort,4,"v0.12.0");run({&host},3);
  buddy.join(host.lobby(),"v0.12.0");run({&buddy},4);assert(buddy.join_state()==steamrelay::JoinState::Linking);
  run({&buddy},2,16000);assert(buddy.join_state()==steamrelay::JoinState::Lost&&logged(buddy,"RELAY link status: relay network 100, session 2, end reason 0, last send error none"));
+ assert(logged(buddy,"RELAY linking: relay network 100, session 2"));   // v0.12.3: while it waits, not only at the end
  host.stop_host();run({&host,&buddy},2);for(auto& q:net.queues)q.clear();
+ // v0.12.3 (Katz 2026-12-10: "it just says trying to connect through relay and never does"; 11 tries, never linked):
+ // with Steam's session rule, and even when the host's AcceptSessionWithUser never takes, the link comes up: the host
+ // says "hi" to each friend in his lobby, which accepts the friend's session from his side, and the friend answers with
+ // his hello at once. While a link waits, both logs say what Steam knows of it every 5 s (a few lines).
+ {net.strict=true;net.acceptWorks=false;net.open.clear();net.held.clear();hs.status="relay network 100, session 1, end reason 0, last send error none";
+  host.start_host(serverPort,4,"v0.12.0");run({&host},3);buddy.stop_join();buddy.join(host.lobby(),"v0.12.0");run({&host,&buddy},20);
+  assert(buddy.join_state()==steamrelay::JoinState::Ready&&host.friends_linked()==1);
+  send_to(game,buddy.local_port(),"\xff\xff\xff\xffgetchallenge steam\n");run({&host,&buddy},4,10);atServer.clear();assert(drain(server,atServer)==1);
+  buddy.stop_join();run({&host},2);host.stop_host();run({&host,&buddy},2);
+  // The host never hears the friend (his messages are lost): the host's log says what Steam knows while it waits.
+  net.open.clear();net.held.clear();host.lines.clear();host.start_host(serverPort,4,"v0.12.0");run({&host},3);
+  buddy.join(host.lobby(),"v0.12.0");clock_ms+=10;buddy.step(clock_ms);assert(buddy.join_state()==steamrelay::JoinState::Linking);
+  net.queues[1][1].clear();net.held.clear();net.strict=false;   // the friend's hello is lost, and he is not stepped again
+  run({&host},8,1000);
+  assert(host.friends_linked()==0&&logged(host,"RELAY waiting for a friend's link: relay network 100, session 1, end reason 0, last send error none"));
+  int waiting=0;run({&host},40,1000);for(const auto& l:host.lines)waiting+=l.find("waiting for a friend's link")!=std::string::npos;assert(waiting==6);
+  buddy.stop_join();host.stop_host();run({&host,&buddy},2);for(auto& q:net.queues)q.clear();net.held.clear();net.open.clear();net.acceptWorks=true;}
  // Nothing a relay logs names a player or an ID.
  for(const auto* r:{&host,&buddy,&stranger,&other})for(const auto& l:r->lines)assert(l.find("player")==std::string::npos||l.find("player in the lobby")!=std::string::npos);
  closesocket(game);closesocket(server);WSACleanup();
@@ -139,6 +166,6 @@ int main(int argc,char** argv){
   for(const auto& p:{page,steamrelay::friends_page_text(named,1,"The host has co-op v\xC3\xA9.",""),steamrelay::friends_page_text(named,0,"",named[0].name),steamrelay::friends_page_text(named,0,"",named[1].name)})
    for(const unsigned char c:p)assert(c=='\n'||(c>=0x20&&c<0x7f));
   assert(steamrelay::friends_page_text(named,0,"",named[1].name).find("Joining Steam friend")!=std::string::npos);}
- std::puts("PASS relay fixture: friends-only lobby with the Join list data, friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines). No Steam or game.");
+ std::puts("PASS relay fixture: friends-only lobby with the Join list data, friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines); v0.12.3: Steam's session rule (a message waits for an accept or a reply), the link comes up when the host's accept never takes (the host says hi first), link status every 5 s while a link waits. No Steam or game.");
  return 0;
 }

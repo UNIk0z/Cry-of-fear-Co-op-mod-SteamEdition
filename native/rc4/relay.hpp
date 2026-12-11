@@ -58,7 +58,8 @@ struct RelaySteam {
 };
 
 constexpr int MaxGamePacket=8192,MaxPacketsPerSecond=3000;
-constexpr std::uint64_t KeepaliveMs=1000,PeerTimeoutMs=30000,MemberPollMs=500,ScanMs=3000,QuickScanMs=500,HelloMs=1000;
+constexpr std::uint64_t KeepaliveMs=1000,PeerTimeoutMs=30000,MemberPollMs=500,ScanMs=3000,QuickScanMs=500,HelloMs=1000,StatusMs=5000;
+constexpr int StatusLines=6;   // link-status lines per link attempt (v0.12.3)
 constexpr unsigned short FriendPortBase=27115;
 constexpr const char* Proto="SCR1";
 
@@ -126,7 +127,7 @@ public:
  // The "bye" is not followed by CloseSessionWithUser: that frees the session at once, unsent messages with it, and
  // the friend would wait 30 s for "The host stopped answering". Unused sessions time out by themselves.
  void stop_host(){
-  if(!hosting_)return;for(auto& [id,p]:peers_){send_control(id,"bye");closesocket(p.sock);}peers_.clear();
+  if(!hosting_)return;for(auto& [id,p]:peers_){send_control(id,"bye");closesocket(p.sock);}peers_.clear();pending_.clear();strangerHello_.clear();
   if(lobby_)steam_.leave_lobby(lobby_);lobby_=0;lobbyCall_=0;hosting_=false;info_.clear();say("RELAY hosting stopped");
  }
  // What the Join list shows of this host: written to the lobby when it changes.
@@ -183,8 +184,11 @@ private:
  // host
  bool hosting_=false;unsigned short gamePort_=27015;int maxPlayers_=4;std::uint64_t lobbyCall_=0,lobby_=0,nextMembers_=0;
  std::map<std::uint64_t,Peer> peers_;std::set<std::uint64_t> members_,refusedLogged_;std::map<std::string,std::string> wanted_,info_;
+ // v0.12.3: friends in the lobby who are not linked yet: the host says "hi" to them every second and logs what Steam
+ // knows of the link every 5 s (a few lines each).
+ struct Pending {std::uint64_t hi=0,status=0;int lines=0;bool heard=false;};std::map<std::uint64_t,Pending> pending_;std::set<std::uint64_t> strangerHello_;
  // friend
- JoinState state_=JoinState::Off;std::uint64_t joinLobby_=0,joinCall_=0,host_=0,hostHeard_=0,nextHello_=0,nextPing_=0;
+ bool heardHi_=false;JoinState state_=JoinState::Off;std::uint64_t joinLobby_=0,joinCall_=0,host_=0,hostHeard_=0,nextHello_=0,nextPing_=0,nextStatus_=0;int statusLines_=0;
  SOCKET local_=INVALID_SOCKET;unsigned short localPort_=0;sockaddr_in gameAddr_{};Flood hostFlood_;std::string why_;
  // list
  bool listing_=false;std::uint64_t nextScan_=0;std::vector<HostRow> rows_;
@@ -200,14 +204,15 @@ private:
    auto it=peers_.find(m.from);
    if(it==peers_.end()){
     if(word!="hello")return;
-    if(!members_.count(m.from))return;   // not in the lobby (yet: the member list is read every 0.5 s; the friend says hello again)
+    if(!members_.count(m.from)){if(strangerHello_.insert(m.from).second)say("RELAY hello from someone not in the lobby list yet");return;}   // the member list is read every 0.5 s; the friend says hello again
+    {auto& pd=pending_[m.from];if(!pd.heard){pd.heard=true;say("RELAY hello from a friend in the lobby");}}
     if(!steam_.is_friend(m.from)){if(refusedLogged_.insert(m.from).second)say("RELAY refused a player in the lobby who is not a Steam friend");return;}
     if(arg!=version_){send_control(m.from,"version "+version_);say("RELAY refused a friend with another co-op version ("+friends_ascii(arg).substr(0,20)+")");return;}
     if(static_cast<int>(peers_.size())>=maxPlayers_-1){send_control(m.from,"full");return;}
     Peer p;p.sock=udp_local(0);if(p.sock==INVALID_SOCKET){say("RELAY could not open a local port for a friend");return;}
     sockaddr_in server{};server.sin_family=AF_INET;server.sin_addr.s_addr=htonl(INADDR_LOOPBACK);server.sin_port=htons(gamePort_);
     if(connect(p.sock,reinterpret_cast<sockaddr*>(&server),sizeof(server))!=0){closesocket(p.sock);say("RELAY could not reach this game's server port");return;}
-    p.heard=now_;it=peers_.emplace(m.from,p).first;send_control(m.from,"ok");say("RELAY a friend linked through Steam ("+std::to_string(peers_.size())+" linked)");return;
+    p.heard=now_;it=peers_.emplace(m.from,p).first;pending_.erase(m.from);send_control(m.from,"ok");say("RELAY a friend linked through Steam ("+std::to_string(peers_.size())+" linked)");return;
    }
    it->second.heard=now_;if(word=="hello")send_control(m.from,"ok");
    else if(word=="bye"){drop_peer(m.from,"left");}
@@ -216,6 +221,7 @@ private:
   if(state_==JoinState::Off||!host_||m.from!=host_)return;
   hostHeard_=now_;
   if(word=="ok"&&state_==JoinState::Linking){state_=JoinState::Ready;say("RELAY linked to the host; connecting the game");}
+  else if(word=="hi"&&state_==JoinState::Linking){if(!heardHi_){heardHi_=true;say("RELAY the host reached us through Steam");}nextHello_=0;}   // v0.12.3: hello again at once
   else if(word=="version")end_join(JoinState::Refused,"The host has co-op "+friends_ascii(arg).substr(0,20)+", you have "+version_+".","RELAY the host runs another co-op version");
   else if(word=="full")end_join(JoinState::Refused,"The host's game is full.","RELAY the host's game is full");
   else if(word=="bye")end_join(JoinState::Lost,"The host stopped hosting.","RELAY the host stopped hosting");
@@ -241,8 +247,15 @@ private:
   if(!lobby_)return;
   if(wanted_!=info_){for(const auto& [k,v]:wanted_)if(!info_.count(k)||info_[k]!=v)steam_.set_lobby(lobby_,k.c_str(),v.c_str());info_=wanted_;}
   if(now_>=nextMembers_){nextMembers_=now_+MemberPollMs;members_.clear();
-   for(auto id:steam_.lobby_members(lobby_)){if(id==steam_.me())continue;members_.insert(id);if(steam_.is_friend(id))steam_.accept(id);}
-   for(auto it=peers_.begin();it!=peers_.end();){const auto id=it->first;++it;if(!members_.count(id))drop_peer(id,"left the lobby");}}
+   for(auto id:steam_.lobby_members(lobby_)){if(id==steam_.me())continue;members_.insert(id);if(steam_.is_friend(id)){steam_.accept(id);if(!peers_.count(id)&&!pending_.count(id)){pending_[id];say("RELAY a friend entered the lobby; linking through Steam");}}}
+   for(auto it=peers_.begin();it!=peers_.end();){const auto id=it->first;++it;if(!members_.count(id))drop_peer(id,"left the lobby");}
+   for(auto it=pending_.begin();it!=pending_.end();)if(!members_.count(it->first))it=pending_.erase(it);else ++it;}
+  // v0.12.3 (Katz: "it just says trying to connect through relay and never does"): the host does not only wait for the
+  // friend's hello. Sending to him accepts his Steam session (SendMessageToUser accepts a pending session request) and
+  // opens one from this side, so the link starts from both ends; he answers "hi" with his hello at once.
+  for(auto& [id,pd]:pending_){
+   if(now_>=pd.hi){pd.hi=now_+HelloMs;send_control(id,"hi");}
+   if(now_>=pd.status&&pd.lines<StatusLines){if(pd.status){const auto st=steam_.link_status(id);if(!st.empty()){++pd.lines;say("RELAY waiting for a friend's link: "+st);}}pd.status=now_+StatusMs;}}
   for(auto it=peers_.begin();it!=peers_.end();){
    auto& p=it->second;const auto id=it->first;++it;
    for(int n=0;n<256;++n){const int got=recv(p.sock,buffer_,MaxGamePacket+1,0);if(got<=0)break;if(got<=MaxGamePacket)steam_.send(id,buffer_,got,false,0);}
@@ -256,10 +269,11 @@ private:
    if(r==0)return;const auto owner=steam_.lobby_owner(joinLobby_);
    if(!owner||!steam_.is_friend(owner)){end_join(JoinState::Refused,"The host is not on your Steam friends list.","RELAY the lobby's host is not a Steam friend");return;}
    host_=owner;
-   state_=JoinState::Linking;hostHeard_=now_;nextHello_=0;say("RELAY in the host's lobby; linking through Steam");
+   state_=JoinState::Linking;hostHeard_=now_;nextHello_=0;nextStatus_=now_+StatusMs;statusLines_=0;heardHi_=false;say("RELAY in the host's lobby; linking through Steam");
   }
   if(state_!=JoinState::Linking&&state_!=JoinState::Ready)return;
   if(state_==JoinState::Linking&&now_>=nextHello_){nextHello_=now_+HelloMs;send_control(host_,"hello "+version_);}
+  if(state_==JoinState::Linking&&now_>=nextStatus_&&statusLines_<StatusLines){const auto st=steam_.link_status(host_);if(!st.empty()){++statusLines_;say("RELAY linking: "+st);}nextStatus_=now_+StatusMs;}
   if(state_==JoinState::Ready&&now_>=nextPing_){nextPing_=now_+KeepaliveMs;send_control(host_,"ping");}
   for(int n=0;n<256;++n){sockaddr_in from{};int len=sizeof(from);const int got=recvfrom(local_,buffer_,MaxGamePacket+1,0,reinterpret_cast<sockaddr*>(&from),&len);if(got<=0)break;
    if(from.sin_addr.s_addr!=htonl(INADDR_LOOPBACK)||got>MaxGamePacket)continue;gameAddr_=from;steam_.send(host_,buffer_,got,false,0);}
