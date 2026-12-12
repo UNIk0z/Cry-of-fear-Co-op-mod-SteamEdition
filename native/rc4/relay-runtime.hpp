@@ -22,6 +22,8 @@ static_assert(sizeof(FriendGameInfo)==24&&offsetof(FriendGameInfo,lobby)==16,"Fr
 struct LobbyCreated {int result;std::uint64_t lobby;};   // callback 513
 static_assert(sizeof(LobbyCreated)==16&&offsetof(LobbyCreated,lobby)==8,"LobbyCreated_t");
 struct LobbyEnter {std::uint64_t lobby;std::uint32_t permissions;bool locked;std::uint32_t response;};   // callback 504; response 1 = success
+struct RelayStatus {int avail=0,pinging=0,config=0,anyRelay=0;char debug[256]{};};   // SteamRelayNetworkStatus_t (isteamnetworkingutils.h)
+static_assert(sizeof(RelayStatus)==272&&offsetof(RelayStatus,anyRelay)==12,"SteamRelayNetworkStatus_t");
 static_assert(sizeof(LobbyEnter)==24&&offsetof(LobbyEnter,response)==16,"LobbyEnter_t");
 #define SC_PAD(n) virtual void pad##n()=0;
 class Client012 {public:
@@ -65,6 +67,7 @@ class Utils010 {public:
  virtual bool IsAPICallCompleted(std::uint64_t call,bool* failed)=0;                         // 11
  SC_PAD(12)
  virtual bool GetAPICallResult(std::uint64_t call,void* out,int size,int callback,bool* failed)=0;   // 13
+ virtual void RunFrame()=0;                                                                  // 14 (STEAM_PRIVATE_API; what SteamAPI_RunCallbacks calls)
 };
 class NetMessages002 {public:
  virtual int SendMessageToUser(const Identity& to,const void* data,std::uint32_t size,int flags,int channel)=0;   // 0
@@ -76,7 +79,7 @@ class NetMessages002 {public:
 };
 class NetUtils004 {public:
  SC_PAD(0)
- virtual int GetRelayNetworkStatus(void* details)=0;                                         // 1 (ESteamNetworkingAvailability)
+ virtual int GetRelayNetworkStatus(RelayStatus* details)=0;                                   // 1 (ESteamNetworkingAvailability)
  SC_PAD(2)SC_PAD(3)SC_PAD(4)SC_PAD(5)SC_PAD(6)
  virtual bool CheckPingDataUpToDate(float maxAge)=0;                                        // 7 (InitRelayNetworkAccess calls it with 1e10)
  SC_PAD(8)SC_PAD(9)SC_PAD(10)SC_PAD(11)SC_PAD(12)SC_PAD(13)SC_PAD(14)SC_PAD(15)
@@ -85,7 +88,7 @@ class NetUtils004 {public:
 #undef SC_PAD
 }  // namespace steamabi
 
-constexpr const char* CoopVersion="v0.12.3";
+constexpr const char* CoopVersion="v0.12.4";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -123,9 +126,9 @@ public:
  // SteamNetConnectionInfo_t (steamnetworkingtypes.h, pack 8): m_eState +176, m_eEndReason +180, 696 bytes.
  std::string link_status(std::uint64_t peer) override {
   steamabi::Identity id;id.id=peer;alignas(8) unsigned char info[1024]{};
-  const int relay=netUtils_->GetRelayNetworkStatus(nullptr),state=net_->GetSessionConnectionInfo(id,info,nullptr);
+  const std::string relay=relay_network();const int state=net_->GetSessionConnectionInfo(id,info,nullptr);
   const int reason=load<int>(info,176)==state?load<int>(info,180):0;
-  return "relay network "+std::to_string(relay)+", session "+std::to_string(state)+", end reason "+std::to_string(reason)+", last send error "+(lastSendError_?std::to_string(lastSendError_):std::string("none"));
+  return "relay network "+relay+", session "+std::to_string(state)+", end reason "+std::to_string(reason)+", last send error "+(lastSendError_?std::to_string(lastSendError_):std::string("none"));
  }
  void receive(int channel,std::vector<steamrelay::Message>& out) override {
   void* got[64]{};const int n=net_->ReceiveMessagesOnChannel(channel,got,64);
@@ -155,7 +158,18 @@ public:
  std::vector<std::uint64_t> lobby_members(std::uint64_t lobby) override {std::vector<std::uint64_t> out;const int n=mm_->GetNumLobbyMembers(lobby);for(int i=0;i<n&&i<16;++i)out.push_back(mm_->GetLobbyMemberByIndex(lobby,i).value);return out;}
  std::uint64_t lobby_owner(std::uint64_t lobby) override {return mm_->GetLobbyOwner(lobby).value;}
  bool releaseBroken=false,iceOff=false;
- int relay_network(){return netUtils_?netUtils_->GetRelayNetworkStatus(nullptr):0;}
+ // v0.12.4: the relay network's state, then (in brackets) its network config and its best relay: 100 = ready, 2 = waiting,
+ // 3 = trying, negative = failed (ESteamNetworkingAvailability). Numbers only; Steam's debug text can hold addresses.
+ std::string relay_network(){if(!netUtils_)return "0";steamabi::RelayStatus s{};const int a=netUtils_->GetRelayNetworkStatus(&s);
+  return std::to_string(a)+" (config "+std::to_string(s.config)+", relay "+std::to_string(s.anyRelay)+")";}
+ // v0.12.4 (Katz 2026-12-12: friends still stuck on joining; every log: "relay network 2", waiting, for minutes): the
+ // Steam client runs Valve's relay network for this game inside the game, and it moves on only when the game calls
+ // ISteamUtils::RunFrame now and then. SteamAPI_RunCallbacks does that (the game's own steam_api.dll: SteamUtils005
+ // slot 14), and CoFLink's loop does it (SteamAPI_ManualDispatch_RunFrame), but GoldSrc never calls RunCallbacks: hw.dll
+ // reads Steam's callbacks itself with Steam_BGetCallback (decomp sv_steam3.cpp CSteam3Client::RunFrame). So in Cry of
+ // Fear the relay network waited for ever, both games' links stayed "connecting" and the friend waited at "joining".
+ // Called on the game's main thread (client-menu.hpp menu_hold_timer, every 50 ms), the thread that reads the callbacks.
+ void run_frame(){if(utils_&&alive())utils_->RunFrame();}
 private:
  steamabi::User023* user_=nullptr;steamabi::Friends017* friends_=nullptr;steamabi::Utils010* utils_=nullptr;steamabi::Matchmaking009* mm_=nullptr;
  steamabi::NetMessages002* net_=nullptr;steamabi::NetUtils004* netUtils_=nullptr;std::uint64_t me_=0;int(__cdecl* pipe_)()=nullptr;void* releaseChecked_=nullptr;int lastSendError_=0;
@@ -187,6 +201,8 @@ void relay_step(void*){
  for(const auto& l:lines)session_log(l.c_str());
  Sleep(1);
 }
+// v0.12.4: Steam's periodic work for the relay network, on the game's main thread (see SteamClientRelay::run_frame).
+void relay_run_frame(){if(relayRuntime.ready)relayRuntime.steam.run_frame();}
 // Made on first use (hosting with sc_friends, the Join list, a join). False without Steam: the relay stays off.
 bool relay_ready(){
  auto& r=relayRuntime;if(r.tried)return r.ready;r.tried=true;
@@ -194,7 +210,7 @@ bool relay_ready(){
  if(!r.steam.bind(r.why)){log(("[STORYCOOP_RC4] RELAY off: "+r.why+"\n").c_str());return false;}
  r.core=new steamrelay::Relay(r.steam);timeBeginPeriod(1);
  if(!r.worker.start(&relay_step,nullptr)){r.why="no thread for the relay";log("[STORYCOOP_RC4] RELAY off: no thread\n");return false;}
- r.ready=true;log(("[STORYCOOP_RC4] RELAY ready (Steam relay network "+std::to_string(r.steam.relay_network())+(r.steam.iceOff?", no direct connections)\n":", direct connections could not be turned off)\n")).c_str());return true;
+ r.ready=true;log(("[STORYCOOP_RC4] RELAY ready (Steam relay network "+r.steam.relay_network()+(r.steam.iceOff?", no direct connections)\n":", direct connections could not be turned off)\n")).c_str());return true;
 }
 // DllMain, DLL_PROCESS_DETACH: when the engine unloads this DLL (it quits, or restarts its video) the relay thread
 // must not run on in it. At process end (reserved set) Windows has already stopped the thread.

@@ -191,12 +191,14 @@ void skip_key_poll(bool gameuiActive){
 }
 void qol_timer();void team_line_patch();void session_join_started(const std::string& target);void session_joined_report();   // qol-runtime.hpp (v0.9)
 std::uint64_t steam_own_id();   // relay-runtime.hpp (v0.12.1: sent with sc_mdl)
+void relay_run_frame();          // relay-runtime.hpp (v0.12.4: Steam's relay network moves on only with RunFrame)
 void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
  // v0.7.1: R does not depend on the pause guard. A game whose engine or GameUI build is
  // not the pinned one had no R at all, and its player's missing vote blocked everybody.
  pause_probe();const bool active=pauseProbe.ready&&reinterpret_cast<bool(__thiscall*)(void*)>((*reinterpret_cast<void***>(pauseProbe.ui))[11])(pauseProbe.ui);
  skip_key_poll(active);if(pauseProbe.ready)menu_hold(active);
  qol_timer();
+ relay_run_frame();
 }
 void menu_hold_start(){auto set=reinterpret_cast<UINT_PTR(WINAPI*)(HWND,UINT_PTR,UINT,TIMERPROC)>(user32_proc("SetTimer"));if(clientImage&&!menuTimer&&set)menuTimer=set(nullptr,0,50,&menu_hold_timer);}
 bool gameuiTried=false;

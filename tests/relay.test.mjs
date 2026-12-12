@@ -62,3 +62,16 @@ test('every Steam interface slot the adapter calls matches the Steamworks SDK he
   assert.ok(fs.readFileSync(path.join(dir,file),'utf8').includes(`#define ${define} "${version}"`),version);assert.ok(runtime.includes(`"${version}"`),version);
  }
 });
+
+// v0.12.4 (Katz 2026-12-12, friends still stuck on joining; every log: "relay network 2" = waiting, for minutes): GoldSrc
+// reads Steam's callbacks itself (Steam_BGetCallback) and never calls SteamAPI_RunCallbacks, whose ISteamUtils::RunFrame
+// is what moves Valve's relay network on inside the game. The adapter calls it on the game's main thread.
+test('Steam RunFrame runs on the game main thread while the relay is up; the link status names the stuck part',()=>{
+ const menu=read('native/rc4/client-menu.hpp').replaceAll('\r\n','\n'),rt=runtime.replaceAll('\r\n','\n');
+ assert.ok(menu.includes(' qol_timer();\n relay_run_frame();\n}')&&menu.includes('menuTimer=set(nullptr,0,50,&menu_hold_timer);'));
+ assert.ok(rt.includes('void relay_run_frame(){if(relayRuntime.ready)relayRuntime.steam.run_frame();}'));
+ assert.ok(rt.includes('void run_frame(){if(utils_&&alive())utils_->RunFrame();}'));
+ assert.ok(declared().Utils010.some(([slot,name])=>slot===14&&name==='RunFrame'));
+ assert.ok(!rt.slice(rt.indexOf('void relay_step(void*){'),rt.indexOf('\n}\n',rt.indexOf('void relay_step(void*){'))).includes('run_frame'));   // never on the relay thread
+ assert.ok(rt.includes('" (config "+std::to_string(s.config)+", relay "+std::to_string(s.anyRelay)+")"')&&!rt.includes('s.debug'));   // numbers only
+});
