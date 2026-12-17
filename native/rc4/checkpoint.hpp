@@ -33,6 +33,9 @@ struct SavedPlayer {
  int phoneMessage=0,phoneDisabled=0;
  // Schema 8 (v0.5): the two weapons of a dual wield (classnames, empty: none).
  std::string dualA,dualB;
+ // Schema 9 (v0.12.5, Katz: "make sure the upgraded glock that has the flashlight is also saved"): the Glock's
+ // taclight (CGlock m_bTaclight, weapon +0x200, set by AttachTaclight hl.dll 100456FA).
+ bool taclight=false;
 };
 // Schema 8 (v0.5): the host's setup for this playthrough, fixed once it starts.
 struct SessionOptions {bool have=false;int maxPlayers=2,collision=1,friendlyFire=0;};

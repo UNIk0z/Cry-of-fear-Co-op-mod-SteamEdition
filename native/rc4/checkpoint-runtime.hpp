@@ -164,6 +164,11 @@ bool item_object(std::uint32_t bits,Edict*& entity,void*& memory){
  for(const auto& item:allocations){const auto& a=item.second;if(live(item.first)&&reinterpret_cast<std::uint32_t>(a.memory)==bits&&a.bytes>=0x1e8&&serial(item.first)==a.serial&&eng<void*(__cdecl*)(Edict*)>(64)(item.first)==a.memory){entity=item.first;memory=a.memory;return std::strncmp(classname(entity),"weapon_",7)==0;}}
  return false;
 }
+// v0.12.5: CGlock m_bTaclight (+0x200, AttachTaclight hl.dll 100456FA), read or set only inside the Glock's own allocation.
+bool glock_taclight(Edict* glock,bool set=false){
+ auto it=allocations.find(glock);if(it==allocations.end()||it->second.serial!=serial(glock)||it->second.bytes<=0x200||std::strcmp(classname(glock),"weapon_glock"))return false;
+ if(set)store<unsigned char>(it->second.memory,0x200,1);return load<unsigned char>(it->second.memory,0x200)!=0;
+}
 bool weapon_list(Edict* actor,std::vector<std::pair<Edict*,void*>>& list){
  void* p=nullptr;std::size_t n=0;if(!player_memory(actor,p,n))return false;std::set<std::uint32_t> visited;
  for(int k=0;k<6;++k){auto bits=load<std::uint32_t>(p,0x2514+k*4);while(bits){Edict* entity=nullptr;void* memory=nullptr;if(list.size()>=32||!visited.insert(bits).second||!item_object(bits,entity,memory))return false;
@@ -258,7 +263,7 @@ bool capture_player(Edict* actor,SavedPlayer& result,bool strict=true,bool reada
  // weapon_dualweapon (coop-fixes-006) only pairs two owned weapons: it is
  // not saved; a dual wielder is saved holding the weapon hand (pose_item).
  bool dual=false;
- for(const auto& item:list){const std::string name=classname(item.first);if(name=="weapon_action"||name=="weapon_dualweapon"){if(reinterpret_cast<std::uint32_t>(item.second)==active){foundActive=true;dual=name=="weapon_dualweapon";}continue;}result.weapons.push_back({name,load<int>(item.second,0x1e4),load<int>(item.second,0x1dc)});if(reinterpret_cast<std::uint32_t>(item.second)==active){result.equipped=name;foundActive=true;}}
+ for(const auto& item:list){const std::string name=classname(item.first);if(name=="weapon_action"||name=="weapon_dualweapon"){if(reinterpret_cast<std::uint32_t>(item.second)==active){foundActive=true;dual=name=="weapon_dualweapon";}continue;}result.weapons.push_back({name,load<int>(item.second,0x1e4),load<int>(item.second,0x1dc)});if(name=="weapon_glock"&&glock_taclight(item.first))result.taclight=true;if(reinterpret_cast<std::uint32_t>(item.second)==active){result.equipped=name;foundActive=true;}}
  // v0.5 (schema 8): which two weapons the dual wield pairs (item ids at +0x1E70/+0x1E74).
  if(dual)for(const auto& item:list){const std::string name=classname(item.first);if(name=="weapon_action"||name=="weapon_dualweapon")continue;const int id=load<int>(item.second,0x168);if(id==load<int>(p,0x1e70)&&result.dualA.empty())result.dualA=name;else if(id==load<int>(p,0x1e74)&&result.dualB.empty())result.dualB=name;}
  if(dual){const int hand=pose_item(load<int>(p,0x1e70),load<int>(p,0x1e74));for(const auto& item:list){const std::string name=classname(item.first);if(name!="weapon_action"&&name!="weapon_dualweapon"&&(result.equipped.empty()||load<int>(item.second,0x168)==hand)&&(load<int>(item.second,0x168)==load<int>(p,0x1e70)||load<int>(item.second,0x168)==load<int>(p,0x1e74)))result.equipped=name;}}
@@ -339,7 +344,7 @@ bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose
   SavedPlayer armed;if(!capture_player(e,armed)){hard+=" after-weapons:"+checkpointFailure;return;}
   for(const auto& name:saved.inventory)if(name.rfind("inventoryitems/",0)==0&&!weapon_card(name)&&std::find(armed.inventory.begin(),armed.inventory.end(),name)==armed.inventory.end()){if(full()){soft+=" no-room:"+name;continue;}if(!helper_use_pairs("cof_giveitems",{{"message",name},{"spawnflags","1"}},e))soft+=" give-item:"+name;}
   std::vector<std::pair<Edict*,void*>> list;if(!weapon_list(e,list)){hard+=" weapon-list";return;}
-  for(const auto& w:saved.weapons){if(noRoom.count(w.name))continue;auto it=std::find_if(list.begin(),list.end(),[&](const auto& item){return w.name==classname(item.first);});if(it==list.end()){hard+=" absent:"+w.name;continue;}if(load<int>(it->second,0x1dc)!=w.ammoIndex){hard+=" ammo-index:"+w.name;continue;}store(it->second,0x1e4,w.clip);}
+  for(const auto& w:saved.weapons){if(noRoom.count(w.name))continue;auto it=std::find_if(list.begin(),list.end(),[&](const auto& item){return w.name==classname(item.first);});if(it==list.end()){hard+=" absent:"+w.name;continue;}if(load<int>(it->second,0x1dc)!=w.ammoIndex){hard+=" ammo-index:"+w.name;continue;}store(it->second,0x1e4,w.clip);if(w.name=="weapon_glock"&&saved.taclight&&glock_taclight(it->first,true)){}}   // v0.12.5: the taclight (schema 9); Deploy and ItemPostFrame set the body
   void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n)){hard+=" memory";return;}auto ev=vars(e);store(ev,0x164,saved.health);store(p,0x21f0,saved.stamina);std::memcpy(static_cast<unsigned char*>(p)+0x2540,saved.ammo.data(),sizeof(saved.ammo));std::memcpy(static_cast<unsigned char*>(p)+0x22c8,saved.items.data(),sizeof(saved.items));store(p,0x1ef4,saved.tapes);store(p,0x22a8,saved.battery);store<unsigned char>(p,0x226c,saved.usedSyringe?1:0);
   // User report: after Continue the first recorder Use only printed the
   // first-encounter line and saved nothing. CTapeRecorder::TapeUse (1007C987)
@@ -354,7 +359,7 @@ bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose
   {SavedPlayer slots;if(capture_player(e,slots)){void* qp=nullptr;std::size_t qn=0;if(player_memory(e,qp,qn)){quick_restore(qp,saved,slots);quick_notice_want(e);}}}
   SavedPlayer check;if(!capture_player(e,check)){hard+=" readback:"+checkpointFailure;return;}
   if(clearExtras&&noRoom.empty()&&check.weapons.size()!=saved.weapons.size())hard+=" weapons";if(check.phoneMessage!=saved.phoneMessage||check.phoneDisabled!=saved.phoneDisabled)soft+=" phone";if(check.health!=saved.health)hard+=" health";if(check.stamina!=saved.stamina)hard+=" stamina";if(check.ammo!=saved.ammo)hard+=" reserve";if(check.items!=saved.items)hard+=" counters";
-  if(check.tapes!=saved.tapes)hard+=" tapes";if(check.healthCap!=saved.healthCap||check.nightVision!=saved.nightVision)soft+=" story";if(check.battery!=saved.battery)hard+=" battery";if(check.usedSyringe!=saved.usedSyringe)hard+=" syringe";
+  if(check.tapes!=saved.tapes)hard+=" tapes";if(saved.taclight&&!check.taclight)soft+=" taclight";if(check.healthCap!=saved.healthCap||check.nightVision!=saved.nightVision)soft+=" story";if(check.battery!=saved.battery)hard+=" battery";if(check.usedSyringe!=saved.usedSyringe)hard+=" syringe";
   for(const auto& w:saved.weapons)if(!noRoom.count(w.name)&&std::none_of(check.weapons.begin(),check.weapons.end(),[&](const auto& q){return q.name==w.name&&q.clip==w.clip&&q.ammoIndex==w.ammoIndex;}))hard+=" clip:"+w.name;
   if(check.equipped!=saved.equipped||!saved.dualA.empty())equip_want(e,saved);
   if(check.equipped!=saved.equipped)soft+=" equipped (retrying)";

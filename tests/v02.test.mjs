@@ -41,8 +41,8 @@ test('v0.2 adapter: no model hiding, door music command, scene teleports, ladder
  assert.ok(adapter.includes('scene_teleport_frame(e)')&&coop.includes('scene_watched(o,now)!=camera'));
  assert.ok(ladder.includes('1024.f*1024.f')&&!ladder.includes('384.f*384.f')&&ladder.includes('0x20u'));
  const idle=coop.slice(coop.indexOf('// --- P2 idle camera diagnostics'),coop.indexOf('// --- "stuck"'));assert.ok(idle.length>500&&!/store\(/.test(idle));
- assert.ok(/w\.put<std::uint32_t>\([78]\)/.test(format)&&/version>[78]/.test(format)&&ckp.includes('loadedCheckpoint.music'));
- assert.ok(/@\(1,2,3,4,5,6,7(,8)?\)/.test(fs.readFileSync(path.join(repo,'scripts','read-coop-checkpoint.ps1'),'utf8')));
+ assert.ok(/w\.put<std::uint32_t>\([789]\)/.test(format)&&/version>[789]/.test(format)&&ckp.includes('loadedCheckpoint.music'));
+ assert.ok(/@\(1,2,3,4,5,6,7(,8)?(,9)?\)/.test(fs.readFileSync(path.join(repo,'scripts','read-coop-checkpoint.ps1'),'utf8')));
  assert.equal(V02_PARENT,PACKAGE_V02_PARENT);
  // Still exactly one direct call into the pinned game DLL.
  assert.equal((src('story-runtime.hpp').match(/0xDE990/g)??[]).length,1);

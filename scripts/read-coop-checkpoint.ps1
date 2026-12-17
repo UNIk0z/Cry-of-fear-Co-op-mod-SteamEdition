@@ -38,7 +38,7 @@ function Read-CoopCheckpointSlot([string]$GameDirectory,[int]$Slot) {
         $info=Get-Item -LiteralPath $file
         if (($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -lt 56 -or $info.Length -gt 65536) { continue }
         $bytes=[IO.File]::ReadAllBytes($file)
-        if ([Text.Encoding]::ASCII.GetString($bytes,0,8) -cne 'COFCKP01' -or [BitConverter]::ToUInt32($bytes,8) -notin @(1,2,3,4,5,6,7,8) -or [BitConverter]::ToUInt32($bytes,12) -ne $bytes.Length -or [BitConverter]::ToUInt32($bytes,16) -ne (Get-CoopCheckpointCrc32 $bytes)) { continue }
+        if ([Text.Encoding]::ASCII.GetString($bytes,0,8) -cne 'COFCKP01' -or [BitConverter]::ToUInt32($bytes,8) -notin @(1,2,3,4,5,6,7,8,9) -or [BitConverter]::ToUInt32($bytes,12) -ne $bytes.Length -or [BitConverter]::ToUInt32($bytes,16) -ne (Get-CoopCheckpointCrc32 $bytes)) { continue }
         $end=20
         while ($end -lt 52 -and $bytes[$end] -ne 0) { $end++ }
         if ($end -eq 52) { continue }

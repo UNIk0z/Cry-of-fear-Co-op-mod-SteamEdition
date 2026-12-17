@@ -292,6 +292,41 @@ int main(int argc,char** argv_){
   now(40.f);phone_frame();assert(used.empty());store(pd(p1),0x1f14,1);now(41.f);lines.clear();phone_frame();
   assert(std::count(used.begin(),used.end(),std::string("cof_phonedisable"))==1&&load<int>(pd(p2),0x1f14)==1&&logged("PHONE died for player=1: also for player=2"));
   store(pd(p1),0x1f14,0);now(42.f);phone_frame();now(43.f);phone_frame();assert(load<int>(pd(p2),0x1f14)==1&&std::count(used.begin(),used.end(),std::string("cof_phonedisable"))==1);   // a battery fixes one phone, nobody else's
+  // v0.12.5: a battery combined while another item is held: the phone comes out (CMobile::ItemPostFrame swaps it only
+  // in the hand), and once FixBattery is done a phone in flash mode gets its light back.
+  {auto item=[&](int i,const char* cls){auto e=&entities[i];*e={};store(e,0,0);store(e,4,400+i);store(ev(e),0,intern(cls));allocate(e,0x200);return pd(e);};
+   const auto bits=[](void* m){return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(m));};
+   void* glock=item(29,"weapon_glock");void* phone=item(30,"weapon_mobile");auto count=[&]{return std::count(used.begin(),used.end(),std::string("cof_weaponswitch"));};
+   store<std::uint32_t>(pd(p2),0x2514,bits(glock));store<std::uint32_t>(glock,0x164,bits(phone));store<std::uint32_t>(phone,0x164,0u);store<std::uint32_t>(pd(p2),0x252c,bits(glock));
+   store(pd(p2),0x1e98,1);store(pd(p2),0x5d0,0u);used.clear();lines.clear();store(globals,0x0c,intern("s4_subway2st1_e2"));   // between the phone's death and the battery
+   now(50.f);battery_frame(p2);assert(count()==0&&!load<unsigned char>(phone,0x1f8));   // a dead phone and no battery yet
+   store<unsigned char>(phone,0x1f8,1);now(50.3f);battery_frame(p2);assert(count()==0);   // half a second for the game's own switch
+   now(50.9f);battery_frame(p2);assert(count()==1&&logged("PHONE battery waits for player=2: phone taken out (asked)"));
+   now(51.3f);battery_frame(p2);assert(count()==1);   // not again for 3 s
+   store<std::uint32_t>(pd(p2),0x252c,bits(phone));now(54.5f);battery_frame(p2);assert(count()==1);   // in the hand: the game swaps it
+   store<unsigned char>(phone,0x1f8,0);store(pd(p2),0x1f14,0);now(56.f);battery_frame(p2);
+   assert((load<unsigned>(pd(p2),0x5d0)&1u)&&logged("PHONE battery in for player=2: light on again"));
+   lines.clear();now(57.f);battery_frame(p2);assert(!logged("PHONE battery"));   // once
+   // A burning flare in the hand is never put away for it (CFlare::Holster throws a lit flare).
+   void* flare=item(31,"weapon_flare");store(ev(&entities[31]),0x248,1);store<std::uint32_t>(pd(p2),0x252c,bits(flare));
+   store(pd(p2),0x1f14,1);store(pd(p2),0x5d0,0u);store<unsigned char>(phone,0x1f8,1);now(60.f);battery_frame(p2);now(61.f);battery_frame(p2);assert(count()==1);
+   store(ev(&entities[31]),0x248,2);now(64.5f);battery_frame(p2);assert(count()==2);   // burnt out: the phone comes out
+   store<unsigned char>(phone,0x1f8,0);store(pd(p2),0x1e98,0);store(pd(p2),0x1f14,0);now(66.f);battery_frame(p2);assert(!(load<unsigned>(pd(p2),0x5d0)&1u)&&logged("PHONE battery in for player=2\n"));   // text mode: no light
+   // v0.12.5: past the battery maps a dead phone (a save or a level change that kept it) gets its battery the game's way.
+   store(globals,0x0c,1);store<std::uint32_t>(pd(p2),0x252c,bits(phone));store(pd(p2),0x1f14,1);lines.clear();now(70.f);battery_frame(p2);
+   assert(load<unsigned char>(phone,0x1f8)==1&&logged("PHONE dead past the battery for player=2 on s4_start: battery put in"));
+   store<unsigned char>(phone,0x1f8,0);store(pd(p2),0x1f14,0);now(71.f);battery_frame(p2);assert(logged("PHONE battery in for player=2"));
+   store(pd(p2),0x1f14,1);store(globals,0x0c,intern("s4_subtunnel1_e0"));now(72.f);battery_frame(p2);assert(!load<unsigned char>(phone,0x1f8));store(pd(p2),0x1f14,0);store(globals,0x0c,1);   // dead there in the story
+   store(pd(p2),0x1f14,1);store(globals,0x0c,intern("s4_subway2st2_e1"));lines.clear();now(73.f);battery_frame(p2);assert(load<unsigned char>(phone,0x1f8)==1&&logged("PHONE dead past the battery for player=2 on s4_subway2st2_e1"));   // after the battery map
+   store<unsigned char>(phone,0x1f8,0);store(pd(p2),0x1f14,0);store(globals,0x0c,1);now(74.f);battery_frame(p2);
+   store<std::uint32_t>(pd(p2),0x2514,0u);store<std::uint32_t>(pd(p2),0x252c,0u);for(int i:{29,30,31}){release(&entities[i]);store(&entities[i],0,1);}batteryWatch.clear();}
+  // v0.12.5: a flare burning in a teammate's hand is sent to the others with the game's flare light (renderfx 68).
+  {std::array<unsigned char,0x100> fs{};store(pd(p2),0x5d0,16u);assert(flare_state(fs.data(),p2,p1)&&load<int>(fs.data(),0x54)==68);
+   fs={};assert(!flare_state(fs.data(),p2,p2)&&load<int>(fs.data(),0x54)==0);   // his own packet: his own client lights it
+   fs={};store<int>(fs.data(),0x54,19);assert(flare_state(fs.data(),p2,p1)&&load<int>(fs.data(),0x54)==68);   // over the far outline
+   fs={};store<int>(fs.data(),0x54,5);assert(!flare_state(fs.data(),p2,p1)&&load<int>(fs.data(),0x54)==5);   // a game effect stays
+   fs={};store(ev(p2),0x174,2);assert(!flare_state(fs.data(),p2,p1));store(ev(p2),0x174,0);   // not while down
+   fs={};store(pd(p2),0x5d0,8u);assert(!flare_state(fs.data(),p2,p1)&&load<int>(fs.data(),0x54)==0);store(pd(p2),0x5d0,0u);}
   // Facing after a story teleport: the destination's yaw, not the moved player's old view.
   store(ev(p1),0x54,10.f);store(ev(p2),8,1500.f);lastAngles.clear();int failed=0;assert(story_gather(p1,160.f,failed,90.f)==1&&lastAngles=="0 90.00 0");
   store(ev(p2),8,1500.f);lastAngles.clear();assert(story_gather(p1,160.f,failed)==1&&lastAngles=="0 10.00 0");   // no destination (a scene's end): the leader's

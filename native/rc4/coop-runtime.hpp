@@ -2261,12 +2261,12 @@ bool climbing(Edict* e){void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n)
 // only once that climb's usercmd has shown one (the case v0.10.8 was for); until then the game's commands own them.
 int ladder_keys(Edict* e){auto v=vars(e);return v?load<int>(v,0x184)&(8|16):0;}
 void ladder_input_frame(Edict* e,int held){
- void* p=nullptr;std::size_t n=0;auto v=vars(e);if(!scoped()||!v||!player_memory(e,p,n))return;
+ void* p=nullptr;std::size_t n=0;auto v=vars(e);if(!scoped()||!v||!player_memory(e,p,n)){climbCameras.erase(e);return;}
  const auto handle=load<std::uint32_t>(p,PlayerScene);auto cam=ladder_tracked(handle);
  if(handle&&globals&&ladderTraceLines<40&&(!cam||!ladder_is_camera(cam))){   // a camera that is no climb's while a climb holds him
   for(const auto& l:ladders)if(serial(l.seat.e)==l.seat.serial&&l.seat.climber==eng<int(__cdecl*)(Edict*)>(71)(e)){const float now=load<float>(globals,0);auto& at=ladderTraceAt[e];
    if(now>=at){at=now+1.f;++ladderTraceLines;char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER trace player=%d on %s: his camera is %s, not the climb's\n",l.seat.climber,l.seat.name.c_str(),cam?classname(cam):"gone");log(line);}}}
- if(!cam||!ladder_is_camera(cam))return;auto cv=vars(cam);if(!cv)return;
+ if(!cam||!ladder_is_camera(cam)){climbCameras.erase(e);return;}auto cv=vars(cam);if(!cv)return;climbCameras[e]={cam,serial(cam)};
  auto& input=ladderInputs[cam];if(input.serial!=serial(cam))input={serial(cam),false};if(held)input.usercmd=true;
  const int was=load<int>(cv,0x184);if(input.usercmd&&(was&24)!=held)store(cv,0x184,(was&~24)|held);
  if(globals&&ladderTraceLines<40){const float now=load<float>(globals,0);auto& at=ladderTraceAt[e];

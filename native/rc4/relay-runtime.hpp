@@ -88,7 +88,7 @@ class NetUtils004 {public:
 #undef SC_PAD
 }  // namespace steamabi
 
-constexpr const char* CoopVersion="v0.12.4";
+constexpr const char* CoopVersion="v0.12.5";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -162,17 +162,44 @@ public:
  // 3 = trying, negative = failed (ESteamNetworkingAvailability). Numbers only; Steam's debug text can hold addresses.
  std::string relay_network(){if(!netUtils_)return "0";steamabi::RelayStatus s{};const int a=netUtils_->GetRelayNetworkStatus(&s);
   return std::to_string(a)+" (config "+std::to_string(s.config)+", relay "+std::to_string(s.anyRelay)+")";}
- // v0.12.4 (Katz 2026-12-12: friends still stuck on joining; every log: "relay network 2", waiting, for minutes): the
- // Steam client runs Valve's relay network for this game inside the game, and it moves on only when the game calls
- // ISteamUtils::RunFrame now and then. SteamAPI_RunCallbacks does that (the game's own steam_api.dll: SteamUtils005
- // slot 14), and CoFLink's loop does it (SteamAPI_ManualDispatch_RunFrame), but GoldSrc never calls RunCallbacks: hw.dll
- // reads Steam's callbacks itself with Steam_BGetCallback (decomp sv_steam3.cpp CSteam3Client::RunFrame). So in Cry of
- // Fear the relay network waited for ever, both games' links stayed "connecting" and the friend waited at "joining".
- // Called on the game's main thread (client-menu.hpp menu_hold_timer, every 50 ms), the thread that reads the callbacks.
- void run_frame(){if(utils_&&alive())utils_->RunFrame();}
+ // v0.12.5 (Katz 2026-12-16 on v0.12.4: still "the host stopped answering"; his log: "relay network 2 (config 3,
+ // relay 2)" for minutes, the network config fetch never ending). A probe outside the game with the game's own
+ // steam_api.dll and app ID (scratch, 2026-12-16) brought the relay network up in 8 s while something read the client
+ // pipe's callback queue (Steam_BGetCallback), and stalled exactly as in the game, "config 3" for ever, when nothing read
+ // it, with or without ISteamUtils::RunFrame (v0.12.4's guess, kept: SteamAPI_RunCallbacks calls it too). Steam hands the
+ // in-game relay its network config, its relay tickets and the link signals through that queue. GoldSrc reads it only
+ // in CSteam3Client::RunFrame (decomp sv_steam3.cpp), whose pipe is set by Steam_InitClient; in Cry of Fear nothing
+ // reads it (the relay never came up on any PC). So the adapter reads it, on the game's main thread every 50 ms
+ // (client-menu.hpp menu_hold_timer) while the relay is up, as the engine would: every callback is freed after it is
+ // looked at, and the one the engine acts on in a co-op game, Steam's Join Game (GameServerChangeRequested 332), is
+ // passed on as its "connect" (it goes through the relay for a friend's co-op game). A finished API call's result stays
+ // readable after its completion callback is freed (the probe made a lobby and read its result after the drain), so the
+ // relay's lobbies keep using IsAPICallCompleted / GetAPICallResult. The probe also saw the queue carry the relay's HTTP
+ // completions (callback 2101 inside 703): what "config 3" waited for.
+ struct CallbackMsg {int user=0,callback=0;unsigned char* param=nullptr;int size=0;};   // CallbackMsg_t
+ void run_frame(std::string& connect){
+  if(!utils_||!alive())return;utils_->RunFrame();
+  if(!pumpTried_){pumpTried_=true;HMODULE client=GetModuleHandleW(L"steamclient.dll");
+   if(client){next_=reinterpret_cast<bool(__cdecl*)(int,CallbackMsg*,int*)>(GetProcAddress(client,"Steam_BGetCallback"));free_=reinterpret_cast<bool(__cdecl*)(int)>(GetProcAddress(client,"Steam_FreeLastCallback"));}
+   if(!next_||!free_){next_=nullptr;free_=nullptr;}}
+  if(!next_)return;const int pipe=pipe_();CallbackMsg m;int call=0;
+  for(int n=0;n<64&&next_(pipe,&m,&call);++n){
+   if(m.callback==332&&m.param&&m.size>=128)connect=steam_join_connect(reinterpret_cast<const char*>(m.param),reinterpret_cast<const char*>(m.param)+64);
+   free_(pipe);}
+ }
+ bool pumping() const {return next_!=nullptr;}
+ // Steam's Join Game names the server and its password (GameServerChangeRequested_t, 64 bytes each). They come from
+ // another player's Steam presence, so only an address or a host name and a plain password become commands.
+ static std::string steam_join_connect(const char* server,const char* password){
+  const std::string s(server,strnlen(server,64)),p(password,strnlen(password,64));
+  if(s.empty()||!std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='.'||c==':'||c=='-';}))return {};
+  const bool plain=std::all_of(p.begin(),p.end(),[](char c){return c>' '&&c<0x7f&&c!='"'&&c!=';';});
+  return (plain&&!p.empty()?"password \""+p+"\"\n":std::string())+"connect "+s+"\n";
+ }
 private:
  steamabi::User023* user_=nullptr;steamabi::Friends017* friends_=nullptr;steamabi::Utils010* utils_=nullptr;steamabi::Matchmaking009* mm_=nullptr;
  steamabi::NetMessages002* net_=nullptr;steamabi::NetUtils004* netUtils_=nullptr;std::uint64_t me_=0;int(__cdecl* pipe_)()=nullptr;void* releaseChecked_=nullptr;int lastSendError_=0;
+ bool pumpTried_=false;bool(__cdecl* next_)(int,CallbackMsg*,int*)=nullptr;bool(__cdecl* free_)(int)=nullptr;
  int result(std::uint64_t call,void* out,int size,int callback){bool failed=false;if(!call)return -1;if(!utils_->IsAPICallCompleted(call,&failed))return failed?-1:0;if(failed)return -1;return utils_->GetAPICallResult(call,out,size,callback,&failed)&&!failed?1:-1;}
  // m_pfnRelease (+180): only called when it points into a loaded module, so a wrong layout leaks instead of crashing.
  // The check runs once per release function (it is always the same one), not once per message.
@@ -201,8 +228,16 @@ void relay_step(void*){
  for(const auto& l:lines)session_log(l.c_str());
  Sleep(1);
 }
-// v0.12.4: Steam's periodic work for the relay network, on the game's main thread (see SteamClientRelay::run_frame).
-void relay_run_frame(){if(relayRuntime.ready)relayRuntime.steam.run_frame();}
+// v0.12.4/v0.12.5: Steam's periodic work and its callback queue for the relay network, on the game's main thread (see
+// SteamClientRelay::run_frame). The log says once that the queue is read, and when the relay network changes state.
+struct RelayPump {bool said=false;std::string last;std::uint64_t next=0;};RelayPump relayPump;
+void relay_run_frame(){
+ if(!relayRuntime.ready)return;std::string connect;relayRuntime.steam.run_frame(connect);
+ if(!relayPump.said){relayPump.said=true;log(relayRuntime.steam.pumping()?"[STORYCOOP_RC4] RELAY reading Steam's callback queue for the relay network\n":"[STORYCOOP_RC4] RELAY warning: steamclient.dll has no Steam_BGetCallback; the relay network may not start\n");}
+ const auto now=GetTickCount64();if(now>=relayPump.next){relayPump.next=now+1000;const auto st=relayRuntime.steam.relay_network();
+  if(st!=relayPump.last){relayPump.last=st;log(("[STORYCOOP_RC4] RELAY Steam relay network "+st+"\n").c_str());}}
+ if(!connect.empty()&&engine[39]){log("[STORYCOOP_RC4] JOIN Steam's Join Game: connecting\n");eng<void(__cdecl*)(const char*)>(39)(connect.c_str());}
+}
 // Made on first use (hosting with sc_friends, the Join list, a join). False without Steam: the relay stays off.
 bool relay_ready(){
  auto& r=relayRuntime;if(r.tried)return r.ready;r.tried=true;
@@ -312,6 +347,7 @@ bool friends_box_command(Edict* e,const char* command){
 // Every frame of this game's own server (the host's game, or the menu map): the log, the lobby's data, the connect.
 // The frame never waits for the relay thread (a Join list scan asks Steam about every friend): busy, next frame.
 void relay_frame(){
+ relay_run_frame();   // v0.12.5: also on this game's server frames, beside the 50 ms timer
  auto& r=relayRuntime;if(!r.ready||!globals)return;steamrelay::JoinState state;unsigned short port=0;std::string problem;
  std::vector<steamrelay::HostRow> rows;const bool page=friendsBox.who&&friendsBox.linking.empty();
  {std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;state=r.core->join_state();if(page)rows=r.core->rows();port=r.core->local_port();problem=r.core->join_problem();

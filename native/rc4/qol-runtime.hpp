@@ -155,6 +155,33 @@ bool unstuck_command(Edict* e,const char* command){
  if(!how){say("No free spot found.\nTry again from another place.");return true;}
  used.second=now;say((std::string("Moved ")+how+".").c_str());objective_remind(e,"used unstuck");return true;
 }
+// v0.12.5 (Katz 2026-12-16, first Steam join that worked: "when i joined i was stuck and couldnt move, i had to press k
+// to get unstuck"; the host's log was not at hand). A player who arrives on a map (join, rejoin, level change)
+// and stands inside the world, a prop or (with collision on) another player for two checks in a row in his first 20 s
+// is moved out the way K's "inside" path does it, without waiting for K. Not while down, in a scene, on a ladder,
+// frozen or during the load wait. With collision off a teammate does not count (players pass through each other then).
+struct ArrivalStuck {int serial=-1;float start=0,next=0;int inside=0;bool done=false;};std::unordered_map<Edict*,ArrivalStuck> arrivalStuck;
+bool hull_stuck_arrival(Edict* e,const std::array<float,3>& at){
+ auto v=vars(e);if(!engine[34]||!v)return false;const bool duck=(load<unsigned>(v,0x1a8)&0x4000u)!=0;
+ Trace t{};eng<void(__cdecl*)(const float*,const float*,int,int,Edict*,Trace*)>(34)(at.data(),at.data(),0,duck?3:1,e,&t);
+ if(!t.allSolid&&!t.startSolid)return false;
+ return !(collision_off()&&live(t.hit)&&!std::strcmp(classname(t.hit),"player"));
+}
+void arrival_unstuck_frame(Edict* e){
+ if(!scoped()||!globals||!live(e)||!client_ready(e))return;const float now=load<float>(globals,0);auto v=vars(e);if(!v)return;
+ auto& s=arrivalStuck[e];
+ if(s.serial!=serial(e)){s={serial(e),now,now+1.f,0,false};return;}   // first ready frame on this map: the window starts
+ if(s.done||now<s.next)return;
+ if(now>s.start+20.f){s.done=true;return;}
+ s.next=now+1.f;
+ if(!view_alive(e)||in_scene(e)||climbing(e)||load<int>(v,0x108)==5||loadWait.armed||(load<unsigned>(v,0x1a8)&FlFrozen)){s.inside=0;return;}
+ const std::array<float,3> at{load<float>(v,8),load<float>(v,12),load<float>(v,16)};
+ if(!hull_stuck_arrival(e,at)){s.inside=0;return;}
+ if(++s.inside<2)return;
+ std::array<float,3> to{};const bool moved=unstuck_spot(at,e,true,to)&&teleport_to(e,to,load<float>(v,0x54));
+ char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] UNSTUCK player=%d arrived inside something at %.0f %.0f %.0f: %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),at[0],at[1],at[2],moved?"moved out":"no free spot found (K)");log(line);
+ if(moved){s.done=true;if(engine[80])eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,1,"You were stuck: moved to a clear spot.");}else s.inside=0;
+}
 // The game's own key prompt (ControlHint, player.cpp 14925; client HUDControl_guess.cpp 192): line1 of
 // "storycoop_unstuck" in txtfiles/storycoop_hints.txt (installed), the '*' replaced by the key bound to
 // sc_unstuck. Once per player per hosted game, 8 s after he is first ready on a story map, out of scenes.
@@ -244,7 +271,7 @@ bool qol_client_command(Edict* e,const char* command){
  if(!std::strcmp(command,"sc_teamhud")||!std::strcmp(command,"sc_busy")||!std::strcmp(command,"sc_hud"))return true;
  return unstuck_command(e,command)||language_command(e,command);
 }
-void qol_map_changed(){downStates.clear();readingDocs.clear();bagsOpen.clear();teamViews.clear();teamNext=0;lateObjectives.clear();mapFirstReady=-1;unstuckHintDue.clear();}
+void qol_map_changed(){downStates.clear();readingDocs.clear();bagsOpen.clear();teamViews.clear();teamNext=0;lateObjectives.clear();mapFirstReady=-1;unstuckHintDue.clear();arrivalStuck.clear();}
 void qol_disconnect(Edict* e){downStates.erase(e);readingDocs.erase(e);bagsOpen.erase(e);teamViews.erase(e);lateObjectives.erase(e);unstuckUsed.erase(e);unstuckHintDue.erase(e);}
 
 // --- Client side (each player's own game) ---------------------------------------------------

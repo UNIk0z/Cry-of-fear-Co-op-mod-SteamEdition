@@ -69,9 +69,24 @@ test('every Steam interface slot the adapter calls matches the Steamworks SDK he
 test('Steam RunFrame runs on the game main thread while the relay is up; the link status names the stuck part',()=>{
  const menu=read('native/rc4/client-menu.hpp').replaceAll('\r\n','\n'),rt=runtime.replaceAll('\r\n','\n');
  assert.ok(menu.includes(' qol_timer();\n relay_run_frame();\n}')&&menu.includes('menuTimer=set(nullptr,0,50,&menu_hold_timer);'));
- assert.ok(rt.includes('void relay_run_frame(){if(relayRuntime.ready)relayRuntime.steam.run_frame();}'));
- assert.ok(rt.includes('void run_frame(){if(utils_&&alive())utils_->RunFrame();}'));
+ assert.ok(rt.includes('void relay_run_frame(){\n if(!relayRuntime.ready)return;std::string connect;relayRuntime.steam.run_frame(connect);'));
+ assert.ok(rt.includes('if(!utils_||!alive())return;utils_->RunFrame();'));
  assert.ok(declared().Utils010.some(([slot,name])=>slot===14&&name==='RunFrame'));
  assert.ok(!rt.slice(rt.indexOf('void relay_step(void*){'),rt.indexOf('\n}\n',rt.indexOf('void relay_step(void*){'))).includes('run_frame'));   // never on the relay thread
  assert.ok(rt.includes('" (config "+std::to_string(s.config)+", relay "+std::to_string(s.anyRelay)+")"')&&!rt.includes('s.debug'));   // numbers only
+});
+
+// v0.12.5 (Katz 2026-12-16: v0.12.4 still "the host stopped answering"; log: "relay network 2 (config 3, relay 2)"). A probe
+// outside the game with the game's steam_api.dll brought the relay network up only while the client callback queue was read
+// (Steam_BGetCallback); RunFrame alone left it at config 3, as in the game. The adapter reads the queue on the main thread.
+test('the adapter reads Steam\'s callback queue on the main thread; Join Game becomes a checked connect',()=>{
+ const rt=runtime.replaceAll('\r\n','\n');
+ assert.ok(rt.includes('GetProcAddress(client,"Steam_BGetCallback")')&&rt.includes('GetProcAddress(client,"Steam_FreeLastCallback")'));
+ assert.ok(rt.includes('for(int n=0;n<64&&next_(pipe,&m,&call);++n){')&&rt.includes('   free_(pipe);}'));   // every callback freed
+ assert.ok(rt.includes('void relay_frame(){\n relay_run_frame();'));                                       // server frames too
+ const relayStep=rt.slice(rt.indexOf('void relay_step(void*){'),rt.indexOf('\n}\n',rt.indexOf('void relay_step(void*){')));
+ assert.ok(!relayStep.includes('run_frame')&&!relayStep.includes('next_('));                                // never on the relay thread
+ // Join Game: only an address or host name, a plain password
+ const fn=rt.slice(rt.indexOf('static std::string steam_join_connect('),rt.indexOf('\n }',rt.indexOf('static std::string steam_join_connect(')));
+ assert.ok(fn.includes("c=='.'||c==':'||c=='-'")&&fn.includes("c!='\"'&&c!=';'"));
 });

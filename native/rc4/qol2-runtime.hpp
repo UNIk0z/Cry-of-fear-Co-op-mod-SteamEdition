@@ -289,6 +289,21 @@ bool outline_state(void* state,Edict* e,Edict* host){
  const auto c=player_colour(eng<int(__cdecl*)(Edict*)>(71)(e));
  store<int>(state,0x54,19);store<int>(state,0x4c,6);for(int k=0;k<3;++k)store<unsigned char>(state,0x50+k,c[static_cast<std::size_t>(k)]);return true;
 }
+// v0.12.5 (Katz: "the flares dont show for other players, the light is shown only for 1 player that used the flare"):
+// a flare burning in the hand lights only its holder's screen. His client draws it from his own FlashFlags bit 16
+// (player +0x5D0; decomp cl_dll/view.cpp, the muzzle light), and a teammate's light is read from bits 1, 8 and 32
+// only (gl_studiomodel.cpp DrawPlayerFlashlights). The game's client has a flare light for any model sent with
+// renderfx 68 (gl_renderer.cpp RendererFilterEntities, the sledgehammer Book Simon's flare): the same flickering red
+// 220-unit light, at the model (CL_LinkPlayers puts a player's attachments at his origin before HUD_AddEntity). A
+// player whose bit 16 is on (a burning flare in his hand; the book laser while it fires uses the same bit) goes to
+// everyone else with renderfx 68 in his packet; nothing changes on the server or in his own packet. A thrown flare
+// is a weapon_flare with renderfx 165 and was already lit for everyone. The flare wins over the far outline.
+bool flare_state(void* state,Edict* e,Edict* host){
+ if(!state||e==host||!scoped()||!live(e)||!live(host)||std::strcmp(classname(e),"player"))return false;
+ void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n)||!(load<unsigned>(p,0x5d0)&16u)||!view_alive(e)||in_scene(e)||in_scene(host))return false;
+ const int fx=load<int>(state,0x54);if(fx!=0&&fx!=19)return false;
+ store<int>(state,0x54,68);return true;
+}
 
 // --- #16 Hunted: Book Simon stalks the team -------------------------------------------------
 // sc_hunted (experimental, off by default). Not the Simon-mode boss (monster_booksimon sets the global
@@ -436,6 +451,49 @@ void phone_frame(){
  for(auto o:players){void* p=nullptr;std::size_t n=0;if(!player_memory(o,p,n)||!carry_settled(o)||load<int>(p,0x1f14)!=0)continue;
   actingPlayer=o;helper_use("cof_phonedisable","targetname","sc4_phonedisable",o);actingPlayer=nullptr;const int d=load<int>(p,0x1f14);phoneSeen[{o,serial(o)}]=d;
   char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PHONE died for player=%d: %s for player=%d\n",died,d?"also":"not (no working phone)",eng<int(__cdecl*)(Edict*)>(71)(o));log(line);}
+}
+// v0.12.5 (Katz: "the phone battery after being used on the phone doesnt turn the phone back on"). Combining the
+// battery with the phone (CBasePlayer::InventoryCombine "phonewithbattery") only sets the phone's m_bWaitingToFix
+// (weapon +0x1F8). CMobile::ItemPostFrame (hl.dll 10053210) starts the swap only while the phone alone is the held
+// item, so with the phone in the left hand of a dual wield, or another weapon out, nothing happened. And FixBattery
+// (10052F20) clears m_iPhoneDisabled (+0x1F14) and m_bDisabled (+0x1F9) but never sets the light again: a phone in
+// flash mode (+0x1E98) came back dark until the light was switched off and on. Now, while a battery waits, the phone
+// is taken out once (cof_weaponswitch; again after 3 s if something put it away, never a burning flare, which would
+// be thrown); when the swap is done, a phone in flash mode gets its light back (bit 1, as CMobile::FlashToggle).
+struct BatteryWatch {int serial=-1;bool waiting=false;float since=0,asked=-100,next=0;};
+std::unordered_map<Edict*,BatteryWatch> batteryWatch;int batteryLines=0;
+bool phone_dead_map(){
+ std::string b=map_base(map_name());if(b.rfind("c_",0)==0)b.erase(0,2);
+ for(const char* m:{"stad","subway1st1","subtunnel1","subtunnel2","subway2st1"})if(b==m)return true;
+ return false;
+}
+void* phone_item(Edict* e){std::vector<std::pair<Edict*,void*>> list;weapon_list_readable(e,list);for(const auto& item:list)if(!std::strcmp(classname(item.first),"weapon_mobile"))return item.second;return nullptr;}
+void battery_frame(Edict* e){
+ if(!globals||loadingCheckpoint||!carry_settled(e)||!view_alive(e))return;
+ void* p=nullptr;std::size_t n=0;auto v=vars(e);if(!v||!player_memory(e,p,n))return;
+ auto& w=batteryWatch[e];if(w.serial!=serial(e))w=BatteryWatch{serial(e)};const float now=load<float>(globals,0);
+ // Only a dead or weak phone, or one already waiting, is looked at, four times a second.
+ if(!w.waiting&&!load<int>(p,0x1f14)&&!load<unsigned char>(p,0x1f1c))return;if(now<w.next&&w.next-now<1.f)return;w.next=now+0.25f;
+ void* phone=phone_item(e);const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
+ // v0.12.5 (Katz: "make sure at levels where the phone logically has the phone battery back in, that the phone works"):
+ // the phone dies on s4_subway1st1 (cof_phonedisable) and the battery (item_phonebattery) lies only on s4_subway2st1
+ // (all five variants, BSPs checked 2026-12-17). The way between them (stad behind, subway1st1, subtunnel1, subtunnel2,
+ // subway2st1) is the only part of the story with a dead phone; every map reached from subway2st1 onward (subway2st2,
+ // subway2st3, subwaysick1/2, buscity, trainscene...) comes after the battery. Anywhere else a dead phone (a save or a level change that kept it dead, a battery never put in) is given its
+ // battery the game's own way: the phone is marked as waiting for one, and the swap below runs.
+ if(phone&&load<int>(p,0x1f14)&&!load<unsigned char>(phone,0x1f8)&&!phone_dead_map()){store<unsigned char>(phone,0x1f8,1);
+  if(batteryLines<40){++batteryLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PHONE dead past the battery for player=%d on %s: battery put in\n",index,map_name());log(line);}}
+ if(phone&&load<unsigned char>(phone,0x1f8)){
+  if(!w.waiting){w.waiting=true;w.since=now;}
+  const auto active=load<std::uint32_t>(p,0x252c);if(active==reinterpret_cast<std::uint32_t>(phone)||now-w.since<0.5f||now-w.asked<3.f||quick_keys_off(v,p,now)||in_scene(e))return;
+  Edict* held=nullptr;void* heldMemory=nullptr;if(active&&item_object(active,held,heldMemory)&&!std::strcmp(classname(held),"weapon_flare"))if(auto hv=vars(held);hv&&load<int>(hv,0x248)==1)return;   // iuser1 1: burning
+  w.asked=now;const bool asked=helper_use("cof_weaponswitch","message","weapon_mobile",e);
+  if(batteryLines<40){++batteryLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PHONE battery waits for player=%d: phone taken out %s\n",index,asked?"(asked)":"(refused)");log(line);}
+  return;}
+ if(!w.waiting)return;w.waiting=false;
+ if(!phone||load<int>(p,0x1f14)||load<unsigned char>(phone,0x1f9))return;
+ const unsigned f=load<unsigned>(p,0x5d0);const bool light=load<int>(p,0x1e98)&&!(f&3u);if(light)store(p,0x5d0,f|1u);
+ if(batteryLines<40){++batteryLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PHONE battery in for player=%d%s\n",index,light?": light on again":"");log(line);}
 }
 // 6. RebuiltSimon (cryoffear\addons\RebuiltSimonCoFManager.dll, source https://github.com/cd-n0/RebuiltSimon
 // read 2026-11-07, Features/Cheats/disable_stamina.c): its HUD_Frame hook writes
@@ -603,13 +661,13 @@ void suicide_prompt_frame(Edict* e){
  down_text(e,now?"Tap Mouse 1 (attack) to resist!":"");
  if(suicideLines<60){++suicideLines;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SUICIDE player=%d %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),now?"struggles: resist prompt shown":"free again: resist prompt cleared");log(line);}
 }
-void qol2_player_frame(Edict* e){if(!live(e)||std::strcmp(classname(e),"player"))return;respawn_unlock_frame(e);suicide_prompt_frame(e);norespawn_frame(e);if(!scoped())return;dodge_frame(e);catch_up_frame(e);noir_frame(e);}
+void qol2_player_frame(Edict* e){if(!live(e)||std::strcmp(classname(e),"player"))return;respawn_unlock_frame(e);suicide_prompt_frame(e);norespawn_frame(e);if(!scoped())return;battery_frame(e);dodge_frame(e);catch_up_frame(e);noir_frame(e);}
 void qol2_map_changed(){downs.clear();downLines=0;suicidePrompts.clear();pingSprite=0;scaledMonsters.clear();scaleBarTargets.clear();scaleBarsRead=false;scaleNext=0;scaleLogged=-1;dodgeApplied.clear();noirSent.clear();pingUsed.clear();hunt=Hunt{};hostOptions.next=-1;runTimer.last=-1;runTimer.splitDue=-1;runTimer.next=0;
- doorWaitLogged=false;dropUsed.clear();dropLines=0;doorsOut.clear();doorWaitShown.clear();doorWaitLines=0;phoneSeen.clear();phoneNext=0;cardLockNames.clear();rs_guard(true);}
+ doorWaitLogged=false;dropUsed.clear();dropLines=0;doorsOut.clear();doorWaitShown.clear();doorWaitLines=0;phoneSeen.clear();phoneNext=0;batteryWatch.clear();batteryLines=0;cardLockNames.clear();rs_guard(true);}
 // v0.10.1 (review): what is kept per player slot goes with the player. netTuned (story-runtime.hpp) asks each
 // slot once per map for its tuning and sc_report: a player who rejoined the same slot on the same map (the
 // crash-rejoin offer) got neither, so his model, language, colour and black and white waited for the next map,
 // and the slot's last player's model and language stood in for his.
-void qol2_disconnect(Edict* e){downs.erase(e);dodgeApplied.erase(e);noirSent.erase(e);pingUsed.erase(e);
+void qol2_disconnect(Edict* e){downs.erase(e);dodgeApplied.erase(e);batteryWatch.erase(e);noirSent.erase(e);pingUsed.erase(e);
  if(!live(e))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);playerPrefs.erase(index);netTuned.erase(index);modelReports.erase(index);playerLanguage.erase(index);modelStates.erase(index);commandIds.erase(user_id(e));}
 void qol2_new_game(){caughtUp.clear();}

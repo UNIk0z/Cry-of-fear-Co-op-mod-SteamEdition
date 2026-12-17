@@ -82,7 +82,17 @@ void ladder_reset(){ladders.clear();ladderRelease.clear();ladderQueued.clear();}
 // ServerDeactivate: the next map records its own managers.
 std::unordered_map<Edict*,float> ladderTraceAt;int ladderTraceLines=0;   // coop-runtime.hpp ladder_input_frame: the climb trace
 struct LadderInput {int serial=-1;bool usercmd=false;};std::unordered_map<Edict*,LadderInput> ladderInputs;   // climb camera -> its keys seen in the usercmd
-void ladder_map_reset(){ladder_reset();ladderKeys.clear();ladderTraceAt.clear();ladderTraceLines=0;ladderInputs.clear();}
+// v0.12.5 (Katz: "in the tunnel of metro station there are bugged ladders where sometimes the animation doesnt play for
+// the player but he can go down or up from the second players perspective"). The climber's client views the climb
+// only through the camera_model it is attached to (AttachCam, cl_dll hud_msg.cpp 1079): the view moves there only once
+// that model has been drawn (StudioModelRenderer.cpp 1465 bAttachCam), so it must be in his packet. The packet test is
+// the PVS of the climber himself, who stays frozen where he got on while the camera goes 48 units a step (up to 528
+// units in the subway shafts) into leaves he does not see: the model left his packet, his view stayed where he stood
+// and the partner still saw the climb. A climber's own climb camera is now always sent to him (AddToFullPack with no
+// PVS, as for a near partner since v0.6).
+std::unordered_map<Edict*,std::pair<Edict*,int>> climbCameras;   // climber -> his climb camera, from ladder_input_frame
+bool climb_camera_for(Edict* e,Edict* host){auto it=climbCameras.find(host);return it!=climbCameras.end()&&it->second.first==e&&serial(e)==it->second.second;}
+void ladder_map_reset(){ladder_reset();ladderKeys.clear();ladderTraceAt.clear();ladderTraceLines=0;ladderInputs.clear();climbCameras.clear();}
 // KeyValue wrapper: every key a cof_ladder_manager is spawned with.
 void ladder_keyvalue(Edict* e,const KeyValue* kv){
  if(!kv||!kv->classname||!kv->key||!kv->value||std::strcmp(kv->classname,"cof_ladder_manager"))return;

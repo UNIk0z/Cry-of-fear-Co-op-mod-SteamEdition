@@ -137,6 +137,8 @@ bool pickup_hidden(int number,Edict* e,Edict* host);bool pickup_blocked(Edict* p
 void pickup_unblocking(void* state,Edict* e);   // qol2-runtime.hpp (v0.10.2)
 bool collision_off();   // coop-runtime.hpp (v0.5 host setup)
 bool outline_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.10)
+bool flare_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.12.5)
+bool climb_camera_for(Edict* e,Edict* host);   // ladder-runtime.hpp (v0.12.5)
 bool player_force_visible(Edict* e,Edict* host);void player_forced_log(Edict* e,Edict* host,bool shown);   // coop-runtime.hpp (v0.6)
 int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int player,unsigned char* set){
  // coop-fixes-014: no player model inside this client's scene camera, but the
@@ -157,6 +159,7 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  // the lower left of the title shot. Every vehicle packet is native again.
  int result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,set);
  // v0.6: a nearby partner the PVS test refused is sent anyway (pSet NULL passes the test).
+ if(!result&&!player&&climb_camera_for(e,host))result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,nullptr);   // v0.12.5: a climber's own climb camera
  if(!result&&player&&!hide&&player_force_visible(e,host)){result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,nullptr);player_forced_log(e,host,result!=0);}
  if(opening()&&title_vehicle(e)&&live(host)){
   const float elapsed=openingTimeline<0?-1:load<float>(globals,0)-openingTimeline;
@@ -169,6 +172,7 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  if(result&&hide&&state)store(state,0x3c,load<unsigned>(state,0x3c)|0x80u);
  if(result&&player&&state&&collision_off())store<short>(state,0x3a,0);   // v0.5 E2: collision off
  if(result&&player&&state&&!hide)outline_state(state,e,host);   // v0.10: far teammates outlined (sc_outline)
+ if(result&&player&&state&&!hide)flare_state(state,e,host);   // v0.12.5: a teammate's hand flare lights for everyone
  if(result&&!player&&state)pickup_unblocking(state,e);   // v0.10.2: pickup copies block nobody
  return result;
 }
@@ -542,7 +546,7 @@ void __cdecl command_start(const Edict* actor,const void* command,unsigned int s
 }
 // Ladder reservations are refreshed after each player's think as well as at
 // StartFrame, so a second player's Use later in the same frame sees the lock.
-void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);const int ladderHeld=ladder_keys(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e,ladderHeld);camera_frame(e);camera_join(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);spawn_slot_frame(e);objective_late_frame(e);unstuck_hint_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();boat_frame(e);idle_stage(e,2);collision_pre(e);}
+void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);const int ladderHeld=ladder_keys(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e,ladderHeld);camera_frame(e);camera_join(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);spawn_slot_frame(e);objective_late_frame(e);unstuck_hint_frame(e);arrival_unstuck_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();boat_frame(e);idle_stage(e,2);collision_pre(e);}
 // v0.1: the inventory carry reads every player when a level change is asked
 // for (see carry_level_change), then the engine's own ChangeLevel runs.
 // v0.3: the Drowned's victim lookup (see drowned_index in coop-runtime.hpp).

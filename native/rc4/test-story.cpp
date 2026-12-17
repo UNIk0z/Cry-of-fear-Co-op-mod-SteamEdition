@@ -208,10 +208,10 @@ int main(int argc,char** argv_){
  {Checkpoint v;v.map="s4_start2";v.owner="auto:host";v.recorder=12;v.globals.tokens.resize(1024);v.globals.tokens[1]="GLOBAL";v.globals.tokens[2]="m_listCount";
   auto field=[&](int token,int value){const std::uint16_t size=4,t=static_cast<std::uint16_t>(token);auto add=[&](const void* q,std::size_t n){auto a=static_cast<const unsigned char*>(q);v.globals.bytes.insert(v.globals.bytes.end(),a,a+n);};add(&size,2);add(&t,2);add(&value,4);};field(1,1);field(2,0);
   SavedPlayer s;s.identity=v.owner;s.health=90;s.stamina=50;s.hasPose=true;s.healthCap=2;s.nightVision=true;v.players.push_back(s);v.endingFlags=5;
-  auto bytes=encode_checkpoint(v);assert(!bytes.empty()&&load<std::uint32_t>(bytes.data(),8)==8);Checkpoint loaded;assert(decode_checkpoint(bytes,loaded)&&loaded.endingFlags==5&&loaded.players[0].healthCap==2&&loaded.players[0].nightVision);
+  auto bytes=encode_checkpoint(v);assert(!bytes.empty()&&load<std::uint32_t>(bytes.data(),8)==9);Checkpoint loaded;assert(decode_checkpoint(bytes,loaded)&&loaded.endingFlags==5&&loaded.players[0].healthCap==2&&loaded.players[0].nightVision);
   auto bad=v;bad.endingFlags=8;assert(encode_checkpoint(bad).empty());bad=v;bad.players[0].healthCap=3;assert(encode_checkpoint(bad).empty());
   // A schema 3 file (no appendix) decodes with zero story state.
-  auto old=bytes;old.resize(old.size()-12-18-8-6-32);   // schema 4, 5, 6, 7 and 8 appendices (one player, no music, no dual)
+  auto old=bytes;old.resize(old.size()-12-18-8-6-32-4);   // schema 4, 5, 6, 7, 8 and 9 appendices (one player, no music, no dual)
  store(old.data(),8,3u);store(old.data(),12,static_cast<std::uint32_t>(old.size()));
   std::uint32_t c=0xffffffff;for(std::size_t i=20;i<old.size();++i){c^=old[i];for(int k=0;k<8;++k)c=(c>>1)^(0xedb88320u&static_cast<std::uint32_t>(-static_cast<int>(c&1)));}store(old.data(),16,~c);
   assert(decode_checkpoint(old,loaded)&&loaded.endingFlags==0&&loaded.players[0].healthCap==0&&!loaded.players[0].nightVision);}

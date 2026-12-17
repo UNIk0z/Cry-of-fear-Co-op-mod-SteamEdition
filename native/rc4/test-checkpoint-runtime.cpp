@@ -204,6 +204,10 @@ int main(int argc,char** argv){
   std::swap(q.inventory[0],q.inventory[2]);q.quick[0]={3,"weapon_glock"};q.quick[2]={3,"weapon_glock"};
   store(hp,0x3dc,0);std::memset(static_cast<char*>(hp)+0x204c,0,0x180);
   assert(restore_player(&edicts[1],q)&&load<int>(hp,0x3dc)==1&&load<int>(hp,0x3e0)==0&&load<int>(hp,0x3e4)==1&&std::strcmp(static_cast<char*>(hp)+0x204c,"weapon_glock")==0&&std::strcmp(static_cast<char*>(hp)+0x214c,"weapon_glock")==0&&!*(static_cast<char*>(hp)+0x20cc));}
+ // v0.12.5 (schema 9): the Glock taclight (CGlock +0x200) is read with the weapons and put back on the Glock a restore gives.
+ {std::vector<std::pair<Edict*,void*>> items;assert(weapon_list(&edicts[1],items));void* glock=nullptr;for(const auto& i:items)if(!std::strcmp(classname(i.first),"weapon_glock"))glock=i.second;assert(glock);store<unsigned char>(glock,0x200,1);
+  SavedPlayer t;assert(capture_player(&edicts[1],t)&&t.taclight);store<unsigned char>(glock,0x200,0);SavedPlayer none;assert(capture_player(&edicts[1],none)&&!none.taclight);
+  assert(restore_player(&edicts[1],t));items.clear();assert(weapon_list(&edicts[1],items));glock=nullptr;for(const auto& i:items)if(!std::strcmp(classname(i.first),"weapon_glock"))glock=i.second;assert(glock&&load<unsigned char>(glock,0x200)==1);store<unsigned char>(glock,0x200,0);}
  // coop-fixes-008: game over (every player dead) on the map of this session's
  // save restarts from that save; on another map the game's own restart stays.
  {fresh();store(g.data(),0x0c,2);sessionSave={1,"s4_start_e0"};store(ev(&edicts[1]),0x174,2);store(ev(&edicts[2]),0x174,2);logged.clear();checkpoint_game_over_check();

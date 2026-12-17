@@ -20,31 +20,34 @@ int main(int argc,char** argv){
  // Schema 5: quick-select keys round trip; bad keys are refused; a schema 4
  // file (no quick keys) still loads with empty keys.
  {auto q=v;q.players[0].quick[0]={2,"weapon_syringe"};q.players[0].quick[2]={1,"weapon_glock"};auto b5=encode_checkpoint(q);Checkpoint back;
-  assert(!b5.empty()&&b5[8]==8&&decode_checkpoint(b5,back)&&back.players[0].quick[0].slot==2&&back.players[0].quick[0].weapon=="weapon_syringe"&&back.players[0].quick[2].weapon=="weapon_glock"&&back.players[0].quick[1].slot==0&&back.players[1].quick[0].weapon.empty());
+  assert(!b5.empty()&&b5[8]==9&&decode_checkpoint(b5,back)&&back.players[0].quick[0].slot==2&&back.players[0].quick[0].weapon=="weapon_syringe"&&back.players[0].quick[2].weapon=="weapon_glock"&&back.players[0].quick[1].slot==0&&back.players[1].quick[0].weapon.empty());
   for(auto bad:{QuickSlot{7,"weapon_glock"},QuickSlot{1,""},QuickSlot{0,"weapon_glock"},QuickSlot{1,"item_key"},QuickSlot{1,"weapon_../x"}}){auto w=q;w.players[1].quick[1]=bad;assert(encode_checkpoint(w).empty());}
   // Re-seal an older schema: drop the newer appendices, fix length and CRC.
   auto older=[&](std::vector<unsigned char> b,std::size_t tail,unsigned char version){b.resize(b.size()-tail);b[8]=version;const auto n=static_cast<std::uint32_t>(b.size());std::memcpy(b.data()+12,&n,4);
    std::uint32_t c=0xffffffff;for(std::size_t i=20;i<b.size();++i){c^=b[i];for(int k=0;k<8;++k)c=(c>>1)^(0xedb88320u&static_cast<std::uint32_t>(-static_cast<int>(c&1)));}c=~c;std::memcpy(b.data()+16,&c,4);return b;};
-  const std::size_t v8Tail=28+v.players.size()*4,musicTail=v8Tail+2+4,phoneTail=v.players.size()*8,quickTail=v.players.size()*3*(4+2);
+  const std::size_t v9Tail=v.players.size()*4,v8Tail=28+v.players.size()*4+v9Tail,musicTail=v8Tail+2+4,phoneTail=v.players.size()*8,quickTail=v.players.size()*3*(4+2);
   auto b4=older(encode_checkpoint(v),musicTail+phoneTail+quickTail,4);
   assert(decode_checkpoint(b4,back)&&back.players.size()==v.players.size()&&back.players[0].quick[0].slot==0&&back.players[0].health==83);
   // Schema 6 (coop-fixes-013): phone screen and phone-disabled per player; a
   // schema 5 file loads with the first SMS; out-of-range values are refused.
   auto ph=q;ph.players[0].phoneMessage=3;ph.players[1].phoneMessage=1;ph.players[1].phoneDisabled=1;auto b6=encode_checkpoint(ph);
-  assert(!b6.empty()&&b6[8]==8&&decode_checkpoint(b6,back)&&back.players[0].phoneMessage==3&&back.players[0].phoneDisabled==0&&back.players[1].phoneMessage==1&&back.players[1].phoneDisabled==1&&back.players[0].quick[0].weapon=="weapon_syringe");
+  assert(!b6.empty()&&b6[8]==9&&decode_checkpoint(b6,back)&&back.players[0].phoneMessage==3&&back.players[0].phoneDisabled==0&&back.players[1].phoneMessage==1&&back.players[1].phoneDisabled==1&&back.players[0].quick[0].weapon=="weapon_syringe");
   auto old5=older(b6,musicTail+phoneTail,5);assert(decode_checkpoint(old5,back)&&back.players[0].phoneMessage==0&&back.players[1].phoneDisabled==0&&back.players[0].quick[2].weapon=="weapon_glock");
   for(int bad:{-1,256}){auto w=ph;w.players[0].phoneMessage=bad;assert(encode_checkpoint(w).empty());}
   // Schema 7 (v0.2): the music the host heard round-trips; a schema 6 file has none; unsafe names are refused.
   auto mu=ph;mu.music="aphall2.mp3";mu.musicLoop=1;auto b7=encode_checkpoint(mu);
-  assert(!b7.empty()&&b7[8]==8&&decode_checkpoint(b7,back)&&back.music=="aphall2.mp3"&&back.musicLoop==1&&back.players[0].phoneMessage==3);
+  assert(!b7.empty()&&b7[8]==9&&decode_checkpoint(b7,back)&&back.music=="aphall2.mp3"&&back.musicLoop==1&&back.players[0].phoneMessage==3);
   auto old6=older(b6,musicTail,6);assert(decode_checkpoint(old6,back)&&back.music.empty()&&back.musicLoop==0&&back.players[1].phoneDisabled==1);
   for(const char* bad:{"a b.mp3","x\\y.mp3"}){auto w=mu;w.music=bad;assert(encode_checkpoint(w).empty());}
   {auto w=mu;w.musicLoop=2;assert(encode_checkpoint(w).empty());}
   // Schema 8 (v0.5): difficulty, the host's setup and dual wield round-trip; a schema 7 file has none; bad values are refused.
   auto d8=mu;d8.difficulty=4;d8.options={true,3,0,1};d8.players[0].dualA="weapon_switchblade";d8.players[0].dualB="weapon_mobile";d8.doctorWeapon=2;d8.objective="OBJ_FIND_KEY";auto b8=encode_checkpoint(d8);
-  assert(!b8.empty()&&b8[8]==8&&decode_checkpoint(b8,back)&&back.difficulty==4&&back.options.have&&back.options.maxPlayers==3&&back.options.collision==0&&back.options.friendlyFire==1&&back.players[0].dualA=="weapon_switchblade"&&back.players[0].dualB=="weapon_mobile"&&back.music=="aphall2.mp3"&&back.doctorWeapon==2&&back.objective=="OBJ_FIND_KEY"&&back.objectiveFile.empty());
+  assert(!b8.empty()&&b8[8]==9&&decode_checkpoint(b8,back)&&back.difficulty==4&&back.options.have&&back.options.maxPlayers==3&&back.options.collision==0&&back.options.friendlyFire==1&&back.players[0].dualA=="weapon_switchblade"&&back.players[0].dualB=="weapon_mobile"&&back.music=="aphall2.mp3"&&back.doctorWeapon==2&&back.objective=="OBJ_FIND_KEY"&&back.objectiveFile.empty());
   auto old7=older(b7,v8Tail,7);assert(decode_checkpoint(old7,back)&&back.difficulty==0&&!back.options.have&&back.players[0].dualA.empty()&&back.music=="aphall2.mp3");
-  for(int bad:{5,-1}){auto w=d8;w.difficulty=bad;auto e=encode_checkpoint(w);assert(e.empty()||!decode_checkpoint(e,back));}}
+  for(int bad:{5,-1}){auto w=d8;w.difficulty=bad;auto e=encode_checkpoint(w);assert(e.empty()||!decode_checkpoint(e,back));}
+  // Schema 9 (v0.12.5): the Glock taclight per player; a schema 8 file has none.
+  auto t9=d8;t9.players[1].taclight=true;auto b9=encode_checkpoint(t9);assert(!b9.empty()&&b9[8]==9&&decode_checkpoint(b9,back)&&!back.players[0].taclight&&back.players[1].taclight&&back.doctorWeapon==2);
+  auto old8=older(b9,v9Tail,8);assert(decode_checkpoint(old8,back)&&!back.players[1].taclight&&back.objective=="OBJ_FIND_KEY");}
  // Four stable records may include absent participants; join order is irrelevant.
  p.identity="profile:third";v.players.push_back(p);p.identity="profile:fourth";v.players.push_back(p);assert(decode_checkpoint(encode_checkpoint(v),loaded)&&loaded.players.size()==4);
  const std::filesystem::path dir(argv[1]);assert(commit_checkpoint(dir,1,v));bool backup=false;assert(read_checkpoint(dir,1,loaded,backup)&&!backup);v.players[0].health=64;assert(commit_checkpoint(dir,1,v));assert(read_checkpoint(dir,1,loaded,backup)&&loaded.players[0].health==64&&!backup);

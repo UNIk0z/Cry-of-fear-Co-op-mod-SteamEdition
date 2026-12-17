@@ -32,7 +32,7 @@ test('dual wield, pose and ending carry are wired into the adapter',()=>{
  assert.ok(adapter.includes('if(dual_command(e,command))return;'));assert.ok(/postthink\(Edict\* e\)\{[^}]*pose_frame\(e\)/.test(adapter));
  assert.ok(/start_frame\(\)\{[^}]*story_frame\(\)/.test(adapter));assert.ok(/deactivate\(\)\{[^\n]*story_adopt\(\)/.test(adapter));   // coop-fixes-013 added a braced loop before it
  // Schema 6 since coop-fixes-013 (phone state); schema 4 loading is kept.
- assert.ok(/w\.put<std::uint32_t>\([5-8]\)/.test(checkpoint)&&/version<1\|\|version>[5-8]/.test(checkpoint)&&checkpoint.includes('if(version>=4)'));
- assert.ok(/@\(1,2,3,4,5(,6(,7(,8)?)?)?\)/.test(fs.readFileSync(path.join(repo,'scripts','read-coop-checkpoint.ps1'),'utf8')));
+ assert.ok(/w\.put<std::uint32_t>\([5-9]\)/.test(checkpoint)&&/version<1\|\|version>[5-9]/.test(checkpoint)&&checkpoint.includes('if(version>=4)'));
+ assert.ok(/@\(1,2,3,4,5(,6(,7(,8(,9)?)?)?)?\)/.test(fs.readFileSync(path.join(repo,'scripts','read-coop-checkpoint.ps1'),'utf8')));
  assert.ok(fs.readFileSync(path.join(repo,'native','rc4','build.ps1'),'utf8').includes("'story-runtime.hpp'"));
 });

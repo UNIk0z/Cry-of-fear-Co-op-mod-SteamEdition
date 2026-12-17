@@ -207,7 +207,7 @@ int main(int argc,char** argv){
  assert(keypadShared.have&&keypadShared.code==2795&&load<int>(pd(&entities[1]),0x2040)==2795&&load<int>(pd(&entities[1]),0x2044)==1&&logged({"KEYPAD shared code=2795 type=1 from player=2"}));
  keypad_map_changed();store(pd(&entities[1]),0x2040,9999);store(pd(&entities[1]),0x2044,0);keypad_frame();assert(load<int>(pd(&entities[1]),0x2040)==2795&&keypadShared.code==2795);
  store(pd(&entities[1]),0x2040,5247);store(pd(&entities[1]),0x2044,2);keypad_frame();assert(load<int>(pd(&entities[2]),0x2040)==5247&&load<int>(pd(&entities[2]),0x2044)==2);
- {auto withKeypad=saved;keypad_capture(withKeypad);assert(withKeypad.haveKeypad&&withKeypad.keypadCode==5247);const auto bytes=encode_checkpoint(withKeypad);assert(!bytes.empty()&&bytes[8]==8);
+ {auto withKeypad=saved;keypad_capture(withKeypad);assert(withKeypad.haveKeypad&&withKeypad.keypadCode==5247);const auto bytes=encode_checkpoint(withKeypad);assert(!bytes.empty()&&bytes[8]==9);
   Checkpoint back;assert(decode_checkpoint(bytes,back)&&back.haveKeypad&&back.keypadCode==5247&&back.keypadType==2);keypad_reset();keypad_load(back);assert(keypadShared.have&&keypadShared.code==5247);
   auto wrong=withKeypad;wrong.keypadCode=10000;assert(encode_checkpoint(wrong).empty());}
  keypad_reset();assert(!keypadShared.have);

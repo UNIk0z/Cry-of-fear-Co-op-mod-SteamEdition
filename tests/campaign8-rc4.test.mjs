@@ -61,9 +61,9 @@ test('008 adapter wiring: dual weight lift, per-viewer light flags, save sound a
  assert.ok(checkpoint.includes('save/save_sequence.wav')&&checkpoint.includes("on the host's PC."));
  const camera=fs.readFileSync(path.join(repo,'native','rc4','camera-runtime.hpp'),'utf8'),format=fs.readFileSync(path.join(repo,'native','rc4','checkpoint.cpp'),'utf8');
  assert.ok(checkpoint.includes('checkpoint_game_over_check')&&checkpoint.includes('quick_restore(qp,saved,slots)')&&/deactivate\(\)\{(deathmatch_close\(\);)?checkpoint_game_over_check\(\);/.test(adapter)   /* v0.5 closes the spawnflags hold first */);
- assert.ok(camera.includes('void camera_join(Edict* e)')&&adapter.includes('camera_join(e)')&&adapter.includes('view_seen(view,client)')&&/w\.put<std::uint32_t>\([5-8]\)/.test(format)   /* schema 6 since coop-fixes-013, 7 since v0.2 */);
+ assert.ok(camera.includes('void camera_join(Edict* e)')&&adapter.includes('camera_join(e)')&&adapter.includes('view_seen(view,client)')&&/w\.put<std::uint32_t>\([5-9]\)/.test(format)   /* schema 6 since coop-fixes-013, 7 since v0.2 */);
  assert.ok(story.includes('restore_player(e,saved,saved.hasPose,true)'));
- assert.ok(/@\(1,2,3,4,5(,6(,7(,8)?)?)?\)/.test(fs.readFileSync(path.join(repo,'scripts','read-coop-checkpoint.ps1'),'utf8')))   /* schema 6 since coop-fixes-013 */;
+ assert.ok(/@\(1,2,3,4,5(,6(,7(,8(,9)?)?)?)?\)/.test(fs.readFileSync(path.join(repo,'scripts','read-coop-checkpoint.ps1'),'utf8')))   /* schema 6 since coop-fixes-013 */;
  // Still exactly one direct call into the pinned game DLL.
  assert.equal((story.match(/0xDE990/g)??[]).length,1);
 });

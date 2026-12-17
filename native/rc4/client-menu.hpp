@@ -191,7 +191,7 @@ void skip_key_poll(bool gameuiActive){
 }
 void qol_timer();void team_line_patch();void session_join_started(const std::string& target);void session_joined_report();   // qol-runtime.hpp (v0.9)
 std::uint64_t steam_own_id();   // relay-runtime.hpp (v0.12.1: sent with sc_mdl)
-void relay_run_frame();          // relay-runtime.hpp (v0.12.4: Steam's relay network moves on only with RunFrame)
+void relay_run_frame();          // relay-runtime.hpp (v0.12.5: Steam's callback queue, which the relay network needs, read here)
 void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
  // v0.7.1: R does not depend on the pause guard. A game whose engine or GameUI build is
  // not the pinned one had no R at all, and its player's missing vote blocked everybody.

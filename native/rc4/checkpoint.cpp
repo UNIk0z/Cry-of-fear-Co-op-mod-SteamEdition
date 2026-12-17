@@ -119,7 +119,7 @@ bool checkpoint_globals_equal(const GlobalSnapshot& a,const GlobalSnapshot& b){
  };return records(a)==records(b);
 }
 std::vector<unsigned char> encode_checkpoint(const Checkpoint& v){
- if(!valid(v))return {};Writer w;w.raw("COFCKP01",8);w.put<std::uint32_t>(8);w.put<std::uint32_t>(0);w.put<std::uint32_t>(0);char map[32]{};std::memcpy(map,v.map.data(),v.map.size());w.raw(map,32);w.put<std::int32_t>(v.recorder);
+ if(!valid(v))return {};Writer w;w.raw("COFCKP01",8);w.put<std::uint32_t>(9);w.put<std::uint32_t>(0);w.put<std::uint32_t>(0);char map[32]{};std::memcpy(map,v.map.data(),v.map.size());w.raw(map,32);w.put<std::int32_t>(v.recorder);
  w.str("cof-original-story-rc4");w.str(v.owner);w.put<std::uint32_t>(static_cast<std::uint32_t>(v.notes.size()));
  for(std::size_t i=0;i<v.notes.size();++i){w.raw(v.notes[i].data(),v.notes[i].size());w.put(v.metadata[i].codeFlag);w.put(v.metadata[i].codeValue);w.put(v.metadata[i].codeType);}
  w.put<int>(v.haveDigits?1:0);for(int n:v.digits)w.put(n);w.put<int>(v.haveCredentials?1:0);for(int n:v.credentials)w.put(n);
@@ -143,10 +143,12 @@ std::vector<unsigned char> encode_checkpoint(const Checkpoint& v){
  // Schema 8 appendix: difficulty, the host's setup, per-player dual wield.
  w.put<int>(v.difficulty);w.put<int>(v.options.have?1:0);w.put<int>(v.options.maxPlayers);w.put<int>(v.options.collision);w.put<int>(v.options.friendlyFire);
  for(const auto& p:v.players){w.str(p.dualA);w.str(p.dualB);}w.put<int>(v.doctorWeapon);w.str(v.objective);w.str(v.objectiveFile);
+ // Schema 9 appendix: per-player Glock taclight.
+ for(const auto& p:v.players)w.put<int>(p.taclight?1:0);
  if(w.b.size()>Limit)return {};auto count=static_cast<std::uint32_t>(w.b.size()),sum=crc(w.b.data()+20,w.b.size()-20);std::memcpy(w.b.data()+12,&count,4);std::memcpy(w.b.data()+16,&sum,4);return w.b;
 }
 bool decode_checkpoint(const std::vector<unsigned char>& b,Checkpoint& out){
- try{if(b.size()<56||b.size()>Limit||std::memcmp(b.data(),"COFCKP01",8))return false;Reader r{b,8};const auto version=r.get<std::uint32_t>();if(version<1||version>8||r.get<std::uint32_t>()!=b.size()||r.get<std::uint32_t>()!=crc(b.data()+20,b.size()-20))return false;
+ try{if(b.size()<56||b.size()>Limit||std::memcmp(b.data(),"COFCKP01",8))return false;Reader r{b,8};const auto version=r.get<std::uint32_t>();if(version<1||version>9||r.get<std::uint32_t>()!=b.size()||r.get<std::uint32_t>()!=crc(b.data()+20,b.size()-20))return false;
   Checkpoint v;char map[32]{};r.raw(map,32);if(!std::memchr(map,0,32))return false;v.map=map;v.recorder=r.get<int>();if(r.str()!="cof-original-story-rc4")return false;v.owner=r.str();auto n=r.get<std::uint32_t>();if(n>16)return false;
   for(std::uint32_t i=0;i<n;++i){Note note{};r.raw(note.data(),note.size());v.notes.push_back(note);v.metadata.push_back({r.get<int>(),r.get<int>(),r.get<int>()});}
   auto flag=r.get<int>();if(flag!=0&&flag!=1)return false;v.haveDigits=flag!=0;for(auto& k:v.digits)k=r.get<int>();flag=r.get<int>();if(flag!=0&&flag!=1)return false;v.haveCredentials=flag!=0;for(auto& k:v.credentials)k=r.get<int>();
@@ -165,6 +167,7 @@ bool decode_checkpoint(const std::vector<unsigned char>& b,Checkpoint& out){
   if(version>=8){v.difficulty=r.get<int>();flag=r.get<int>();if(flag!=0&&flag!=1)return false;v.options.have=flag!=0;v.options.maxPlayers=r.get<int>();v.options.collision=r.get<int>();v.options.friendlyFire=r.get<int>();
    if(v.difficulty<0||v.difficulty>4||v.options.maxPlayers<1||v.options.maxPlayers>4||(v.options.collision!=0&&v.options.collision!=1)||(v.options.friendlyFire!=0&&v.options.friendlyFire!=1))return false;
    for(auto& p:v.players){p.dualA=r.str();p.dualB=r.str();}v.doctorWeapon=r.get<int>();if(v.doctorWeapon<0||v.doctorWeapon>2)return false;v.objective=r.str();v.objectiveFile=r.str();}
+  if(version>=9)for(auto& p:v.players){flag=r.get<int>();if(flag!=0&&flag!=1)return false;p.taclight=flag!=0;}
   if(r.at!=b.size()||!valid(v))return false;out=std::move(v);return true;
  }catch(const std::exception&){return false;}
 }
