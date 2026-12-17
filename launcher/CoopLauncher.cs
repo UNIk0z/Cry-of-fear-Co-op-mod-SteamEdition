@@ -6,8 +6,8 @@
 // read here (no console window) and "##cof-progress N text" lines from
 // find-cof.ps1 Write-CofStep drive the progress bar. The update check follows
 // update-coop.ps1 (GitHub's latest release, only a .zip attached to this
-// project's own release); Katz chose that an update also unpacks next to this
-// folder and installs itself. Built with the .NET Framework csc (C# 5), see
+// project's own release); an update installs itself (v0.12.5: into this same
+// folder, Katz; before, into a new folder beside it). Built with the .NET Framework csc (C# 5), see
 // build-launcher.ps1; no packer, no obfuscation.
 using System;
 using System.Collections;
@@ -708,6 +708,10 @@ namespace CofCoop
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            Timer cleanup = new Timer();
+            cleanup.Interval = 5000;
+            cleanup.Tick += delegate { cleanup.Stop(); RemoveOldLaunchers(); };
+            cleanup.Start();
             if (!busy && working == null) CheckForUpdates(true);
         }
 
@@ -755,9 +759,9 @@ namespace CofCoop
                     return;
                 }
                 updateLine.Text = "UPDATE TO " + latest;
-                updateLine.Hint = "Downloads " + latest + ", unpacks it next to this folder and installs it. Saves stay.";
+                updateLine.Hint = "Downloads " + latest + " into this folder and installs it. Saves stay.";
                 Say("A newer version is out: " + latest + " (you have " + version + "). Click UPDATE TO " + latest + ".");
-                install = !atStart || MessageBox.Show(this, latest + " is out (you have " + version + ").\n\nUpdate now? It downloads the new version, unpacks it next to this folder and installs it. Your saves stay.", "Cry of Fear Co-op", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
+                install = !atStart || MessageBox.Show(this, latest + " is out (you have " + version + ").\n\nUpdate now? It downloads the new version into this folder and installs it. Your saves stay.", "Cry of Fear Co-op", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
             }
             catch (Exception)
             {
@@ -777,7 +781,13 @@ namespace CofCoop
                 zip = await Download();
                 ShowProgress(0, false);
                 Say("Unpacking " + newerTag + "...");
-                string target = NewFolder(Directory.GetParent(baseDir).FullName);
+                // v0.12.5 (Katz: "instead just update the files in the existing folder where the launcher resides in
+                // because its annoying if players always click on update and they have to remove the old folder"): the
+                // ZIP is unpacked to a temporary folder, checked, and its files are copied over this folder. Only when
+                // this folder cannot be written (a protected place) does the update go to a new folder beside it.
+                string staging = NewFolder(Path.GetTempPath());
+                bool inPlace = staging != null;
+                string target = staging ?? NewFolder(Directory.GetParent(baseDir).FullName);
                 if (target == null) target = NewFolder(DownloadsFolder());
                 if (target == null) throw new IOException("there is no folder this program may write to");
                 string zipPath = zip;
@@ -787,8 +797,27 @@ namespace CofCoop
                 int[] got = VersionParts(Str(Get(ReadRelease(Path.Combine(root, "files")), "coopFixes", "id")));
                 int[] want = VersionParts(newerTag);
                 if (got == null || want == null || CompareVersions(got, want) != 0) throw new IOException("the downloaded ZIP holds a different version than " + newerTag);
-                CopyPlayerModels(Path.Combine(baseDir, "playermodels"), Path.Combine(root, "playermodels"));
-                CopyPlayerModels(Path.Combine(baseDir, "handskins"), Path.Combine(root, "handskins"));   // v0.10.5: the player's own hand skins come along too
+                if (inPlace)
+                {
+                    Say("Updating this folder to " + newerTag + "...");
+                    string from = root;
+                    bool copied = await Task.Run(delegate { return ApplyInPlace(from, baseDir); });
+                    if (copied) { TryDeleteFolder(staging); root = baseDir; }
+                    else
+                    {
+                        // This folder is protected: the checked files go to a new folder beside it, as before v0.12.5.
+                        string beside = NewFolder(Directory.GetParent(baseDir).FullName) ?? NewFolder(DownloadsFolder());
+                        if (beside == null) throw new IOException("there is no folder this program may write to");
+                        await Task.Run(delegate { CopyTree(from, beside); });
+                        TryDeleteFolder(staging);
+                        root = beside;
+                    }
+                }
+                if (!string.Equals(root, baseDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    CopyPlayerModels(Path.Combine(baseDir, "playermodels"), Path.Combine(root, "playermodels"));
+                    CopyPlayerModels(Path.Combine(baseDir, "handskins"), Path.Combine(root, "handskins"));   // v0.10.5: the player's own hand skins come along too
+                }
                 updateRoot = root;
                 busy = false;
                 RunScript(Path.Combine(root, "files"), "setup-coop.ps1", "", "update", "Installing " + newerTag + "...");
@@ -906,6 +935,50 @@ namespace CofCoop
             return null;
         }
 
+        // v0.12.5: the package's files copied over this folder. False (nothing changed) when it cannot be written.
+        // The running launcher cannot be overwritten but can be renamed: it becomes "<name>.old", removed at the next start.
+        // The player's own files (models, hand skins, launcher.log) are never removed; files the package has replace them.
+        static bool ApplyInPlace(string from, string to)
+        {
+            try { string probe = Path.Combine(to, ".write-test"); File.WriteAllText(probe, "x"); File.Delete(probe); }
+            catch { return false; }
+            string running = Path.GetFullPath(Application.ExecutablePath);
+            foreach (string file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+            {
+                string dest = Path.Combine(to, file.Substring(from.Length).TrimStart('\\'));
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                if (string.Equals(Path.GetFullPath(dest), running, StringComparison.OrdinalIgnoreCase))
+                {
+                    string old = running + ".old";
+                    for (int n = 2; File.Exists(old); n++) { try { File.Delete(old); } catch { old = running + ".old" + n; } }
+                    File.Move(running, old);
+                }
+                File.Copy(file, dest, true);
+            }
+            return true;
+        }
+
+        static void CopyTree(string from, string to)
+        {
+            foreach (string file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+            {
+                string dest = Path.Combine(to, file.Substring(from.Length).TrimStart('\\'));
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.Copy(file, dest, true);
+            }
+        }
+
+        static void TryDeleteFolder(string folder)
+        {
+            try { if (folder != null && Directory.Exists(folder)) Directory.Delete(folder, true); } catch { }
+        }
+
+        // The launcher an in-place update replaced; it may still be closing, so this runs a few seconds after start.
+        void RemoveOldLaunchers()
+        {
+            try { foreach (string old in Directory.GetFiles(baseDir, ExeName + ".old*")) try { File.Delete(old); } catch { } } catch { }
+        }
+
         // The player's own models come along; nothing in the old folder is removed.
         static void CopyPlayerModels(string from, string to)
         {
@@ -938,7 +1011,8 @@ namespace CofCoop
                 }
                 catch { }
             }
-            Say("Updated to " + newerTag + ". Use the new folder from now on: " + updateRoot);
+            Say(string.Equals(updateRoot, baseDir, StringComparison.OrdinalIgnoreCase) ? "Updated to " + newerTag + ". Open \"" + ExeName + "\" again." : "Updated to " + newerTag + ". Use the new folder from now on: " + updateRoot);
+            if (string.Equals(updateRoot, baseDir, StringComparison.OrdinalIgnoreCase)) return;
             try { Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + updateRoot + "\""); } catch { }
         }
 

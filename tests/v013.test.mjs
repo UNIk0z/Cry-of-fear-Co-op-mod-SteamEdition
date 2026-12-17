@@ -69,3 +69,11 @@ test('ladders: a climber\'s own climb camera is sent to him whatever his PVS',()
  assert.ok(c.includes('if(!cam||!ladder_is_camera(cam)){climbCameras.erase(e);return;}auto cv=vars(cam);if(!cv)return;climbCameras[e]={cam,serial(cam)};'));
  assert.ok(l.includes('return it!=climbCameras.end()&&it->second.first==e&&serial(e)==it->second.second;')&&l.includes('ladderInputs.clear();climbCameras.clear();}'));
 });
+
+test('v0.12.5 launcher: an update replaces the files in the launcher folder, a protected folder gets a new one beside it', () => {
+ const l = read('launcher/CoopLauncher.cs');
+ assert.ok(l.includes('string staging = NewFolder(Path.GetTempPath());') && l.includes('bool copied = await Task.Run(delegate { return ApplyInPlace(from, baseDir); });'));
+ assert.ok(l.includes('File.Move(running, old);') && l.includes('File.Copy(file, dest, true);') && l.includes('cleanup.Tick += delegate { cleanup.Stop(); RemoveOldLaunchers(); };'));
+ assert.ok(l.includes('if (copied) { TryDeleteFolder(staging); root = baseDir; }') && l.includes('await Task.Run(delegate { CopyTree(from, beside); });'));
+ assert.ok(!l.includes('unpacks it next to this folder'));
+});
