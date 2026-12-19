@@ -41,6 +41,7 @@ int precache_(const char* s){precached.emplace_back(s);return static_cast<int>(p
 void sound_(Edict* e,int channel,const char* s,float volume,float,int flags,int){sounds.push_back(std::to_string(index(e))+":"+std::to_string(channel)+":"+s+(flags==1?"~"+std::to_string(std::lround(volume*100.f)):""));}   // ~volume: SND_CHANGE_VOL
 std::int32_t random_(std::int32_t low,std::int32_t){return low;}
 char* info_buffer(Edict* e){return reinterpret_cast<char*>(e);}
+bool slot2In=false;char* slot_info(Edict* e){static char on[]="\\name\\x",off[]="";return index(e)==1||(index(e)==2&&slot2In)?on:off;}   // v0.12.6: userinfo of a connected slot
 std::string clLc;   // v0.10.10: the joiner's cl_lc
 char* info_value(char* buffer,char* key){static std::string out;out=!std::strcmp(key,"cl_lc")?clLc:std::strcmp(key,"name")?"":index(reinterpret_cast<Edict*>(buffer))==1?"Katz":"Bob";return const_cast<char*>(out.c_str());}
 int fakePing=0,originSets=0;float drawnX=-1;
@@ -343,11 +344,19 @@ int main(int argc,char** argv_){
   cvars["sc_noteleports"]=0;hostOptions.next=-1;host_options_frame();assert(!teleports_off());
   // Clip 5's loop: a player who arrives standing in the way back is not sent back until he has left it.
   auto back=&entities[29];*back={};store(back,0,0);store(back,4,429);store(ev(back),0,intern("trigger_changelevel"));
-  now(50.f);loadWait.armed=true;assert(arrival_touch_blocked(back,p1));loadWait.armed=false;arrivalGrace[p1]=49.f;arrivalGrace[p2]=49.f;
+  now(50.f);loadWait.armed=true;assert(arrival_touch_blocked(back,p1));loadWait.armed=false;arrivalGrace[{p1,serial(p1)}]=49.f;arrivalGrace[{p2,serial(p2)}]=49.f;
   now(50.5f);assert(arrival_touch_blocked(back,p1));now(51.2f);assert(arrival_touch_blocked(back,p1));   // still standing in it
   assert(!arrival_touch_blocked(back,p2));                                                                     // he walked in later: it works
   now(53.f);lines.clear();assert(!arrival_touch_blocked(back,p1)&&logged("ARRIVAL player=1 left the exit he arrived in"));   // left and came back
   loadWait.armed=true;assert(arrival_touch_blocked(relay,p1));loadWait.armed=false;assert(!arrival_touch_blocked(relay,p1));   // any trigger waits for the load wait; a relay is no exit afterwards
+  // v0.12.6 review: someone new in slot 2, long after the map started, put by his spawn into the exit: shut until he has
+  // left it. He got the grace of the player who had the slot before (long over), and went straight to the other map.
+  {const int was=serial(p2);const auto kept=allocations.at(p2);const float mapTime=checkpointMapTime;checkpointMapTime=0.f;
+   store(p2,4,was+50);allocations.at(p2).serial=was+50;allocations.at(p2).born=300.f;
+   now(301.f);assert(arrival_touch_blocked(back,p2)&&!arrival_touch_blocked(back,p1));now(319.f);assert(arrival_touch_blocked(back,p2));   // his inventory is not back yet
+   arrivalGrace[{p2,serial(p2)}]=322.f;now(321.f);assert(arrival_touch_blocked(back,p2));now(321.9f);assert(arrival_touch_blocked(back,p2));now(322.8f);assert(arrival_touch_blocked(back,p2));   // still standing in it
+   now(324.5f);assert(!arrival_touch_blocked(back,p2));
+   store(p2,4,was);allocations.at(p2)=kept;checkpointMapTime=mapTime;now(53.f);}
   exitsArrivedIn.clear();arrivalGrace.clear();
   carryDone.clear();for(auto x:{zone,relay,head,tape,s1,door,fuse,back})store(x,0,1);}
 
@@ -418,6 +427,13 @@ int main(int argc,char** argv_){
   allocations.at(p2).commands=false;now(1.f);lines.clear();load_wait_frame();
   assert(loadWait.armed&&logged("LOADWAIT s4_start: waiting for 2 player(s)")&&(load<unsigned>(ev(p1),0x1a8)&FlFrozen));   // the host is held on the new map
   allocations.at(p2).commands=true;lines.clear();load_wait_frame();assert(!loadWait.armed&&logged("LOADWAIT released (everyone is in), 1 player(s) were held")&&!(load<unsigned>(ev(p1),0x1a8)&FlFrozen));
+  // v0.12.6 (Katz: "sometimes it loads if the joiner disconnects"): a player whose slot has no connection is waited for
+  // 15 s, not 60; a slot that reconnects in time (a joiner's own retry) is still waited for.
+  {auto before=engine[106];engine[106]=reinterpret_cast<void*>(&slot_info);load_wait_level_change(2);coop_map_changed();allocations.at(p2).commands=false;lines.clear();
+   slot2In=false;load_wait_frame();assert(loadWait.armed&&loadWait.shortSince);slot2In=true;load_wait_frame();assert(loadWait.armed&&!loadWait.shortSince);
+   slot2In=false;load_wait_frame();loadWait.shortSince=GetTickCount64()-16000;lines.clear();load_wait_frame();
+   assert(!loadWait.armed&&logged("LOADWAIT 1 of 2 player(s) still connected after 15 s")&&logged("LOADWAIT released (a player left during the level change), 1 player(s) were held")&&!(load<unsigned>(ev(p1),0x1a8)&FlFrozen));
+   engine[106]=before;allocations.at(p2).commands=true;}
   // 2. The transit room: both spawned in subway *79 (trigger_multiple, wait 2 -> cof_teleport teleportst11_2).
   //    The first touch carries its toucher; the trigger then sleeps 2 s, so the other stayed in the dark room
   //    facing *80, the way back. Now he goes through the same teleport with the first.
@@ -447,6 +463,7 @@ int main(int argc,char** argv_){
                   if(b[2]<a[2]){if(b[2]<-307.5f)t->fraction=(a[2]+307.5f)/(a[2]-b[2]);return;}
                   for(float s=0.f;s<=1.f;s+=0.02f){const float p[3]={a[0]+(b[0]-a[0])*s,a[1]+(b[1]-a[1])*s,a[2]};if(solid_at(p,skip,pl)){t->fraction=s;return;}}}};
   void* touchBefore=original[4];void* useBefore=original[3];void* hullBefore=engine[34];original[4]=reinterpret_cast<void*>(&Native::touch);original[3]=reinterpret_cast<void*>(&Native::use);engine[34]=reinterpret_cast<void*>(&Native::trace);
+  sessionOptions.have=true;sessionOptions.collision=1;   // v0.12.6: collision is off by default; this case is the host's option on
   now(5.f);lines.clear();dispatch_touch(t79,p1);
   assert(std::fabs(load<float>(ev(p1),8)+410.f)<1.f&&std::fabs(load<float>(ev(p1),12)+152.f)<1.f);   // the first player is carried into the subway
   // v0.10.5: player 2 stays at -516 in the dark room; v0.10.6: player 2 lands inside player 1 at -410 -152.
@@ -472,7 +489,7 @@ int main(int argc,char** argv_){
   auto story=make(36,"trigger_once","","storything");make(37,"multi_manager","storything","");
   static int storyTouches=0;storyTouches=0;struct Native {static void touch(Edict* t,Edict*){if(!std::strcmp(classname(t),"trigger_once"))++storyTouches;}};
   void* touchBefore=original[4];original[4]=reinterpret_cast<void*>(&Native::touch);
-  arrivalGrace[p1]=1.f;arrivalGrace[p2]=1.f;checkpointMapTime=0.f;
+  arrivalGrace[{p1,serial(p1)}]=1.f;arrivalGrace[{p2,serial(p2)}]=1.f;checkpointMapTime=0.f;
   lines.clear();change_level(const_cast<char*>("s4_city_e1"),const_cast<char*>("landbc"));   // player 1's exit
   change_level(const_cast<char*>("s4_park_e0"),const_cast<char*>("lm"));                    // player 2's move, same frame
   assert(logged("CARRY level change to s4_city_e1")&&!logged("CARRY level change to s4_park_e0:")&&logged("CARRY level change to s4_park_e0 ignored"));

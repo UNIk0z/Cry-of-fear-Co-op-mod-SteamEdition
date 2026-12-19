@@ -21,7 +21,7 @@ test('the relay is credited and wired into the adapter',()=>{
 test('the relay thread never outlives the adapter DLL and never stalls the game',()=>{
  // The engine unloads the adapter when it quits: DllMain parks the thread first (native fixture: test-relay-worker.cpp).
  assert.ok(adapter.includes('if(reason==DLL_PROCESS_DETACH){rc4::relay_shutdown(reserved==nullptr);'));
- assert.ok(runtime.replaceAll('\r\n','\n').includes('void relay_shutdown(bool unloading){\n if(unloading&&connectHook.slot){*connectHook.slot=connectHook.original;connectHook={};}\n if(unloading&&relayRuntime.worker.running())relayRuntime.worker.park();\n}'));
+ assert.ok(runtime.replaceAll('\r\n','\n').includes('void relay_shutdown(bool unloading){\n if(unloading&&connectHook.slot){*connectHook.slot=connectHook.original;connectHook={};}\n if(unloading)for(auto& q:quitHooks)if(q.slot){*q.slot=q.original;q={};}\n if(unloading&&relayRuntime.worker.running())relayRuntime.worker.park();\n}'));
  assert.ok(!runtime.includes('std::thread')&&!runtime.includes('unique_ptr'));   // no detached thread, no core destructor at process end
  assert.ok(runtime.includes('if(relayRuntime.steam.alive())'));                  // no Steam calls after the game shut Steam down
  assert.ok(runtime.includes('std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;'));
@@ -68,7 +68,7 @@ test('every Steam interface slot the adapter calls matches the Steamworks SDK he
 // is what moves Valve's relay network on inside the game. The adapter calls it on the game's main thread.
 test('Steam RunFrame runs on the game main thread while the relay is up; the link status names the stuck part',()=>{
  const menu=read('native/rc4/client-menu.hpp').replaceAll('\r\n','\n'),rt=runtime.replaceAll('\r\n','\n');
- assert.ok(menu.includes(' qol_timer();\n relay_run_frame();\n}')&&menu.includes('menuTimer=set(nullptr,0,50,&menu_hold_timer);'));
+ assert.ok(menu.includes(' qol_timer();\n climb_keys_timer();\n relay_run_frame();\n}')&&menu.includes('menuTimer=set(nullptr,0,50,&menu_hold_timer);'));
  assert.ok(rt.includes('void relay_run_frame(){\n if(!relayRuntime.ready)return;std::string connect;relayRuntime.steam.run_frame(connect);'));
  assert.ok(rt.includes('if(!utils_||!alive())return;utils_->RunFrame();'));
  assert.ok(declared().Utils010.some(([slot,name])=>slot===14&&name==='RunFrame'));

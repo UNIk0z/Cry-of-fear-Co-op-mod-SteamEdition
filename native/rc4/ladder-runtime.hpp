@@ -54,7 +54,7 @@
 //    next climb ended at once), m_bOriginReductionQueuedPrevious +0x121 and
 //    m_bGotOnButNotDescended +0x1A8 (the next climb's camera did not rise after a
 //    player got on at the top and went back off). Each climb starts clean.
-constexpr std::size_t LadderSlot=0x114,LadderEnableControl=0xdd,LadderQueuedPrevious=0x121,LadderGotOn=0x1a8,PlayerScene=0x5ac,PlayerCutsceneWait=0x3c8;
+constexpr std::size_t LadderDescending=0xe4,LadderSlot=0x114,LadderEnableControl=0xdd,LadderQueuedPrevious=0x121,LadderGotOn=0x1a8,PlayerScene=0x5ac,PlayerCutsceneWait=0x3c8;
 constexpr unsigned LadderGodmode=0x40u,LadderNotarget=0x80u,LadderFrozen=0x1000u;
 struct LadderSeat {Edict* e=nullptr;int serial=-1;std::string name;int climber=0;unsigned stamp=0;Edict* camera=nullptr;int cameraSerial=-1;};
 struct Ladder {LadderSeat seat;std::vector<LadderSeat> copies;};
@@ -81,7 +81,6 @@ struct LadderQueueScope {
 void ladder_reset(){ladders.clear();ladderRelease.clear();ladderQueued.clear();}
 // ServerDeactivate: the next map records its own managers.
 std::unordered_map<Edict*,float> ladderTraceAt;int ladderTraceLines=0;   // coop-runtime.hpp ladder_input_frame: the climb trace
-struct LadderInput {int serial=-1;bool usercmd=false;};std::unordered_map<Edict*,LadderInput> ladderInputs;   // climb camera -> its keys seen in the usercmd
 // v0.12.5 (Katz: "in the tunnel of metro station there are bugged ladders where sometimes the animation doesnt play for
 // the player but he can go down or up from the second players perspective"). The climber's client views the climb
 // only through the camera_model it is attached to (AttachCam, cl_dll hud_msg.cpp 1079): the view moves there only once
@@ -92,7 +91,7 @@ struct LadderInput {int serial=-1;bool usercmd=false;};std::unordered_map<Edict*
 // PVS, as for a near partner since v0.6).
 std::unordered_map<Edict*,std::pair<Edict*,int>> climbCameras;   // climber -> his climb camera, from ladder_input_frame
 bool climb_camera_for(Edict* e,Edict* host){auto it=climbCameras.find(host);return it!=climbCameras.end()&&it->second.first==e&&serial(e)==it->second.second;}
-void ladder_map_reset(){ladder_reset();ladderKeys.clear();ladderTraceAt.clear();ladderTraceLines=0;ladderInputs.clear();climbCameras.clear();}
+void ladder_map_reset(){ladder_reset();ladderKeys.clear();ladderTraceAt.clear();ladderTraceLines=0;climbCameras.clear();}
 // KeyValue wrapper: every key a cof_ladder_manager is spawned with.
 void ladder_keyvalue(Edict* e,const KeyValue* kv){
  if(!kv||!kv->classname||!kv->key||!kv->value||std::strcmp(kv->classname,"cof_ladder_manager"))return;

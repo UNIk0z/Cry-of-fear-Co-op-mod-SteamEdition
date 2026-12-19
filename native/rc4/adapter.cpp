@@ -35,7 +35,7 @@ namespace {struct InitializeExports{InitializeExports(){for(auto& entry:rc4_expo
 namespace rc4 {
 namespace {
 Engine engine{},forwardEngine{};Table original{};void* globals=nullptr;
-HMODULE backend=nullptr;bool verified=false;int magliteMessage=0,clothesMessage=0,addNote=0,noteDoc=0,textMessage=0,resetHud=0,initHud=0,proFontMessage=0,healthCapMessage=0,cofLogoMessage=0,qslotUpdateMessage=0,computerMessage=0,creditsMessage=0,unlocksMessage=0,concussMessage=0,cameraZoomMessage=0,inventoryMessage=0,controlHintMessage=0,objectivesMessage=0,blackWhiteMessage=0,chapterMessage=0,customSleeveMessage=0,customFingersMessage=0,customGloveMessage=0,rainDataMessage=0,setFogMessage=0,shakeMessage=0;   // DownPour: the game's RainData and SetFog
+HMODULE backend=nullptr;bool verified=false;int magliteMessage=0,clothesMessage=0,addNote=0,noteDoc=0,textMessage=0,resetHud=0,initHud=0,proFontMessage=0,healthCapMessage=0,cofLogoMessage=0,qslotUpdateMessage=0,computerMessage=0,creditsMessage=0,unlocksMessage=0,concussMessage=0,cameraZoomMessage=0,inventoryMessage=0,controlHintMessage=0,objectivesMessage=0,blackWhiteMessage=0,chapterMessage=0,customSleeveMessage=0,customFingersMessage=0,customGloveMessage=0,rainDataMessage=0,setFogMessage=0,shakeMessage=0,devDonatorMessage=0;   // DevDonator: v0.12.6 MP9 note below; DownPour: the game's RainData and SetFog
 Journal journal;
 void checkpoint_reset();
 void keypad_reset();
@@ -94,6 +94,11 @@ bool live(Edict* e){
 int serial(Edict* e){return live(e)?load<int>(e,4):-1;}
 void* vars(Edict* e){return live(e)?eng<void*(__cdecl*)(Edict*)>(68)(e):nullptr;}
 const char* classname(Edict* e){auto p=vars(e);return p?string_at(load<int>(p,0)):"";}
+// v0.12.6 review: a player who left stays until the next map as a live "player" edict with his health ("since the edict
+// doesn't get deleted", client.cpp 702 ClientDisconnect): the game marks him with fuser4 1 (cleared for the slot's next
+// player) and leaves him out of its own counts; the adapter counted him. The next level change waited for him, a game
+// over was not seen (he "lived"), a save kept him as one more guest, and partners were put beside his invisible body.
+bool player_left(Edict* e){auto v=vars(e);return v&&load<float>(v,0x264)!=0.f&&!std::strcmp(classname(e),"player");}
 // v0.4 (v0.3 revisit and load crash: call 0x70 from ApplyDesiredSettings hl
 // 100C3E7D under CheckDesiredList 100C4120 from PlayerPostThink). CoF (Spirit
 // movewith.cpp) chains entities with pending assist/desired work from g_pWorld
@@ -108,7 +113,7 @@ void assist_unlink(Edict* e){
  for(int n=0;n<8192&&node;++n){void* next=load<void*>(node,AssistLink);if(next==victim){store(node,AssistLink,load<void*>(victim,AssistLink));store<void*>(victim,AssistLink,nullptr);return;}node=next;}
 }
 bool player_memory(Edict* e,void*& memory,std::size_t& bytes){
- auto it=allocations.find(e);if(it==allocations.end()||serial(e)!=it->second.serial||std::strcmp(classname(e),"player"))return false;
+ auto it=allocations.find(e);if(it==allocations.end()||serial(e)!=it->second.serial||std::strcmp(classname(e),"player")||player_left(e))return false;   // a player who left: nothing of his is read or held (an open padlock stayed his)
  auto& a=it->second;if(a.bytes!=PlayerBytes||eng<void*(__cdecl*)(Edict*)>(64)(e)!=a.memory)return false;
  memory=a.memory;bytes=a.bytes;return true;
 }
@@ -245,7 +250,7 @@ void* __cdecl allocate(Edict* e,std::int32_t bytes){
  if(scoped()&&p&&bytes>0){auto& a=allocations[e];a={p,static_cast<std::size_t>(bytes),serial(e)};a.born=globals?load<float>(globals,0):0;a.stamp=++stamps;}return p;
 }
 void __cdecl release(Edict* e){camera_forget(e);allocations.erase(e);eng<void(__cdecl*)(Edict*)>(65)(e);}
-int __cdecl register_message(const char* name,int bytes){int id=eng<int(__cdecl*)(const char*,int)>(75)(name,bytes);if(name&&std::strcmp(name,"Clothes")==0)clothesMessage=id;if(name&&std::strcmp(name,"ViewEntity")==0)cameraViewMessage=id;if(name&&std::strcmp(name,"ModelAttach")==0)cameraAttachMessage=id;if(name&&std::strcmp(name,"ResetHUD")==0)resetHud=id;if(name&&std::strcmp(name,"Maglite")==0&&bytes==1)magliteMessage=id;if(name&&std::strcmp(name,"ScoreInfo")==0)scoreInfoMessage=id;if(name&&std::strcmp(name,"InitHUD")==0)initHud=id;if(name&&std::strcmp(name,"AddNote")==0&&bytes==-1)addNote=id;if(name&&std::strcmp(name,"NoteDoc")==0&&bytes==-1)noteDoc=id;if(name&&std::strcmp(name,"TextMsg")==0&&bytes==-1)textMessage=id;if(name&&std::strcmp(name,"SaveLoad")==0&&bytes==-1)saveLoadMessage=id;if(name&&std::strcmp(name,"ScreenFade")==0)screenFadeMessage=id;if(name&&std::strcmp(name,"ProFont")==0)proFontMessage=id;if(name&&std::strcmp(name,"HealthCap")==0&&bytes==1)healthCapMessage=id;if(name&&std::strcmp(name,"CoFLogo")==0&&bytes==1)cofLogoMessage=id;if(name&&std::strcmp(name,"Computer")==0)computerMessage=id;if(name&&std::strcmp(name,"QSlotUpdate")==0&&bytes==2)qslotUpdateMessage=id;if(name&&std::strcmp(name,"Credits")==0&&bytes==-1)creditsMessage=id;if(name&&std::strcmp(name,"Unlocks")==0)unlocksMessage=id;if(name&&std::strcmp(name,"Concuss")==0)concussMessage=id;if(name&&std::strcmp(name,"CameraZoom")==0)cameraZoomMessage=id;if(name&&std::strcmp(name,"Inventory")==0)inventoryMessage=id;if(name&&std::strcmp(name,"ControlHint")==0&&bytes==-1)controlHintMessage=id;if(name&&std::strcmp(name,"Objectives")==0&&bytes==-1)objectivesMessage=id;if(name&&std::strcmp(name,"BlackWhite")==0&&bytes==1)blackWhiteMessage=id;if(name&&std::strcmp(name,"Chapter")==0&&bytes==-1)chapterMessage=id;if(name&&std::strcmp(name,"CustomSlv")==0&&bytes==-1)customSleeveMessage=id;if(name&&std::strcmp(name,"CustomFng")==0&&bytes==-1)customFingersMessage=id;if(name&&std::strcmp(name,"CustomGlv")==0&&bytes==-1)customGloveMessage=id;if(name&&std::strcmp(name,"RainData")==0&&bytes==16)rainDataMessage=id;if(name&&std::strcmp(name,"SetFog")==0&&bytes==9)setFogMessage=id;if(name&&std::strcmp(name,"ScreenShake")==0&&bytes==6)shakeMessage=id;return id;}
+int __cdecl register_message(const char* name,int bytes){int id=eng<int(__cdecl*)(const char*,int)>(75)(name,bytes);if(name&&std::strcmp(name,"Clothes")==0)clothesMessage=id;if(name&&std::strcmp(name,"ViewEntity")==0)cameraViewMessage=id;if(name&&std::strcmp(name,"ModelAttach")==0)cameraAttachMessage=id;if(name&&std::strcmp(name,"ResetHUD")==0)resetHud=id;if(name&&std::strcmp(name,"Maglite")==0&&bytes==1)magliteMessage=id;if(name&&std::strcmp(name,"ScoreInfo")==0)scoreInfoMessage=id;if(name&&std::strcmp(name,"InitHUD")==0)initHud=id;if(name&&std::strcmp(name,"AddNote")==0&&bytes==-1)addNote=id;if(name&&std::strcmp(name,"NoteDoc")==0&&bytes==-1)noteDoc=id;if(name&&std::strcmp(name,"TextMsg")==0&&bytes==-1)textMessage=id;if(name&&std::strcmp(name,"SaveLoad")==0&&bytes==-1)saveLoadMessage=id;if(name&&std::strcmp(name,"ScreenFade")==0)screenFadeMessage=id;if(name&&std::strcmp(name,"ProFont")==0)proFontMessage=id;if(name&&std::strcmp(name,"HealthCap")==0&&bytes==1)healthCapMessage=id;if(name&&std::strcmp(name,"CoFLogo")==0&&bytes==1)cofLogoMessage=id;if(name&&std::strcmp(name,"Computer")==0)computerMessage=id;if(name&&std::strcmp(name,"QSlotUpdate")==0&&bytes==2)qslotUpdateMessage=id;if(name&&std::strcmp(name,"Credits")==0&&bytes==-1)creditsMessage=id;if(name&&std::strcmp(name,"Unlocks")==0)unlocksMessage=id;if(name&&std::strcmp(name,"Concuss")==0)concussMessage=id;if(name&&std::strcmp(name,"CameraZoom")==0)cameraZoomMessage=id;if(name&&std::strcmp(name,"Inventory")==0)inventoryMessage=id;if(name&&std::strcmp(name,"ControlHint")==0&&bytes==-1)controlHintMessage=id;if(name&&std::strcmp(name,"Objectives")==0&&bytes==-1)objectivesMessage=id;if(name&&std::strcmp(name,"BlackWhite")==0&&bytes==1)blackWhiteMessage=id;if(name&&std::strcmp(name,"Chapter")==0&&bytes==-1)chapterMessage=id;if(name&&std::strcmp(name,"CustomSlv")==0&&bytes==-1)customSleeveMessage=id;if(name&&std::strcmp(name,"CustomFng")==0&&bytes==-1)customFingersMessage=id;if(name&&std::strcmp(name,"CustomGlv")==0&&bytes==-1)customGloveMessage=id;if(name&&std::strcmp(name,"RainData")==0&&bytes==16)rainDataMessage=id;if(name&&std::strcmp(name,"SetFog")==0&&bytes==9)setFogMessage=id;if(name&&std::strcmp(name,"ScreenShake")==0&&bytes==6)shakeMessage=id;if(name&&std::strcmp(name,"DevDonator")==0&&bytes==2)devDonatorMessage=id;return id;}
 #include "note-layout.hpp"
 // --- Story text for every player (coop-fixes-004) ---------------------------
 // Subtitles (subtitle_main think 1005FC20, driven by subtitle_linechange
@@ -310,10 +315,37 @@ void inventory_quiet_begin(int dest,int type,Edict* e){
 }
 int inventory_quiet_byte(int value){if(!inventoryQuiet.inventory)return value;return inventoryQuiet.bytes++==3?1:value;}
 const char* inventory_quiet_text(const char* s){return inventoryQuiet.text&&s&&(!std::strncmp(s,"Picked up",9)||!std::strncmp(s,"You got",7))?"":s;}
+// v0.12.6 second build (Katz 2026-12-18: "remove the donator only flag from mp9 since the creator said that donations
+// are no longer supported"). The MP9 is weapon_tmp (inventoryitems/weapons/weapon_tmp.txt: nice_name "MP9"). In a
+// multiplayer game the server reads the flag from CBasePlayer +0xC4, which CmdStart copies from each usercmd's
+// is_donator (decomp client.cpp 3757); every player's own game fills it from his Steam groups (cl_dll hud.cpp
+// DonatorCheck: 0 none, 1 and 2 donators, 3 the second group only, 4 two developer accounts). CBasePlayer::IsDonator
+// (hl.dll 100E4D60) is true for 1 and 2 and gates the MP9 alone: picking one up ("This is a donator-only weapon.",
+// weapons.cpp 893), a give of one (GiveNamedItem 100E0B59: unless its skip argument or m_iAllowedToUseTMP +0x3B4) and
+// its ammo, which turns into Glock ammo when a non-donator's HUD starts (CTMPAmmo::SendInitMessage 1007FAA0, run from
+// the first PreThink after CmdStart). After the game's CmdStart, and after ClientPutInServer before the first one, a
+// player without the flag gets it (0 -> 1; 3 -> 2, which keeps that group's MP5 rule) and +0x3B4 is set, so a give or a
+// save restore of the MP9 is never refused; a developer's 4 stays 4 (IsDeveloper reads it). The host's server decides
+// all of it: nothing changes on a joiner's PC. The same flag colours a donator's name gold in the team list (DevDonator,
+// cl_dll HUDControl.cpp 2034); that message keeps what each player's own game reported.
+constexpr std::size_t PlayerDonator=0xc4,PlayerAllowedTmp=0x3b4;
+std::array<int,33> donatorReported{};   // by player index: the value his own game sent, before mp9_open
+struct DevDonatorWire {bool on=false;int bytes=0,player=0;} devDonatorWire;
+void mp9_open(Edict* e,bool fromCommand){
+ void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))return;const int i=eng<int(__cdecl*)(Edict*)>(71)(e);const int v=load<int>(p,PlayerDonator);
+ if(i>0&&i<33)donatorReported[i]=fromCommand?v:0;
+ if(v==0)store<int>(p,PlayerDonator,1);else if(v==3)store<int>(p,PlayerDonator,2);
+ store<int>(p,PlayerAllowedTmp,1);
+}
+void devdonator_begin(int type){devDonatorWire={};devDonatorWire.on=devDonatorMessage>0&&type==devDonatorMessage;}
+int devdonator_byte(int value){
+ auto& w=devDonatorWire;if(!w.on)return value;const int at=w.bytes++;if(at==0){w.player=value;return value;}
+ const int r=w.player>0&&w.player<33?donatorReported[w.player]:0;return at==1&&value==2&&r!=1&&r!=2?0:value;
+}
 void spray_wire_begin(int type);void spray_wire_byte(int value);void spray_wire_end();
 void qol2_wire_begin(int dest,int type,Edict* e);int qol2_wire_byte(int value);void qol2_wire_string(const char* s);   // qol2-runtime.hpp (v0.10)
 void hands_wire_begin(int dest,int type,Edict* e);void hands_wire_string(const char* s);   // session-runtime.hpp (v0.10.5 hand skins)
-void __cdecl message_begin(int dest,int type,const float* origin,Edict* e){downpour_fade_begin(dest,type,e);spray_wire_begin(type);qol2_wire_begin(dest,type,e);hands_wire_begin(dest,type,e);
+void __cdecl message_begin(int dest,int type,const float* origin,Edict* e){devdonator_begin(type);downpour_fade_begin(dest,type,e);spray_wire_begin(type);qol2_wire_begin(dest,type,e);hands_wire_begin(dest,type,e);
  inventory_quiet_begin(dest,type,e);language_wire_begin(dest,type,e);busy_note_opened(dest,type,e);
  creditsBytes=scoped()&&creditsMessage>0&&type==creditsMessage?0:-1;
  unlocksActive=verified&&unlocksMessage>0&&type==unlocksMessage;
@@ -329,7 +361,7 @@ void __cdecl message_begin(int dest,int type,const float* origin,Edict* e){downp
  if(packet.active){noteWire={};noteWire.active=true;noteWire.dest=dest;noteWire.type=type;noteWire.recipient=e;noteWire.hasOrigin=origin!=nullptr;if(origin)std::copy(origin,origin+3,noteWire.origin.begin());return;}
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(dest,type,origin,e);
 }
-void __cdecl write_byte(int value){value=qol2_wire_byte(value);spray_wire_byte(value);value=credits_byte(value);value=inventory_quiet_byte(value);if(logo_write(value)||score_write(48,value))return;mirror_op(48,value,0,nullptr);if(recorder_write(48,value,0,nullptr))return;if(packet.active){switch(packet.bytes++){case 0:packet.slot=value;break;case 1:packet.meta.codeFlag=value;break;case 2:packet.meta.codeType=value;break;default:packet.valid=false;}}
+void __cdecl write_byte(int value){value=devdonator_byte(value);value=qol2_wire_byte(value);spray_wire_byte(value);value=credits_byte(value);value=inventory_quiet_byte(value);if(logo_write(value)||score_write(48,value))return;mirror_op(48,value,0,nullptr);if(recorder_write(48,value,0,nullptr))return;if(packet.active){switch(packet.bytes++){case 0:packet.slot=value;break;case 1:packet.meta.codeFlag=value;break;case 2:packet.meta.codeType=value;break;default:packet.valid=false;}}
  if(!note_buffer(48,value))eng<void(__cdecl*)(int)>(48)(value);
 }
 void __cdecl write_short(int value){value=downpour_rain_short(value);downpour_fade_short(value);if(score_write(50,value))return;mirror_op(50,value,0,nullptr);if(recorder_write(50,value,0,nullptr))return;if(packet.active){if(packet.shorts++)packet.valid=false;packet.meta.codeValue=value;}
@@ -486,10 +518,29 @@ int __cdecl spawn(Edict* e){
 }
 void __cdecl think(Edict* e){crumb("think",e);LadderQueueScope ladderQueue(e);   // v0.10.8 (ladder-runtime.hpp)
  firstPlayerLookup=false;if(!scoped()){opening_think_evidence(e);native<void(__cdecl*)(Edict*)>(2)(e);return;}auto decision=puzzle_before_think(e);if(decision==PuzzleDecision::Block)return;drowned_begin(e);Edict* acting=barPlayer&&serial(barPlayer)==barPlayerSerial&&!std::strncmp(classname(e),"cof_puzzlebar",13)?barPlayer:boss_think_begin(e);if(!acting)acting=strangle_activator(e);const bool bar=acting!=nullptr;if(bar)actingPlayer=acting;native<void(__cdecl*)(Edict*)>(2)(e);if(bar)actingPlayer=nullptr;drowned_end();boss_think_end();door_ready_after_think(e);firstPlayerLookup=false;if(decision==PuzzleDecision::ForwardOwned)puzzle_after_think();give_flush();}
-void __cdecl put(Edict* e){crumb("putinserver",e);native<void(__cdecl*)(Edict*)>(18)(e);void* p=nullptr;std::size_t n=0;if(scoped()&&player_memory(e,p,n))puzzle_on_player_initialized(e,p,n);}
+// v0.12.6 review: the engine keeps a slot's edict AND its serial number when the player leaves (host.c SV_DropClient only
+// clears the client; the serial counts up in ED_Free alone, pr_edict.c 100; SV_WriteSpawn reuses the edict), so every
+// record kept as (player, serial) on this map went on to whoever took the slot next, the same player back or another.
+// The fresh player's values were then read as changes: his padlock code 9999 and his health cap 0 became everyone's, and
+// the key the last one had held counted as used and was taken from the whole team. He also got the running scene camera
+// before his game was in (the v0.10.9 crash), no arrival spot, no help out of a wall and no boss bar.
+// Not here: restoredPlayers and bagLoss.wiped, which are right for the slot's next player too (rejoin_frame).
+template<class M> void slot_forget(M& m,Edict* e){for(auto it=m.begin();it!=m.end();)it=it->first.first==e?m.erase(it):std::next(it);}
+template<> void slot_forget(std::set<std::pair<Edict*,int>>& m,Edict* e){for(auto it=m.begin();it!=m.end();)it=it->first==e?m.erase(it):std::next(it);}
+void player_slot_fresh(Edict* e){
+ if(!e)return;
+ camera_forget(e);clientViews.erase(e);joinViews.erase(e);commandsSeen.erase(e);keypadSeen.erase(e);objectiveSeen.erase(e);quickNotices.erase(e);
+ lightNotified.erase(e);lightSeen.erase(e);lightHudReset.erase(e);quickPresses.erase(e);poses.erase(e);storyApplied.erase(e);capSeen.erase(e);logos.erase(e);climbCameras.erase(e);
+ carryDone.erase(e);carryNext.erase(e);carryStale.erase(e);equipWants.erase(e);morphineWatch.erase(e);lastPlaces.erase(e);sceneSeen.erase(e);sceneFollowers.erase(e);idleProbes.erase(e);
+ fallBacks.erase(e);fallWatch.erase(e);skipJump.erase(e);stripClears.erase(e);staleCards.erase(e);climbFollows.erase(e);boxedPlayers.erase(e);spawnSlotTried.erase(e);lagAttack.erase(e);
+ slot_forget(teamCards.known,e);slot_forget(teamCards.roomSince,e);slot_forget(teamCards.dropping,e);slot_forget(arrivalGrace,e);slot_forget(exitsArrivedIn,e);slot_forget(storyLateDone,e);
+ slot_forget(pendingArrival.placed,e);slot_forget(bossBarShown,e);slot_forget(bossDownBefore,e);slot_forget(spawnSlotLogged,e);
+ qol_disconnect(e);arrivalStuck.erase(e);suicidePrompts.erase(e);dropUsed.erase(e);slot_forget(phoneSeen,e);slot_forget(doorWaitShown,e);
+}
+void __cdecl put(Edict* e){crumb("putinserver",e);player_slot_fresh(e);native<void(__cdecl*)(Edict*)>(18)(e);if(verified)mp9_open(e,false);void* p=nullptr;std::size_t n=0;if(scoped()&&player_memory(e,p,n))puzzle_on_player_initialized(e,p,n);}
 void __cdecl client_command(Edict* e){
  crumb("command",e);
- const char* early=eng<const char*(__cdecl*)(int)>(83)(0);menu_command(early);stuck_command(e,early);if(qol_client_command(e,early)||qol2_client_command(e,early)||friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)||skip_client_command(e,early)||model_report_command(e,early))return;
+ const char* early=eng<const char*(__cdecl*)(int)>(83)(0);menu_command(early);stuck_command(e,early);if(qol_client_command(e,early)||qol2_client_command(e,early)||friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)||skip_client_command(e,early)||model_report_command(e,early)||climb_keys_command(e,early))return;
  // Every story co-op map, the passive opening included: no police flashlight.
  if(campaign_map()&&early&&!std::strcmp(early,"flashlight")){if(!light_command(e,early)&&!openingLightLogged){openingLightLogged=true;log("[STORYCOOP_RC4] LIGHT police flashlight refused (F key); other lights allowed\n");}return;}
  if(!scoped()){native<void(__cdecl*)(Edict*)>(19)(e);return;}
@@ -519,11 +570,12 @@ void __cdecl activate(Edict* list,int count,int clients){
  deathmatch_close();crash_install();crumb("activate mapstate");puzzle_map_changed();native<void(__cdecl*)(Edict*,int,int)>(21)(list,state_activate_edicts(count),clients);crumb("activate adapter");syringe_limit_patch();
  char s[200]{};std::snprintf(s,sizeof(s),"[STORYCOOP_RC4] MAP %s journal=%u puzzle=%u scope=%u\n",map_name(),static_cast<unsigned>(journal.size()),puzzle_has_solution()?1u:0u,scoped()?1u:0u);log(s);
  if(opening())log("[STORYCOOP_RC4_HOTFIX] OPENING_PASSIVE native callbacks; journal/puzzle player writes disabled\n");
- keydoor_activate();ladder_activate();pp_activate();model_activate();pause_activate();story_door_report();if(scoped())checkpoint_world_activate();
+ keydoor_activate();ladder_activate();roof_flag_activate();roof_flag_repair();pp_activate();model_activate();pause_activate();story_door_report();if(scoped())checkpoint_world_activate();
  coop_version_redirect();story_entry_redirect();
  localServerActive=true;session_state("local");server_cfg_exec();language_activate();
+ relay_level(false);   // last: the engine sends "reconnect" to each player after this
 }
-void __cdecl deactivate(){deathmatch_close();checkpoint_game_over_check();state_deactivate();localServerActive=false;qol_map_changed();qol2_map_changed();downpour_map_changed();friends_box_close(nullptr);join_box_close(nullptr);model_box_close(nullptr);crumb("deactivate");everyone(true);for(int i=1;i<=load<int>(globals,0x90);++i){checkpoint_capture_departing(eng<Edict*(__cdecl*)(int)>(72)(i));carry_departing(eng<Edict*(__cdecl*)(int)>(72)(i));}carry_map_changed();coop_map_changed();story_adopt();story_map_changed();rejoin_map_changed();logo_reset();score_reset();netTuned.clear();pose_reset();checkpoint_map_changed();native<void(__cdecl*)()>(22)();camera_reset();keydoor_reset();ladder_map_reset();pp_reset();boat_reset();keypad_map_changed();objective_reset();light_reset();pause_reset();menu_credit_reset();saveChoice={};mirror={};spawnRecords.clear();allocations.clear();puzzle_map_changed();}
+void __cdecl deactivate(){relay_level(true);deathmatch_close();checkpoint_game_over_check();state_deactivate();localServerActive=false;qol_map_changed();qol2_map_changed();downpour_map_changed();friends_box_close(nullptr);join_box_close(nullptr);model_box_close(nullptr);crumb("deactivate");everyone(true);for(int i=1;i<=load<int>(globals,0x90);++i){checkpoint_capture_departing(eng<Edict*(__cdecl*)(int)>(72)(i));carry_departing(eng<Edict*(__cdecl*)(int)>(72)(i));}carry_map_changed();coop_map_changed();story_adopt();story_map_changed();rejoin_map_changed();logo_reset();score_reset();netTuned.clear();pose_reset();checkpoint_map_changed();native<void(__cdecl*)()>(22)();camera_reset();keydoor_reset();ladder_map_reset();pp_reset();boat_reset();keypad_map_changed();objective_reset();light_reset();pause_reset();menu_credit_reset();saveChoice={};mirror={};spawnRecords.clear();allocations.clear();puzzle_map_changed();}
 // Movement/jitter evidence: each client's own network settings once per map,
 // and server frame gaps. Observational only; no rate or prediction changes.
 void client_net_evidence(Edict* e){
@@ -541,7 +593,7 @@ void frame_evidence(){
 }
 void __cdecl command_start(const Edict* actor,const void* command,unsigned int seed){
  native<void(__cdecl*)(const Edict*,const void*,unsigned int)>(43)(actor,command,seed);
- auto e=const_cast<Edict*>(actor);if(verified){command_seen(e);client_net_evidence(e);net_tune(e);menu_credit_active(e);prologue_skip_command(e,command);}if(!scoped())return;idle_command(e,command);skip_command(e,command);lag_command(e,command);auto it=allocations.find(e);
+ auto e=const_cast<Edict*>(actor);if(verified){mp9_open(e,true);command_seen(e);client_net_evidence(e);net_tune(e);menu_credit_active(e);prologue_skip_command(e,command);}if(!scoped())return;idle_command(e,command);skip_command(e,command);lag_command(e,command);auto it=allocations.find(e);
  if(it!=allocations.end()&&!it->second.commands){it->second.commands=true;it->second.hudDue=load<float>(globals,0)+1.0f;it->second.delivered={};it->second.sent=0;log("[STORYCOOP_RC4] CLIENT active commands; waiting for native HUD to settle\n");}
 }
 // Ladder reservations are refreshed after each player's think as well as at

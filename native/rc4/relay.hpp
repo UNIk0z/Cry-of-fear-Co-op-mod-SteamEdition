@@ -6,7 +6,8 @@
 //  - the host takes packets only from his Steam friends who are in his friends-only lobby; a friend takes packets
 //    only from the host he joined;
 //  - a packet bigger than any GoldSrc packet (8192 bytes) or more than 3000 a second from one player is dropped;
-//  - channel 0 carries the game's own UDP packets unchanged, channel 1 short control messages, a keepalive every
+//  - channel 0 carries the game's own UDP packets unchanged (a friend's packets from before a level change are left
+//    out: Gate), channel 1 short control messages, a keepalive every
 //    second, a peer silent for 30 s is dropped;
 //  - host: one local UDP socket per friend, connected to his own server on 127.0.0.1 (the server sees each friend as
 //    127.0.0.1:<that socket's port>); friend: one local UDP port (27115, or the next free one) his game connects to.
@@ -20,6 +21,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -60,6 +63,8 @@ struct RelaySteam {
 constexpr int MaxGamePacket=8192,MaxPacketsPerSecond=3000;
 constexpr std::uint64_t KeepaliveMs=1000,PeerTimeoutMs=30000,MemberPollMs=500,ScanMs=3000,QuickScanMs=500,HelloMs=1000,StatusMs=5000;
 constexpr int StatusLines=6;   // link-status lines per link attempt (v0.12.3)
+constexpr std::uint64_t TraceGapMs=700,TraceMs=4000;constexpr int TraceLines=120,TraceRecent=6;   // the friend's packet-header trace (v0.12.6)
+constexpr std::uint64_t GateLoadMs=45000,GateAwaitMs=10000,GateMs=3000;   // the level-change gate (v0.12.6 second build)
 constexpr unsigned short FriendPortBase=27115;
 constexpr const char* Proto="SCR1";
 
@@ -133,6 +138,12 @@ public:
  // What the Join list shows of this host: written to the lobby when it changes.
  void set_info(const std::map<std::string,std::string>& info){wanted_=info;}
  bool hosting() const {return hosting_;}
+ // The host's server starts (true, from ServerDeactivate) and has finished (false, the end of ServerActivate) a map load.
+ // Called on the game's thread while the relay thread steps: see Gate.
+ void level(bool loading){loading_.store(loading);}
+ // v0.12.6: nothing to do (not hosting, no join running, no Join list): the relay thread then leaves Steam alone. A join
+ // that ended (refused or lost) keeps its state and reason for the Join window but has nothing left to step.
+ bool idle() const {return !hosting_&&(state_==JoinState::Off||state_==JoinState::Refused||state_==JoinState::Lost)&&!listing_;}
  std::uint64_t lobby() const {return lobby_;}
  int friends_linked() const {return static_cast<int>(peers_.size());}
  // v0.12.0 saves: the local port each linked friend's game reaches the server from (the server sees him as
@@ -140,7 +151,7 @@ public:
  std::map<unsigned short,std::uint64_t> peer_ports() const {std::map<unsigned short,std::uint64_t> out;for(const auto& [id,p]:peers_){const auto port=udp_port(p.sock);if(port)out[port]=id;}return out;}
  // ---- friend ----
  void join(std::uint64_t lobby,const std::string& version){
-  stop_host();stop_join();listing_=false;version_=version;joinLobby_=lobby;joinCall_=steam_.join_lobby(lobby);
+  stop_host();stop_join();listing_=false;version_=version;joinLobby_=lobby;joinCall_=steam_.join_lobby(lobby);trace_={};
   if(!joinCall_){end_join(JoinState::Refused,"Steam would not join the lobby.","RELAY join refused: Steam would not join the lobby");return;}
   // v0.12.1: the local port opens at once, so a connect from the server browser can go to it right away (the game
   // repeats its first packets until the link is up; before that they go nowhere).
@@ -172,13 +183,28 @@ public:
  void step(std::uint64_t now){
   now_=now;messages_.clear();steam_.receive(1,messages_);for(auto& m:messages_)control(m);
   messages_.clear();steam_.receive(0,messages_);for(auto& m:messages_)game_from_steam(m);
-  if(hosting_)host_step();
+  if(hosting_){level_poll();host_step();}
   if(state_!=JoinState::Off)join_step();
   if(listing_&&now_>=nextScan_){nextScan_=now_+ScanMs;scan();}
  }
 
 private:
- struct Peer {SOCKET sock=INVALID_SOCKET;std::uint64_t heard=0,pinged=0;Flood flood;};
+ // v0.12.6 second build: the friend's "Lost/dropped fragment would cause stall, retrying connection" at 4 of 5 level
+ // changes (Katz 2026-12-18: "2-3 retries for joiner to join"). Nothing was lost; the engine confuses itself (decomp
+ // net_chan.c, sv_main.c). When the new map is up SV_ActivateServer clears each player's channel, sends "reconnect" and
+ // queues the user messages behind it (2 fragments). Netchan_Clear flips the reliable bit as if the last reliable
+ // message before the load had never arrived; it did, so the friend's packets that waited in the host's socket during
+ // the load carry the very bit the "reconnect" needs, and Netchan_Process takes an acknowledgement of the packet just
+ // before it ("incoming_acknowledged + 1"). The server then sends fragment 1 of 2 at once, it reaches the friend after
+ // his "reconnect" emptied his list, and fragment 1 of the server info that his "new" starts is a second number 1 in
+ // it: the stall, and a whole new connection. So the host's relay does not pass on what a friend's game sent before it
+ // had the new map's first packet: everything during the load, then every packet that acknowledges less than that first
+ // packet's sequence number (the plain header). To both games those are ordinary lost packets. Connectionless packets
+ // always pass and end the gate (a new connection starts from zero). The gate opens by itself 3 s after the first
+ // packet (10 s without one) and after 45 s of loading (the server drops a player it has not heard for 60 s).
+ struct Gate {bool await=false;std::uint32_t first=0;std::uint64_t until=0;int dropped=0;};
+ struct Peer {SOCKET sock=INVALID_SOCKET;std::uint64_t heard=0,pinged=0;Flood flood;Gate gate;};
+ std::atomic<bool> loading_{false};bool wasLoading_=false;std::uint64_t loadSince_=0;
  RelaySteam& steam_;std::uint64_t now_=0;std::vector<Message> messages_;
  std::string version_;
  // host
@@ -194,6 +220,55 @@ private:
  bool listing_=false;std::uint64_t nextScan_=0;std::vector<HostRow> rows_;
  char buffer_[MaxGamePacket+1]{};
 
+ // v0.12.6 second build (the friend's console: "Lost/dropped fragment would cause stall, retrying connection" at 4 of 5
+ // level changes through the relay, and no packet numbers to tell why): after each silence of the host's game of at
+ // least 0.7 s (his map load, or a join from the menu) the friend's log gets the netchan headers of the next packets
+ // both ways for up to 4 s (120 lines), led by the last packets his game sent during the silence. Only the 8 plain
+ // header bytes of a GoldSrc packet (Netchan_Transmit: sequence, reliable bit r, fragment bit f; acknowledged sequence,
+ // its reliable bit a) and the size; "oob" for a connectionless packet. No payload (the rest is munged and can hold
+ // names) and no address. The packets themselves are forwarded unchanged.
+ struct NetTrace {std::uint64_t heard=0,start=0,until=0;int lines=0;std::deque<std::pair<std::uint64_t,std::string>> recent;};NetTrace trace_;
+ static std::string net_header(const char* data,int size){
+  char b[96]{};const auto* d=reinterpret_cast<const unsigned char*>(data);
+  if(size>=4&&d[0]==0xff&&d[1]==0xff&&d[2]==0xff&&d[3]==0xff)std::snprintf(b,sizeof(b),"oob size %d",size);
+  else if(size<8)std::snprintf(b,sizeof(b),"short size %d",size);
+  else {std::uint32_t w1=0,w2=0;std::memcpy(&w1,d,4);std::memcpy(&w2,d+4,4);
+   std::snprintf(b,sizeof(b),"seq %u r%u f%u ack %u a%u size %d",static_cast<unsigned>(w1&0x3fffffffu),static_cast<unsigned>(w1>>31),static_cast<unsigned>((w1>>30)&1u),static_cast<unsigned>(w2&0x3fffffffu),static_cast<unsigned>(w2>>31),size);}
+  return b;
+ }
+ void trace(bool fromHost,const char* data,int size){
+  if(state_!=JoinState::Ready)return;
+  if(trace_.until&&now_>trace_.until){trace_.until=0;say("RELAY NET end of headers ("+std::to_string(trace_.lines)+" packets)");}
+  if(fromHost){
+   if(trace_.heard&&now_-trace_.heard>=TraceGapMs&&!trace_.until){trace_.start=now_;trace_.until=now_+TraceMs;trace_.lines=0;
+    say("RELAY NET the host's game was silent for "+std::to_string(now_-trace_.heard)+" ms; packet headers follow (ms from then; host = to this game, game = from it)");
+    for(const auto& [t,h]:trace_.recent)say("RELAY NET -"+std::to_string(now_-t)+" game "+h);trace_.recent.clear();}
+   trace_.heard=now_;}
+  const auto header=net_header(data,size);
+  if(trace_.until){if(trace_.lines<TraceLines){++trace_.lines;say("RELAY NET +"+std::to_string(now_-trace_.start)+(fromHost?" host ":" game ")+header);}return;}
+  if(!fromHost){trace_.recent.emplace_back(now_,header);if(static_cast<int>(trace_.recent.size())>TraceRecent)trace_.recent.pop_front();}
+ }
+ static bool plain(const char* d,int n){std::uint32_t w=0;if(n<8)return false;std::memcpy(&w,d,4);return w<0xfffffffeu;}   // not connectionless (-1) or split (-2)
+ static bool oob(const char* d,int n){std::uint32_t w=0;if(n<4)return false;std::memcpy(&w,d,4);return w==0xffffffffu;}
+ static std::uint32_t number(const char* d,int at){std::uint32_t w=0;std::memcpy(&w,d+at,4);return w&0x3fffffffu;}
+ void level_poll(){
+  const bool l=loading_.load();if(l==wasLoading_)return;wasLoading_=l;
+  if(!l&&!peers_.empty())say("RELAY the host's map loaded in "+std::to_string(now_-loadSince_)+" ms");
+  loadSince_=now_;for(auto& [id,p]:peers_){const int dropped=l?0:p.gate.dropped;p.gate={};p.gate.await=!l;p.gate.until=now_+GateAwaitMs;p.gate.dropped=dropped;}
+ }
+ // A packet of the host's game to a friend: true for the new map's first one (it goes through Steam reliably).
+ bool gate_first(Peer& p,const char* d,int n){
+  level_poll();if(oob(d,n)){p.gate={};return false;}
+  if(wasLoading_||!p.gate.await||!plain(d,n))return false;p.gate.await=false;p.gate.first=number(d,0);p.gate.until=now_+GateMs;return true;
+ }
+ // A packet of a friend's game: true when it is from before the new map's first packet.
+ bool gate_old(Peer& p,const char* d,int n){
+  level_poll();if(oob(d,n)){p.gate={};return false;}if(!plain(d,n))return false;auto& g=p.gate;
+  if(wasLoading_){if(now_-loadSince_>GateLoadMs)return false;++g.dropped;return true;}
+  if(!g.await&&!g.first)return false;const bool late=now_>g.until,answered=g.first&&number(d,4)>=g.first;
+  if(!late&&!answered){++g.dropped;return true;}
+  say(std::string("RELAY a friend ")+(answered?"has the new map's first packet ":"did not answer the new map's first packet in time, ")+std::to_string(now_-loadSince_)+" ms after the load ("+std::to_string(g.dropped)+" old packets dropped)");g={};return false;
+ }
  void say(const std::string& line){if(lines.size()<200)lines.push_back("[STORYCOOP_RC4] "+line+"\n");}
  void send_control(std::uint64_t to,const std::string& text){const std::string m=std::string(Proto)+" "+text;steam_.send(to,m.data(),static_cast<int>(m.size()),true,1);}
 
@@ -230,12 +305,13 @@ private:
  // one of its places, and the local port closed. The state and the reason stay for the Join window.
  void end_join(JoinState state,const std::string& why,const char* line){
   if(local_!=INVALID_SOCKET)closesocket(local_);local_=INVALID_SOCKET;localPort_=0;gameAddr_={};
-  if(joinLobby_)steam_.leave_lobby(joinLobby_);joinLobby_=0;joinCall_=0;host_=0;state_=state;why_=why;if(line)say(line);
+  if(joinLobby_)steam_.leave_lobby(joinLobby_);joinLobby_=0;joinCall_=0;host_=0;state_=state;why_=why;trace_={};if(line)say(line);
  }
  void game_from_steam(const Message& m){
   if(m.data.empty()||m.data.size()>MaxGamePacket)return;
-  if(hosting_){auto it=peers_.find(m.from);if(it==peers_.end()||!it->second.flood.allow(now_))return;it->second.heard=now_;send(it->second.sock,m.data.data(),static_cast<int>(m.data.size()),0);return;}
+  if(hosting_){auto it=peers_.find(m.from);if(it==peers_.end()||!it->second.flood.allow(now_))return;it->second.heard=now_;if(gate_old(it->second,m.data.data(),static_cast<int>(m.data.size())))return;send(it->second.sock,m.data.data(),static_cast<int>(m.data.size()),0);return;}
   if(state_==JoinState::Off||m.from!=host_||!gameAddr_.sin_port||!hostFlood_.allow(now_))return;hostHeard_=now_;
+  trace(true,m.data.data(),static_cast<int>(m.data.size()));
   sendto(local_,m.data.data(),static_cast<int>(m.data.size()),0,reinterpret_cast<const sockaddr*>(&gameAddr_),sizeof(gameAddr_));
  }
  void drop_peer(std::uint64_t id,const char* why){auto it=peers_.find(id);if(it==peers_.end())return;closesocket(it->second.sock);peers_.erase(it);steam_.close(id);say(std::string("RELAY a friend ")+why+" ("+std::to_string(peers_.size())+" linked)");}
@@ -258,7 +334,7 @@ private:
    if(now_>=pd.status&&pd.lines<StatusLines){if(pd.status){const auto st=steam_.link_status(id);if(!st.empty()){++pd.lines;say("RELAY waiting for a friend's link: "+st);}}pd.status=now_+StatusMs;}}
   for(auto it=peers_.begin();it!=peers_.end();){
    auto& p=it->second;const auto id=it->first;++it;
-   for(int n=0;n<256;++n){const int got=recv(p.sock,buffer_,MaxGamePacket+1,0);if(got<=0)break;if(got<=MaxGamePacket)steam_.send(id,buffer_,got,false,0);}
+   for(int n=0;n<256;++n){const int got=recv(p.sock,buffer_,MaxGamePacket+1,0);if(got<=0)break;if(got<=MaxGamePacket)steam_.send(id,buffer_,got,gate_first(p,buffer_,got),0);}
    if(now_>=p.pinged+KeepaliveMs){p.pinged=now_;send_control(id,"ping");}
    if(now_>p.heard+PeerTimeoutMs){const auto status=steam_.link_status(id);drop_peer(id,"timed out");if(!status.empty())say("RELAY link status: "+status);}
   }
@@ -276,7 +352,7 @@ private:
   if(state_==JoinState::Linking&&now_>=nextStatus_&&statusLines_<StatusLines){const auto st=steam_.link_status(host_);if(!st.empty()){++statusLines_;say("RELAY linking: "+st);}nextStatus_=now_+StatusMs;}
   if(state_==JoinState::Ready&&now_>=nextPing_){nextPing_=now_+KeepaliveMs;send_control(host_,"ping");}
   for(int n=0;n<256;++n){sockaddr_in from{};int len=sizeof(from);const int got=recvfrom(local_,buffer_,MaxGamePacket+1,0,reinterpret_cast<sockaddr*>(&from),&len);if(got<=0)break;
-   if(from.sin_addr.s_addr!=htonl(INADDR_LOOPBACK)||got>MaxGamePacket)continue;gameAddr_=from;steam_.send(host_,buffer_,got,false,0);}
+   if(from.sin_addr.s_addr!=htonl(INADDR_LOOPBACK)||got>MaxGamePacket)continue;gameAddr_=from;trace(false,buffer_,got);steam_.send(host_,buffer_,got,false,0);}
   if(now_>hostHeard_+PeerTimeoutMs){const auto status=steam_.link_status(host_);end_join(JoinState::Lost,"The host stopped answering.","RELAY the host stopped answering");if(!status.empty())say("RELAY link status: "+status);}
  }
  // A friend's lobby data arrives a moment after request_lobby (Steam downloads it): while some is missing, the first

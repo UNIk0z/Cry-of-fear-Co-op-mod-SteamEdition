@@ -40,13 +40,13 @@ test('phone battery: the phone comes out while a battery waits, and a phone in f
 test('v0.12.5 package: the published v0.12.5 is the parent, its own README and start page, version and menu credit',()=>{
  assert.equal(V0125_PARENT,'94c8d5bc269c5d1f5582fd6ff95eb15835ba9dd6e390968b0c0be27dddb7094e');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v013=args[6]==='v013',v0125=args[6]==='v0125'||v013,")&&pack.includes("id:'v0.12.5',version:'v0.12.5',parentCatalog:V0125_PARENT"));
- assert.equal(pack.split('(v013?V0125_PARENT:v0125?V0124_PARENT:').length,3);   // the parent check and the known builds
+ assert.ok(pack.includes("v013=args[6]==='v013'||v0126,v0125=args[6]==='v0125'||v013,")&&pack.includes("id:'v0.12.5',version:'v0.12.5',parentCatalog:V0125_PARENT"));
+ assert.equal(pack.split(':v013?V0125_PARENT:v0125?V0124_PARENT:').length,3);   // the parent check and the known builds
  assert.ok(pack.includes("v013&&target==='README.md'?'docs/V013_RELEASE.md'")&&pack.includes("v013?'docs/V013_START.md'"));
  assert.ok(read('docs/V013_RELEASE.md').startsWith('# Cry of Fear co-op v0.12.5')&&read('docs/V013_START.md').includes('"Cry of Fear Co-op v0.12.5.zip"'));
  const readme=read('docs/V013_RELEASE.md');
  assert.ok(readme.includes('everyone needs v0.12.5')&&readme.includes('has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.12.5"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.5 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.12.6"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.6 developed by'));
 });
 
 test('phone past the battery: outside the subway maps between the phone dying and its battery, a dead phone is marked as waiting for a battery',()=>{
@@ -67,7 +67,7 @@ test('ladders: a climber\'s own climb camera is sent to him whatever his PVS',()
  const a=read('native/rc4/adapter.cpp'),c=read('native/rc4/coop-runtime.hpp'),l=read('native/rc4/ladder-runtime.hpp');
  assert.ok(a.includes('if(!result&&!player&&climb_camera_for(e,host))result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,nullptr);'));
  assert.ok(c.includes('if(!cam||!ladder_is_camera(cam)){climbCameras.erase(e);return;}auto cv=vars(cam);if(!cv)return;climbCameras[e]={cam,serial(cam)};'));
- assert.ok(l.includes('return it!=climbCameras.end()&&it->second.first==e&&serial(e)==it->second.second;')&&l.includes('ladderInputs.clear();climbCameras.clear();}'));
+ assert.ok(l.includes('return it!=climbCameras.end()&&it->second.first==e&&serial(e)==it->second.second;')&&l.includes('ladderTraceLines=0;climbCameras.clear();}'));
 });
 
 test('v0.12.5 launcher: an update replaces the files in the launcher folder, a protected folder gets a new one beside it', () => {

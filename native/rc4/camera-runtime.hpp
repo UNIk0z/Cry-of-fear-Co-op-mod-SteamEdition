@@ -187,7 +187,7 @@ void camera_frame(Edict* client){
 // now counts from his game's first move commands (client_in_game).
 void view_seen(Edict* view,Edict* client){if(live(client))clientViews[client]=camera_ref(live(view)?view:client);}
 bool scene_camera(Edict* e){if(!live(e)||std::strcmp(classname(e),"trigger_camera"))return false;void* p=nullptr;return camera_memory(e,p)?load<int>(vars(e),0x248)!=0:true;}
-bool view_alive(Edict* e){auto v=vars(e);return v&&load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&!(load<unsigned>(v,0x1a8)&0x100000u);}
+bool view_alive(Edict* e){auto v=vars(e);return v&&load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&!(load<unsigned>(v,0x1a8)&0x100000u)&&!player_left(e);}
 void join_view_set(Edict* client,Edict* target){
  void* p=nullptr;std::size_t bytes=0;
  if(player_memory(client,p,bytes))camera_restore_view(client,target,p);else eng<void(__cdecl*)(Edict*,Edict*)>(92)(client,target);

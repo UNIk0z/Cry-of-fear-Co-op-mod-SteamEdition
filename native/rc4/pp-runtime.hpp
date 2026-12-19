@@ -31,7 +31,7 @@ Edict* pp_activator(const PostProcess& pp){
  const float now=load<float>(globals,0);
  if(live(lastToucher)&&serial(lastToucher)==lastToucherSerial&&now>=lastTouchTime&&now-lastTouchTime<=0.5f)return lastToucher;
  auto a=vars(pp.actor);Edict* best=nullptr;float d0=0;if(!a)return nullptr;
- for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);auto v=vars(e);if(!v||std::strcmp(classname(e),"player"))continue;
+ for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);auto v=vars(e);if(!v||std::strcmp(classname(e),"player")||player_left(e))continue;
   float d=0;for(int k=0;k<3;++k){const float x=load<float>(v,8+k*4)-load<float>(a,8+k*4);d+=x*x;}if(!best||d<d0){best=e;d0=d;}}
  return best;
 }
@@ -111,7 +111,7 @@ void pp_frame(){
   if(!std::strcmp(classname(pp.actor),"rain_modify")){if(serial(pp.actor)==pp.actorSerial)rain_apply(pp.actor);continue;}
   int players=0;Edict* only=pp.own?pp_activator(pp):nullptr;
   for(int u=0;u<uses;++u)for(int i=1;i<=load<int>(globals,0x90);++i){
-   auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!live(e)||std::strcmp(classname(e),"player")||(only&&e!=only))continue;
+   auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!live(e)||std::strcmp(classname(e),"player")||player_left(e)||(only&&e!=only))continue;
    if(serial(pp.actor)!=pp.actorSerial)break;
    actingPlayer=e;native<void(__cdecl*)(Edict*,Edict*)>(3)(pp.actor,e);actingPlayer=nullptr;
    if(!std::strcmp(classname(pp.actor),"cof_wheelchairmode")){if(players>0)wheelchair_aside(e,pp.actor,players);wheelchairOn.riders.insert({e,serial(e)});}

@@ -38,7 +38,7 @@ struct SavedPlayer {
  bool taclight=false;
 };
 // Schema 8 (v0.5): the host's setup for this playthrough, fixed once it starts.
-struct SessionOptions {bool have=false;int maxPlayers=2,collision=1,friendlyFire=0;};
+struct SessionOptions {bool have=false;int maxPlayers=2,collision=0,friendlyFire=0;};   // v0.12.6: collision off by default
 struct GlobalSnapshot {std::vector<unsigned char> bytes;std::vector<std::string> tokens;};
 struct Checkpoint {
  std::string map,owner;int recorder=0;

@@ -280,7 +280,7 @@ int main(int argc,char** argv){
    // The activator leaves the game before the exit: the partner goes back where they stood.
    store(globalData.data(),0,600.f);lastPlaces.clear();sceneFollowers.clear();place(&entities[1],0,0,36);place(&entities[2],-3000,0,36);scene_teleport_frame(&entities[1]);scene_teleport_frame(&entities[2]);
    place(&entities[1],-600,0,36);scene_teleport_frame(&entities[1]);assert(teleports==5);
-   store(&entities[1],0,1);lines.clear();scene_teleport_frame(&entities[2]);store(&entities[1],0,0);
+   store(ev(&entities[1]),0x264,1.f);lines.clear();scene_teleport_frame(&entities[2]);store(ev(&entities[1]),0x264,0.f);   // v0.12.6 review: as the game leaves him (fuser4), not a freed edict
    assert(teleports==6&&std::fabs(origin(&entities[2])[0]+3000)<200&&logged({"left; back where they stood before the scene"})&&!sceneFollowers.count(&entities[2]));
    sceneSeen.clear();sceneFollowers.clear();cameraLeases.clear();}
   // --- v0.4 vote to skip: SPACE (IN_JUMP) votes; N/N fast-forwards the running manager (remaining
@@ -524,7 +524,7 @@ int main(int argc,char** argv){
   put(&entities[1],0,fuse);tick();assert(holds_card(&entities[2],fuse)&&logged({"KEYITEM","also given to player=2"}));
   // Used by one: taken from the other as well, no floor item, no echo.
   store(pd(&entities[1]),0x2200,0);tick();assert(!holds_card(&entities[2],fuse)&&logged({"used by player=1: taken from 1"}));tick();assert(!holds_card(&entities[1],fuse));
-  // A full inventory: nothing given, nothing dropped, not offered again.
+  // A full inventory: nothing given, nothing dropped, and not put into a slot the moment it is free.
   for(int i=0;i<6;++i)put(&entities[2],i,"inventoryitems/weapons/weapon_x"+std::to_string(i)+".txt");fired.clear();
   put(&entities[1],0,fuse);tick();assert(!holds_card(&entities[2],fuse)&&fired.empty()&&logged({"no free slot"}));
   store(pd(&entities[2]),0x2200,0);tick();assert(!holds_card(&entities[2],fuse));
@@ -554,6 +554,45 @@ int main(int argc,char** argv){
    const auto valve=std::string("inventoryitems/valve.txt");put(&entities[1],1,valve);store(pd(&entities[2]),0x2200,0);team_cards_restored(&entities[2]);tick();
    assert(card_count(team_cards_of(&entities[1]),rope2)==1&&holds_card(&entities[2],valve)&&holds_card(&entities[2],rope2));
    for(int i=0;i<6;++i){store(pd(&entities[1]),0x2200+i*4,0);store(pd(&entities[2]),0x2200+i*4,0);}teamCards={};carryDone.clear();}
+  // v0.12.6 review: a key he had no room for reaches him once he has had room for 5 s in a row. It was never offered
+  // again: with the player who held it gone, the team had lost it.
+  {auto a1=&entities[1],a2=&entities[2];const auto crank=std::string("inventoryitems/crank.txt"),plate=std::string("inventoryitems/plate.txt");const float t0=load<float>(globals,0);
+   auto when=[&](float t){store(globals,0,t0+t);tick();};
+   auto empty=[&]{for(int i=0;i<6;++i){store(pd(a1),0x2200+i*4,0);store(pd(a2),0x2200+i*4,0);}teamCards={};carryDone[a1]=serial(a1);carryDone[a2]=serial(a2);};
+   auto fill=[&]{for(int i=0;i<6;++i)put(a2,i,"inventoryitems/weapons/weapon_x"+std::to_string(i)+".txt");};
+   empty();fill();when(0);put(a1,0,crank);lines.clear();when(1);assert(!holds_card(a2,crank)&&logged({"crank.txt: player=2 has no free slot"}));
+   lines.clear();when(2);assert(lines.empty());                                       // said once
+   store(pd(a2),0x2200,0);when(3);when(6);put(a2,0,"inventoryitems/weapons/weapon_x0.txt");when(7);store(pd(a2),0x2200,0);when(8);when(12);assert(!holds_card(a2,crank));   // the 5 s start again
+   lines.clear();when(13.5f);assert(holds_card(a2,crank)&&holds_card(a1,crank)&&logged({"crank.txt also given to player=2"}));
+   when(14);when(20);assert(holds_card(a2,crank)&&holds_card(a1,crank)&&card_count(team_cards_of(a2),crank)==1&&!logged({"used by"}));   // no pickup and no use: nobody gets or loses one
+   // The one who held it has left.
+   empty();fill();when(21);put(a1,0,crank);when(22);store(pd(a1),0x2200,0);teamCards.known.erase({a1,serial(a1)});when(23);store(pd(a2),0x2200,0);when(24);when(29.5f);assert(holds_card(a2,crank));
+   // Two keys and one slot: one now, the other with the next slot.
+   empty();fill();when(30);put(a1,0,crank);put(a1,1,plate);when(31);store(pd(a2),0x2200,0);when(32);when(37.5f);assert(holds_card(a2,crank)!=holds_card(a2,plate));
+   store(pd(a2),0x2204,0);when(38);when(43.5f);assert(holds_card(a2,crank)&&holds_card(a2,plate)&&holds_card(a1,crank)&&holds_card(a1,plate));
+   // Used meanwhile: nothing left to give.
+   empty();fill();when(50);put(a1,0,crank);when(51);store(pd(a1),0x2200,0);when(52);store(pd(a2),0x2200,0);when(53);when(59);assert(!holds_card(a2,crank)&&!holds_card(a1,crank));
+   // The bag is lost, or the map is left: what he had no room for is gone with it (the Chapter 4 fuses must not come back).
+   empty();fill();when(60);put(a1,0,crank);when(61);assert(teamCards.waiting[player_identity(a2)].count(crank));bag_wiped(a2);assert(!teamCards.waiting.count(player_identity(a2)));
+   empty();fill();when(70);put(a1,0,crank);when(71);teamCards.declined["x"].insert(crank);coop_map_changed();assert(teamCards.waiting.empty()&&teamCards.declined.count("x"));   // his own drop still counts on the next map
+   gameOverMap="s4_start_e0";coop_map_changed();gameOverMap.clear();assert(teamCards.declined.empty());   // not after a game over,
+   teamCards.declined["x"].insert(crank);carry_reset();assert(teamCards.declined.empty());                // nor in a new game or a loaded save
+   empty();teamCards={};carryDone.clear();store(globals,0,t0);}
+  // v0.12.6 review: slot 2's player leaves and someone else takes the slot on the same map. The engine gives him the same
+  // edict with the same serial; nothing of the last player may count for him.
+  {auto a1=&entities[1],a2=&entities[2];const auto crank=std::string("inventoryitems/crank.txt");void* putBefore=original[18];const float t0=load<float>(globals,0);
+   struct Native {static void __cdecl put(Edict* e){allocate(e,PlayerBytes);store(ev(e),0x164,100.f);store(pd(e),0x2040,9999);}};original[18]=reinterpret_cast<void*>(&Native::put);
+   for(auto e:{a1,a2}){for(int i=0;i<6;++i)store(pd(e),0x2200+i*4,0);store(pd(e),0x2040,9999);store(pd(e),0x2044,0);carryDone[e]=serial(e);}teamCards={};
+   keypad_reset();keypad_frame();store(pd(a2),0x2040,2795);store(pd(a2),0x2044,1);keypad_frame();assert(keypadShared.code==2795&&load<int>(pd(a1),0x2040)==2795);
+   tick();put(a2,0,crank);tick();assert(holds_card(a1,crank));
+   command_seen(a2);store(globals,0,t0+5.f);assert(client_in_game(a2,1.f));
+   storyLateDone.insert({a2,serial(a2)});arrivalGrace[{a2,serial(a2)}]=t0;bossBarShown.insert({a1,serial(a1)});bossBarShown.insert({a2,serial(a2)});arrivalStuck[a2]={serial(a2),t0,t0,0,true};
+   FallBack b;b.serial=serial(a2);b.down=true;b.have=true;fallBacks[a2]=b;
+   const int same=serial(a2);rc4::put(a2);assert(serial(a2)==same&&!carry_settled(a2)&&!client_in_game(a2,1.f)&&!storyLateDone.count({a2,same})&&!arrivalGrace.count({a2,same})&&!arrivalStuck.count(a2)&&!fallBacks.count(a2));
+   assert(bossBarShown.count({a1,serial(a1)})&&!bossBarShown.count({a2,same})&&carry_settled(a1));   // the others keep theirs
+   lines.clear();keypad_frame();assert(keypadShared.code==2795&&load<int>(pd(a1),0x2040)==2795&&load<int>(pd(a2),0x2040)==2795&&load<int>(pd(a2),0x2044)==1&&!logged({"KEYPAD shared"}));
+   allocations.at(a2).commands=true;carryDone[a2]=serial(a2);tick();assert(holds_card(a1,crank)&&holds_card(a2,crank)&&!logged({"used by"}));
+   original[18]=putBefore;bossBarShown.clear();keypad_reset();commandsSeen.clear();for(int i=0;i<6;++i){store(pd(a1),0x2200+i*4,0);store(pd(a2),0x2200+i*4,0);}teamCards={};carryDone.clear();store(globals,0,t0);}
   // A personal card is nobody else's.
   auto tape=std::string("inventoryitems/cassettetape.txt");carryDone[&entities[1]]=serial(&entities[1]);carryDone[&entities[2]]=serial(&entities[2]);tick();put(&entities[1],0,tape);tick();assert(!holds_card(&entities[2],tape));
   for(int i=0;i<6;++i)store(pd(&entities[1]),0x2200+i*4,0);teamCards={};carryDone.clear();nextFree=20;}
@@ -561,13 +600,15 @@ int main(int argc,char** argv){
   load_wait_level_change(2);coop_map_changed();assert(loadWait.armed);reset();assert(!loadWait.armed&&!loadWait.pending);
  // v0.10.8 (Katz: "if collisions get enabled then on change door the players get sometimes stuck in each other"): two players
  // inside each other for 0.5 s with collision on: the higher slot goes to a clear spot (the trace sees the other). Collision off: left.
- {player(1);player(2);nextFree=20;sessionOptions=SessionOptions{};auto box=[](Edict* e){for(int k=0;k<3;++k){store(ev(e),0xc4+k*4,load<float>(ev(e),8+k*4)-(k==2?37.f:17.f));store(ev(e),0xd0+k*4,load<float>(ev(e),8+k*4)+(k==2?37.f:17.f));}};
+ {player(1);player(2);nextFree=20;sessionOptions=SessionOptions{};sessionOptions.have=true;sessionOptions.collision=1;auto box=[](Edict* e){for(int k=0;k<3;++k){store(ev(e),0xc4+k*4,load<float>(ev(e),8+k*4)-(k==2?37.f:17.f));store(ev(e),0xd0+k*4,load<float>(ev(e),8+k*4)+(k==2?37.f:17.f));}};
   auto setup=[&](){place(&entities[1],0,0,36);place(&entities[2],6,0,36);for(int i:{1,2}){store(ev(&entities[i]),0x10c,3);store(ev(&entities[i]),0x108,3);box(&entities[i]);}};
   setup();lines.clear();store(globals,0,300.f);player_overlap_frame();store(globals,0,300.3f);player_overlap_frame();assert(load<float>(ev(&entities[2]),8)==6.f);   // not yet 0.5 s
   store(globals,0,300.6f);player_overlap_frame();const float dx=load<float>(ev(&entities[2]),8),dy=load<float>(ev(&entities[2]),12);
   assert((std::fabs(dx)>=32.f||std::fabs(dy)>=32.f)&&load<float>(ev(&entities[1]),8)==0.f&&logged({"COLLISION player=2 was inside player=1: moved to a clear spot beside"}));
   setup();store(ev(&entities[1]),0xc4,100.f);store(ev(&entities[1]),0xd0,130.f);lines.clear();store(globals,0,310.f);player_overlap_frame();store(globals,0,311.f);player_overlap_frame();assert(!logged({"COLLISION"}));   // side by side: no
   setup();sessionOptions.have=true;sessionOptions.collision=0;lines.clear();store(globals,0,320.f);player_overlap_frame();store(globals,0,321.f);player_overlap_frame();assert(load<float>(ev(&entities[2]),8)==6.f&&!logged({"COLLISION"}));
+  // v0.12.6 (Katz: "make player collision off by default"): a game without the host's options has it off as well.
+  setup();sessionOptions=SessionOptions{};lines.clear();store(globals,0,330.f);player_overlap_frame();store(globals,0,331.f);player_overlap_frame();assert(load<float>(ev(&entities[2]),8)==6.f&&!logged({"COLLISION"})&&collision_off());
   sessionOptions=SessionOptions{};overlapSince.clear();}
  std::puts("PASS world/campaign checkpoint fixtures: saves at any RC2/RC4 recorder (BSP-indexed), per-player poses, removed pickups and key-unlocked doors restored after load with authored-target/hidden/story-toggled exclusions, safe TraceHull landings (occupied, wall, water), tape reminder set on restore, boat partner gathered at the dock only, stuck command and nightmare photo regroup. NOT Cry of Fear gameplay verification.");
 }

@@ -55,6 +55,6 @@ test('the spawn-room table is the audit of the served maps',{skip:!process.env.C
 test('a third player: a late joiner gets a running scene camera only once his game is in, and a missing co-op spawn is replaced',()=>{
  const camera=read('native/rc4/camera-runtime.hpp'),adapter=read('native/rc4/adapter.cpp');
  assert.ok(camera.includes(' if(!client_in_game(e,1.f))return;')&&!camera.includes('joinSeen'));
- assert.ok(adapter.includes('if(verified){command_seen(e);'));   // every map, the opening too
+ assert.ok(adapter.includes('if(verified){mp9_open(e,true);command_seen(e);'));   // every map, the opening too
  assert.ok(adapter.includes('spawn_box_frame(e);spawn_slot_frame(e);'));
 });

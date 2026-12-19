@@ -264,8 +264,9 @@ static Edict testP1{1, 10, "player"}, testP2{2, 20, "player"}, testP3{3, 30, "pl
 static std::array<Edict*, 6> testEntities{&testP1, &testP2, &testP3, &testP4, &testLock, &testComputer};
 static bool testScope = true;
 static bool test_scoped() { return testScope; }
+static Edict* testLeft = nullptr;
 static bool test_memory(Edict* e, void*& p, std::size_t& bytes) {
-    if (!e || !e->alive || std::strcmp(e->kind, "player")) return false;
+    if (!e || !e->alive || e == testLeft || std::strcmp(e->kind, "player")) return false;
     p = e->memory.data(); bytes = e->bytes; return true;
 }
 static std::int32_t test_serial(Edict* e) { return e && e->alive ? e->serial : -1; }
@@ -349,6 +350,13 @@ int main() {
     assert(puzzle_before_think(&testLock) == PuzzleDecision::Block);
     puzzle_map_changed(); testLock.solved = false;
     assert(puzzle_before_think(&testLock) == PuzzleDecision::Unrelated);
+    // v0.12.6 review: the one at the wheels leaves the game (adapter.cpp player_memory gives nothing of him any more):
+    // the next player at the padlock can turn them.
+    test_handle(testP1, &testLock); test_frame(testP1); test_handle(testP2, &testLock); test_frame(testP2);
+    assert(puzzle_before_client_command(&testP2, "padlockrotate") == PuzzleDecision::Block);
+    testLeft = &testP1; test_frame(testP2);
+    assert(puzzle_before_client_command(&testP2, "padlockrotate") == PuzzleDecision::ForwardOwned);
+    puzzle_after_client_command(); testLeft = nullptr; puzzle_map_changed(); test_handle(testP1, nullptr); test_handle(testP2, nullptr);
     test_handle(testP1, &testLock); test_handle(testP2, &testLock); test_frame(testP1); test_frame(testP2);
     assert(puzzle_before_client_command(&testP2, "padlockrotate") == PuzzleDecision::Block);
     assert(puzzle_before_client_command(&testP2, "padlockcancel") == PuzzleDecision::ForwardOwned);

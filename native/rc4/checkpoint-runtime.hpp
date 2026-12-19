@@ -22,6 +22,7 @@ std::unordered_map<Edict*,std::string> checkpointWait;
 // coop-fixes-008: the save this session last committed or loaded, and the
 // map the game restarted because every player was dead (game over).
 struct SessionSave {int slot=0;std::string map;} sessionSave;std::string gameOverMap;
+struct MapEntryGlobals {std::string map;GlobalSnapshot globals;};MapEntryGlobals mapEntryGlobals;   // v0.12.6: map_entry_globals
 std::vector<SavedPlayer>::iterator checkpoint_role_record(Edict* e);
 void carry_seed(const std::vector<SavedPlayer>& saved);
 int pose_item(int left,int right);void story_capture(Checkpoint& value);void story_load(const Checkpoint& value);void send_health_cap(Edict* e,int cap);void rejoin_departing(Edict* e);
@@ -34,14 +35,14 @@ Edict* recorderRequest=nullptr;int recorderRequestSerial=-1;
 // coop-fixes-012: the open save slot list (see save_choice_begin).
 struct SaveChoice {Edict* actor=nullptr;int serial=-1,recorder=0;float until=0,next=0;float origin[3]{};std::string text;};
 SaveChoice saveChoice;
-void checkpoint_reset(){sessionSave={};gameOverMap.clear();playerBank.clear();profileBindings.clear();restoredPlayers.clear();loadingCheckpoint=false;hostConfirmed=false;checkpointRestoreFailed=false;playerRestoreFailed=false;loadedCheckpoint={};checkpointSlot=1;checkpointPrepared=false;checkpointWorldStarted=false;checkpointWait.clear();requestedRecorder=0;recorderRequest=nullptr;recorderMessage={};recorderFadeActor=nullptr;saveChoice={};}
+void checkpoint_reset(){sessionSave={};gameOverMap.clear();playerBank.clear();profileBindings.clear();restoredPlayers.clear();loadingCheckpoint=false;hostConfirmed=false;checkpointRestoreFailed=false;playerRestoreFailed=false;loadedCheckpoint={};checkpointSlot=1;checkpointPrepared=false;checkpointWorldStarted=false;checkpointWait.clear();requestedRecorder=0;recorderRequest=nullptr;recorderMessage={};recorderFadeActor=nullptr;saveChoice={};mapEntryGlobals={};}
 void checkpoint_notice(Edict* e,const char* text){log(text);if(live(e)&&engine[80])eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,2,text);}
 void checkpoint_center(Edict* e,const char* text,const char* line){log(line);if(live(e)&&engine[80])eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,1,text);}
 bool checkpoint_host(Edict* e){return live(e)&&eng<int(__cdecl*)(Edict*)>(71)(e)==1&&engine[115]&&eng<int(__cdecl*)()>(115)()==0;}
 int user_id(Edict* e){return engine[113]?eng<int(__cdecl*)(Edict*)>(113)(e):0;}
 std::string auth_id(Edict* e){if(!engine[143]||!live(e))return {};const char* id=eng<const char*(__cdecl*)(Edict*)>(143)(e);return id?id:"";}
 std::string steam_identity(Edict* e){std::string s=auth_id(e);if(!checkpoint_identity(s)||s.rfind("STEAM_",0)!=0||s=="STEAM_ID_LAN"||s=="STEAM_ID_PENDING")return {};return s;}
-std::vector<Edict*> connected_players(){std::vector<Edict*> out;if(!globals)return out;for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(e)&&std::strcmp(classname(e),"player")==0)out.push_back(e);}return out;}
+std::vector<Edict*> connected_players(){std::vector<Edict*> out;if(!globals)return out;for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(e)&&std::strcmp(classname(e),"player")==0&&!player_left(e))out.push_back(e);}return out;}
 // v0.12.0 (Katz: "every first run of our mod generates a unique ID that players dont see but stays there and we use
 // that as the determined key for the save files"): each game's adapter keeps a random ID in cryoffear/storycoop_id.txt,
 // made on its first run (install_id_local), and sets it at GameInit as the userinfo key "_sc". The engine sends a
@@ -278,7 +279,7 @@ void checkpoint_summary(const char* phase,int index,const SavedPlayer& p){
  char line[260]{};std::snprintf(line,sizeof(line),"[STORYCOOP] CHECKPOINT %s player=%d health=%.0f stamina=%.0f weapons=%u inventory=%u reserve=%d equipped=%s\n",phase,index,p.health,p.stamina,static_cast<unsigned>(p.weapons.size()),static_cast<unsigned>(items),reserve,p.equipped.empty()?"-":p.equipped.c_str());log(line);
 }
 void bank_player(const SavedPlayer& value){auto it=std::find_if(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& p){return p.identity==value.identity;});if(it==playerBank.end())playerBank.push_back(value);else *it=value;}
-void checkpoint_capture_departing(Edict* e){if(!scoped()||checkpointRestoreFailed)return;if(loadingCheckpoint){auto restored=restoredPlayers.find(e);if(!hostConfirmed||restored==restoredPlayers.end()||restored->second!=serial(e))return;}SavedPlayer p;if(capture_player(e,p))bank_player(p);}
+void checkpoint_capture_departing(Edict* e){if(!scoped()||checkpointRestoreFailed||player_left(e))return;if(loadingCheckpoint){auto restored=restoredPlayers.find(e);if(!hostConfirmed||restored==restoredPlayers.end()||restored->second!=serial(e))return;}SavedPlayer p;if(capture_player(e,p))bank_player(p);}
 bool helper_use_pairs(const char* type,const std::vector<std::pair<std::string,std::string>>& pairs,Edict* actor){
  if(!engine[23]||!engine[67]||!engine[22]||!original[1]||!original[3]||!original[6])return false;
  int id=eng<int(__cdecl*)(const char*)>(67)(type);Edict* helper=eng<Edict*(__cdecl*)(int)>(23)(id);if(!live(helper))return false;
@@ -414,7 +415,7 @@ void checkpoint_save(Edict* actor){
  if(!global_capture(value.globals)||(legacy&&checkpoint_global(value.globals,"sc4.event.c_start.wake.done")!=1)){checkpoint_notice(actor,"[STORYCOOP] Checkpoint refused: wake-up must finish; global stream must validate.\n");return;}
  if(legacy)for(const char* id:{"sc4.event.c_start.wake.active","sc4.event.c_start.blacker.active","sc4.puzzle.c_start.padlock.active"})if(checkpoint_global(value.globals,id)==1){checkpoint_notice(actor,"[STORYCOOP] Checkpoint refused during an active story event.\n");return;}
  std::set<std::string> connected;auto next=playerBank;int clients=0;
- for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!live(e)||std::strcmp(classname(e),"player"))continue;SavedPlayer p;
+ for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!live(e)||std::strcmp(classname(e),"player")||player_left(e))continue;SavedPlayer p;
   if(loadingCheckpoint&&(std::any_of(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& saved){return saved.identity==player_identity(e);})||checkpoint_role_record(e)!=playerBank.end())){const auto record=restoredPlayers.find(e);if(record==restoredPlayers.end()||record->second!=serial(e)){checkpoint_notice(actor,"[STORYCOOP] Save refused while a connected player awaits checkpoint restoration.\n");return;}}
   auto allocation=allocations.find(e);
   if(allocation==allocations.end()||allocation->second.rejection){save_failed(actor,"[STORYCOOP] Save refused: native journal contains uncaptured/rejected state; existing checkpoint retained.\n","notes could not be read");return;}
@@ -528,6 +529,24 @@ bool checkpoint_continue_request(int& slot){
  if(error||age>std::chrono::minutes(15)){log("[STORYCOOP] CONTINUE request stale; ignored and removed\n");return false;}
  slot=requested;return true;
 }
+// v0.12.6 (Katz 2026-12-18: "when there is a chainsaw run after the carcass when you need to get the fuses, if you die
+// too many times then the door gets closed on retry"). s4_hamn_e1: trigger *34 -> multisawyou -> env_global lofu1
+// (triggermode 0) shuts door 149 (global sc4.door.c_hamn.149.enabled) behind the players for the saw run; breaking the
+// box opens 147 and 154. The engine keeps its global states across a level change, and a game-over restart is one: the
+// map came back fresh, its entities as on a first visit, but with the flags of the failed try, so door 149 stayed shut in
+// front of players who start outside it (an env_global with spawnflags 1 sets its start value only when the flag is not
+// there yet, decomp buttons.cpp CEnvGlobal::Spawn). A save of the map in this session restores its own flags (Continue,
+// the arrival autosave, a tape save), so it was only the game's own restart, which a game over uses when no save was
+// made yet (the arrival autosave waits for everyone to have settled, up to 3 minutes). The flags are now copied when a
+// campaign map's world starts (after a Continue, after the save's own flags are back) and put back, the whole table, on
+// a game-over restart of that same map without a save, before its entities spawn. Every flag set on an earlier map was
+// set before that copy and stays; only what the failed try changed on this map goes back, which is what the fresh map
+// expects (the triggers that set them run again). A global the map adds itself (spawnflags 1) is absent from the copy of
+// a first visit and is added again by its env_global with its start value. The adapter writes no global of its own but Sophie's "stater" (coop-runtime.hpp roof_flag_repair).
+void map_entry_globals(){
+ mapEntryGlobals={};const char* map=map_name();if(!scoped()||!map||!checkpoint_map(map))return;
+ GlobalSnapshot g;if(global_capture(g)){mapEntryGlobals.map=map;mapEntryGlobals.globals=std::move(g);}
+}
 void checkpoint_world_ready(){
  // The actual supplied log proves valve.rc first loads c_game_menu1 before
  // processing launch +commands. This boot menu must not close the prepare gate.
@@ -549,11 +568,15 @@ void checkpoint_world_ready(){
   if(over==map_name()&&sessionSave.map==over&&!dir.empty()&&read_checkpoint(dir,sessionSave.slot,value,backup)&&value.map==over){
    loadedCheckpoint=std::move(value);checkpointSlot=sessionSave.slot;checkpointPrepared=true;checkpointPreparedBackup=backup;
    std::snprintf(line,sizeof(line),"[STORYCOOP] GAME OVER restart of %s: loading the last save (slot%d)\n",over.c_str(),checkpointSlot);
+  }else if(over==map_name()&&mapEntryGlobals.map==over){
+   const bool back=global_restore(mapEntryGlobals.globals);
+   std::snprintf(line,sizeof(line),back?"[STORYCOOP] GAME OVER restart of %s: no save of this map in this session; the game's own restart, story flags as on arrival\n":"[STORYCOOP] GAME OVER restart of %s: no save of this map in this session; the game's own restart (arrival story flags did not validate, kept as they are)\n",over.c_str());
   }else std::snprintf(line,sizeof(line),"[STORYCOOP] GAME OVER restart of %s: no save of this map in this session; the game's own restart\n",over.c_str());
   log(line);
  }
- if(!checkpointPrepared)return;checkpointPrepared=false;
- auto value=std::move(loadedCheckpoint);if(!checkpoint_stage(std::move(value),checkpointPreparedBackup,checkpointSlot)){checkpointRestoreFailed=true;log("[STORYCOOP] Prepared checkpoint failed; stop this session.\n");}
+ if(!checkpointPrepared){map_entry_globals();return;}checkpointPrepared=false;
+ auto value=std::move(loadedCheckpoint);if(!checkpoint_stage(std::move(value),checkpointPreparedBackup,checkpointSlot)){checkpointRestoreFailed=true;log("[STORYCOOP] Prepared checkpoint failed; stop this session.\n");return;}
+ map_entry_globals();
 }
 void __cdecl checkpoint_load_command(){
  // Old launchers are explicitly rejected: loading after entity construction
@@ -780,7 +803,7 @@ bool forcedGameOver=false;
 void checkpoint_game_over_check(){
  gameOverMap.clear();const bool forced=forcedGameOver;forcedGameOver=false;if(!scoped()||!globals||!checkpoint_map(map_name()))return;int players=0,alive=0;
  if(forced){gameOverMap=map_name();char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP] GAME OVER on %s: a player died in a boss fight\n",gameOverMap.c_str());log(line);return;}
- for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);auto v=live(e)&&!std::strcmp(classname(e),"player")?vars(e):nullptr;if(!v)continue;++players;if(load<int>(v,0x174)==0&&load<float>(v,0x164)>0)++alive;}
+ for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);auto v=live(e)&&!std::strcmp(classname(e),"player")?vars(e):nullptr;if(!v||player_left(e))continue;++players;if(load<int>(v,0x174)==0&&load<float>(v,0x164)>0)++alive;}
  if(players&&!alive){gameOverMap=map_name();char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP] GAME OVER on %s: every player is dead\n",gameOverMap.c_str());log(line);}
 }
 void __cdecl checkpoint_disconnect(Edict* e){rejoin_departing(e);if(client_ready(e))checkpoint_capture_departing(e);profileBindings.erase(user_id(e));native<void(__cdecl*)(Edict*)>(16)(e);}

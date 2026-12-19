@@ -47,6 +47,8 @@ void player(int i){auto e=&entities[i];*e={};store(e,0,0);store(e,4,200+i);store
 Edict* camera(int i,float x,const char* model){auto c=make(i,"camera_model","","",0x200,x);store(ev(c),0xb8,intern(model));return c;}
 void climb(Edict* m,int who,Edict* cam){store(pd(m),0x114,reinterpret_cast<std::uint32_t>(pd(&entities[who])));store(pd(&entities[who]),0x5ac,cam?reinterpret_cast<std::uint32_t>(pd(cam)):0u);}
 std::uint32_t slot(Edict* m){return load<std::uint32_t>(pd(m),0x114);}
+const char* climbArg="";const char* argv_(int i){return i==1?climbArg:"sc_climbkeys";}
+bool same(const char* a,const char* b){return a&&b?!std::strcmp(a,b):a==b;}
 bool logged(const char* part){for(const auto& l:lines)if(l.find(part)!=std::string::npos)return true;return false;}
 Edict* lookup(const char* name){Edict* out=nullptr;return ladder_find_override(nullptr,"targetname",name,out)?out:&entities[0];}
 }
@@ -54,6 +56,7 @@ int main(){
  globals=globalData.data();verified=true;store(globals,0x0c,1);store(globals,0x90,2);store(globals,0x94,32);
  engine[28]=reinterpret_cast<void*>(&setorigin);engine[14]=reinterpret_cast<void*>(&find_);engine[22]=reinterpret_cast<void*>(&remove_);engine[23]=reinterpret_cast<void*>(&create);engine[63]=reinterpret_cast<void*>(&alloc);engine[64]=reinterpret_cast<void*>(&pd);engine[65]=reinterpret_cast<void*>(&free_);
  engine[66]=reinterpret_cast<void*>(&str);engine[67]=reinterpret_cast<void*>(&intern);engine[68]=reinterpret_cast<void*>(&ev);engine[71]=reinterpret_cast<void*>(&index);engine[72]=reinterpret_cast<void*>(&byindex);engine[81]=reinterpret_cast<void*>(&print);
+ engine[83]=reinterpret_cast<void*>(&argv_);
  original[1]=reinterpret_cast<void*>(&spawn_);original[6]=reinterpret_cast<void*>(&kv);
  for(auto& e:entities)store(&e,0,1);
  player(1);player(2);
@@ -128,8 +131,26 @@ int main(){
   // Seventh v0.10.10 build (Katz, solo: every ladder stuck): until the climb's usercmd shows a key, the game's own
   // forwardpressed/backpressed bits stay (a frozen climber's buttons are empty after the native PreThink).
   store(ev(cam),0x184,8|1);ladder_input_frame(&entities[2],0);assert(load<int>(ev(cam),0x184)==(8|1));
-  store(ev(cam),0x184,16|1);ladder_input_frame(&entities[2],8);assert(load<int>(ev(cam),0x184)==(8|1));
-  ladder_input_frame(&entities[2],0);assert(load<int>(ev(cam),0x184)==1);
+  // v0.12.6 (Katz 2026-12-18, ladders stuck 50/50): no copy at all. The E press is the climber's last unfrozen command,
+  // so a W held then (8) was copied and every later empty command wiped the game's own forwardpressed.
+  store(ev(cam),0x184,16|1);ladder_input_frame(&entities[2],8);assert(load<int>(ev(cam),0x184)==(16|1));
+  ladder_input_frame(&entities[2],0);assert(load<int>(ev(cam),0x184)==(16|1));
+  // A key held from before the grab arrives as sc_climbkeys: W steps a climb that starts at the bottom, S one that starts
+  // at the top (m_bDescending +0xE4); the other way round nothing (W at the top would climb straight back off).
+  store(ev(cam),0x184,1);climbArg="8";assert(climb_keys_command(&entities[2],"sc_climbkeys")&&load<int>(ev(cam),0x184)==(8|1)&&logged("LADDER player=2 held W when the climb began"));
+  store(ev(cam),0x184,1);climbArg="16";assert(climb_keys_command(&entities[2],"sc_climbkeys")&&load<int>(ev(cam),0x184)==1);
+  store<unsigned char>(pd(a),LadderDescending,1);climb_keys_command(&entities[2],"sc_climbkeys");assert(load<int>(ev(cam),0x184)==(16|1));
+  store(ev(cam),0x184,1);climbArg="8";climb_keys_command(&entities[2],"sc_climbkeys");assert(load<int>(ev(cam),0x184)==1);
+  store<unsigned char>(pd(a),LadderDescending,0);climbArg="4";climb_keys_command(&entities[2],"sc_climbkeys");assert(load<int>(ev(cam),0x184)==1);   // not a climb key
+  climbArg="8";assert(climb_keys_command(&entities[1],"sc_climbkeys")&&load<int>(ev(cam),0x184)==1);   // player 1 does not climb: nothing
+  assert(!climb_keys_command(&entities[2],"sc_other")&&!climb_keys_command(&entities[2],nullptr));
+  // The client side (client-menu.hpp climb_keys_timer): once per camera the view attaches to, the held key; the release
+  // once more when the key is seen up while the view stays (its own release may have reached the server first).
+  {ClimbKeys k;
+   assert(!climb_key_command(k,0,1,0)&&same(climb_key_command(k,0x1234,1,0),"cmd sc_climbkeys 8\n")&&!climb_key_command(k,0x1234,1,0));
+   assert(same(climb_key_command(k,0x1234,0,0),"cmd forwardreleased\n")&&!climb_key_command(k,0x1234,0,0)&&!climb_key_command(k,0x1234,1,0));
+   assert(!climb_key_command(k,0,0,0)&&same(climb_key_command(k,0x1234,0,1),"cmd sc_climbkeys 16\n")&&same(climb_key_command(k,0x1234,0,0),"cmd backreleased\n"));
+   assert(!climb_key_command(k,0x5678,0,0)&&!climb_key_command(k,0x5678,1,1)&&!climb_key_command(k,0,0,0));}
   store(ev(&entities[1]),0x184,8);assert(ladder_keys(&entities[1])==8);
   store(pd(&entities[1]),0x5ac,0u);ladder_input_frame(&entities[1],8);assert(load<int>(ev(cam),0x184)==1);   // not climbing: nothing
   std::vector<unsigned char> image(LadderQueuedRva+16);HMODULE before=backend;backend=reinterpret_cast<HMODULE>(image.data());auto& flag=image[LadderQueuedRva];
@@ -139,7 +160,13 @@ int main(){
   {LadderQueueScope s(a);assert(flag==0);}
   {LadderQueueScope s(&entities[1]);flag=1;}assert(flag==1);flag=0;   // any other entity: untouched
   backend=before;store(pd(a),0x114,0u);store(pd(&entities[2]),0x5ac,0u);store(cam,0,1);}
+ // v0.12.6 (Katz: no keycard after dying to Carcass): the roof scene's env_global "stater" sets the flag on instead of
+ // toggling it (a replay turned it off); any other env_global keeps its mode.
+ {auto r=make(30,"env_global","globalr","",0xe8,0.f);store(pd(r),EnvGlobalState,intern("stater"));store(pd(r),EnvGlobalMode,3);
+  auto d=make(31,"env_global","lofu1","",0xe8,0.f);store(pd(d),EnvGlobalState,intern("sc4.door.c_hamn.149.enabled"));store(pd(d),EnvGlobalMode,3);
+  roof_flag_activate();assert(load<int>(pd(r),EnvGlobalMode)==1&&load<int>(pd(d),EnvGlobalMode)==3&&logged("ROOF the roof scene sets Sophie's flag"));
+  store(r,0,1);store(d,0,1);release(r);release(d);}
  // Map change clears everything; unscoped maps never set up ladders.
  ladder_map_reset();assert(ladders.empty()&&ladderKeys.empty());store(globals,0x0c,2);player(1);ladder_activate();assert(ladders.empty());
- std::puts("PASS ladder fixtures: every player climbs at once (a copy of a busy manager with its recorded keys), the lookup after a copy never reaches the busy original, a climb is no cutscene wait, neighbours with stale slots stay free, ended climbs and departed climbers release their slot, a scene ending a climb gives the player back and removes the camera, each climb starts clean, no climber beyond the player slots, the climb follows the keys held (v0.10.8), a queued drop per manager (v0.10.8), map reset and unscoped maps untouched");
+ std::puts("PASS ladder fixtures: every player climbs at once (a copy of a busy manager with its recorded keys), the lookup after a copy never reaches the busy original, a climb is no cutscene wait, neighbours with stale slots stay free, ended climbs and departed climbers release their slot, a scene ending a climb gives the player back and removes the camera, each climb starts clean, no climber beyond the player slots, no copy of the frozen climber's keys and a key held from before the grab only in the climb's own direction (v0.12.6), a queued drop per manager (v0.10.8), the roof scene's stater flag set on, not toggled (v0.12.6), map reset and unscoped maps untouched");
 }

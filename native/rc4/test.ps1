@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Adapter,[Parameter(Mandatory=$true)][string]$OutputDirectory)
+param([Parameter(Mandatory=$true)][string]$Adapter,[Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$Only)
 $ErrorActionPreference='Stop'
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Fresh test directory required.' }
 $out=[IO.Path]::GetFullPath($OutputDirectory)
@@ -30,6 +30,8 @@ $specs=@(
  @{name='qol2';sources=@('test-qol2.cpp','checkpoint.cpp','journal.cpp','puzzle.cpp');extra=@()}
  @{name='relay';sources=@('test-relay.cpp');extra=@()}
 )
+# -Only 'relay,story': some suites, so that several runs with their own output folders can go side by side.
+if ($Only) { $names=$Only.Split(','); foreach ($name in $names) { if ($specs.name -notcontains $name) { throw "No such suite: $name" } }; $specs=@($specs | Where-Object { $names -contains $_.name }) }
 foreach ($test in $specs) {
  $args=$common+@($test.extra)+@($test.sources | ForEach-Object { Join-Path $PSScriptRoot $_ })+@(('/Fo'+$out+'\'),('/Fe'+$out+'\'+$test.name+'-tests.exe'))+$link
  & ($vc+'\bin\Hostx64\x86\cl.exe') @args

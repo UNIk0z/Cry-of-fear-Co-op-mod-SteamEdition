@@ -57,9 +57,9 @@ DESCRIPTION SERVER_OPTIONS
 
 	"sc_collision"
 	{
-		"Player collision"
+		"Players collide"
 		{ BOOL }
-		{ "1" }
+		{ "0" }
 	}
 
 	"sc_doorwait"

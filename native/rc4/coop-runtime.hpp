@@ -25,12 +25,13 @@ std::unordered_map<Edict*,float> carryNext;
 std::unordered_map<Edict*,std::pair<int,std::string>> carryStale;   // v0.12.3: last logged reason a record was not refreshed
 int carryLines=0;
 void carry_log(const char* line){if(carryLines<200){++carryLines;log(line);}}
-void carry_reset(){carryBank.clear();carryEntry.clear();carryDone.clear();carryNext.clear();carryLines=0;}
+void team_cards_reset();   // below: the same two moments, a new game and a load
+void carry_reset(){team_cards_reset();carryBank.clear();carryEntry.clear();carryDone.clear();carryNext.clear();carryLines=0;}
 // A loaded save's records: replaced by each player's own state once restored.
 void carry_seed(const std::vector<SavedPlayer>& saved){for(const auto& p:saved)if(!p.identity.empty())carryBank[p.identity]=p;}
 // True when the player's record was read now (false: the last one is kept).
 bool carry_departing(Edict* e){
- if(!scoped()||checkpointRestoreFailed||!live(e)||std::strcmp(classname(e),"player"))return false;
+ if(!scoped()||checkpointRestoreFailed||!live(e)||std::strcmp(classname(e),"player")||player_left(e))return false;
  if(loadingCheckpoint){auto r=restoredPlayers.find(e);if(r==restoredPlayers.end()||r->second!=serial(e))return false;}
  const auto identity=player_identity(e);SavedPlayer p;if(identity.empty()||!client_ready(e)||!capture_player(e,p,false,true))return false;
  carryBank[identity]=std::move(p);return true;
@@ -45,7 +46,7 @@ void load_wait_level_change(int players);void arrival_level_change(const char* m
 const std::map<std::string,unsigned>* state_pickup_masks();   // state-runtime.hpp
 void carry_level_change(const char* map){
  if(!scoped()||!globals)return;int banked=0,kept=0;
- for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!live(e)||std::strcmp(classname(e),"player"))continue;if(carry_departing(e))++banked;else ++kept;}
+ for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!live(e)||std::strcmp(classname(e),"player")||player_left(e))continue;if(carry_departing(e))++banked;else ++kept;}
  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CARRY level change to %.40s: %d player record(s) read now, %d kept from before\n",map&&*map?map:"?",banked,kept);carry_log(line);load_wait_level_change(banked+kept);arrival_level_change(map);
 }
 // ServerDeactivate, after every player was banked.
@@ -66,6 +67,10 @@ void carry_frame(Edict* e){
  if(done==carryDone.end()||done->second!=serial(e)){
   SavedPlayer now;if(!capture_player(e,now))return;   // dead, frozen in a scene...: wait
   carryDone[e]=serial(e);
+  // v0.12.6 review: a player who left and came back is still empty here; rejoin_frame gives him his things below. That
+  // empty bag was kept as what he had on arrival (a joiner's own retry at a level change does exactly this), and the
+  // next game over on the map left him with nothing. What he left with counts, or his real arrival if he had one here.
+  if(const auto left=departedPlayers.find(identity);left!=departedPlayers.end()&&!bag_loss_here()){SavedPlayer r=left->second;r.hasPose=false;carryEntry.emplace(identity,r);carryBank[identity]=std::move(r);return;}
   auto it=carryBank.find(identity);
   if(!loadingCheckpoint&&!departedPlayers.count(identity)&&it!=carryBank.end()&&bag_loss_here()){bag_keep_health(e,it->second);}
   else if(!loadingCheckpoint&&!departedPlayers.count(identity)&&it!=carryBank.end()){
@@ -87,6 +92,7 @@ void carry_frame(Edict* e){
   }
   carryEntry[identity]=now;carryBank[identity]=std::move(now);return;
  }
+ if(departedPlayers.count(identity))return;   // not given back yet: the empty bag is no record
  const float t=load<float>(globals,0);auto& next=carryNext[e];if(t<next)return;next=t+1.f;
  // v0.12.3 (Katz: "if i took a pistol in 1 level and then took a shotgun, the state of inventory that gets saved to the
  // rest of the players is -1 move ... so only the pistol gets saved"): one item that could not be read failed this whole
@@ -106,7 +112,8 @@ void carry_frame(Edict* e){
 bool carry_settled(Edict* e){auto d=carryDone.find(e);return d!=carryDone.end()&&d->second==serial(e);}
 void equip_cancel(Edict* e);
 // After the bag loss clear: no weapon is asked back, and the record is read again now.
-void bag_wiped(Edict* e){equip_cancel(e);const auto identity=player_identity(e);SavedPlayer p;if(!identity.empty()&&capture_player(e,p,false)){carryEntry[identity]=p;carryBank[identity]=std::move(p);}}
+void team_waiting_clear(const std::string& identity);
+void bag_wiped(Edict* e){equip_cancel(e);const auto identity=player_identity(e);team_waiting_clear(identity);SavedPlayer p;if(!identity.empty()&&capture_player(e,p,false)){carryEntry[identity]=p;carryBank[identity]=std::move(p);}}
 // The last good record of a player who cannot be captured right now (the
 // partner of the one saving is on a ladder, in a scene, reviving...).
 const SavedPlayer* carry_record(Edict* e){const auto identity=player_identity(e);auto it=carryBank.find(identity);return identity.empty()||it==carryBank.end()?nullptr:&it->second;}
@@ -239,7 +246,7 @@ void give_flush(){
   if(serial(g.entity)!=g.serial)continue;
   for(int i=1;i<=load<int>(globals,0x90);++i){
    auto e=eng<Edict*(__cdecl*)(int)>(72)(i);void* p=nullptr;std::size_t n=0;auto v=vars(e);
-   if(!player_memory(e,p,n)||!v)continue;
+   if(!player_memory(e,p,n)||!v||player_left(e))continue;
    if(load<int>(v,0x174)!=0||load<float>(v,0x164)<=0){const auto identity=player_identity(e);if(!identity.empty()&&giveOwed[identity].insert(g.weapon).second)give_line("[STORYCOOP_RC4] STORYITEM %s owed to player=%d (dead now; given when revived)\n",g.weapon.c_str(),i);continue;}
    if(owns_weapon(e,g.weapon))continue;
    native<void(__cdecl*)(Edict*,Edict*)>(3)(g.entity,e);
@@ -406,7 +413,7 @@ void scene_teleport_frame(Edict* e){
  if(auto f=sceneFollowers.find(e);f!=sceneFollowers.end()){
   const auto& s=f->second;
   if(s.serial!=serial(e)||now>s.until||place_distance(e,s.placed)>SceneFollowRadius)sceneFollowers.erase(f);
-  else if(!live(s.leader)||serial(s.leader)!=s.leaderSerial||std::strcmp(classname(s.leader),"player")){
+  else if(!live(s.leader)||serial(s.leader)!=s.leaderSerial||std::strcmp(classname(s.leader),"player")||player_left(s.leader)){
    const auto home=s.home;const float yaw=s.homeYaw;sceneFollowers.erase(f);std::array<float,3> at{};
    const bool back=view_alive(e)&&find_landing(home,e,at)&&teleport_to(e,at,yaw);if(back){last.x=at[0];last.y=at[1];last.z=at[2];last.ignoreUntil=now+1.f;}
    if(sceneMoveLines<100){++sceneMoveLines;char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCENE_TELEPORT player=%d: the player whose scene moved them left; %s\n",index,back?"back where they stood before the scene":"no landing at the old spot (say stuck)");log(line);}
@@ -505,7 +512,7 @@ void idle_command(Edict* e,const void* command){
 // while dead; once per 15 s.
 std::unordered_map<Edict*,float> stuckUsed;
 Edict* rescue_partner(Edict* e);   // v0.10.9, below
-bool player_ready_for_move(Edict* e){auto v=vars(e);return v&&live(e)&&!std::strcmp(classname(e),"player")&&load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&!(load<unsigned>(v,0x1a8)&0x100000u)&&!camera_view(e);}
+bool player_ready_for_move(Edict* e){auto v=vars(e);return v&&live(e)&&!std::strcmp(classname(e),"player")&&!player_left(e)&&load<int>(v,0x174)==0&&load<float>(v,0x164)>0&&!(load<unsigned>(v,0x1a8)&0x100000u)&&!camera_view(e);}
 // v0.10.2 (clip 4 "wrong direction"): a story teleport's partners face the way the map's destination
 // faces. The moved player's own angles are his old view again one frame later: the engine sends the
 // new view (svc_setangle) and clears fixangle at the end of the frame, and his next commands, sent
@@ -832,7 +839,7 @@ constexpr unsigned FlGodmode=0x40u,FlNotarget=0x80u,FlFrozen=0x1000u;
 // SV_Physics still runs StartFrame (sv_main.c SV_Frame, sv_phys.c SV_Physics) on the old map, where
 // everyone is in: the wait let go before the new map existed. It is now only pending until the old
 // map ends (ServerDeactivate, coop_map_changed) and counts on the new map alone.
-struct LoadWait {bool armed=false,pending=false;int expected=0;unsigned long long since=0;std::map<std::pair<Edict*,int>,unsigned> held;int shown=-1;};
+struct LoadWait {bool armed=false,pending=false;int expected=0;unsigned long long since=0,shortSince=0;std::map<std::pair<Edict*,int>,unsigned> held;int shown=-1;};
 LoadWait loadWait;
 void load_wait_level_change(int players){loadWait={};if(players>1){loadWait.pending=true;loadWait.expected=players;}}
 void load_wait_map_changed(){if(loadWait.pending){loadWait.pending=false;loadWait.armed=true;}}
@@ -841,13 +848,33 @@ void load_wait_map_changed(){if(loadWait.pending){loadWait.pending=false;loadWai
 void load_wait_reset(){loadWait={};}
 void load_wait_release(const char* why){
  for(const auto& [k,bits]:loadWait.held){auto e=k.first;auto v=live(e)&&serial(e)==k.second?vars(e):nullptr;if(!v)continue;unsigned clear=bits;if(camera_view(e))clear&=~FlFrozen;store(v,0x1a8,load<unsigned>(v,0x1a8)&~clear);if(engine[80])eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,1,"");}
- char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LOADWAIT released (%s), %u player(s) were held\n",why,static_cast<unsigned>(loadWait.held.size()));log(line);loadWait={};
+ // v0.12.6 second build: how long the wait lasted (from the first frame of the new map), for the level-change times.
+ const double held=loadWait.since?static_cast<double>(GetTickCount64()-loadWait.since)/1000.0:0.0;
+ char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LOADWAIT released (%s), %u player(s) were held, %.1f s after the map started\n",why,static_cast<unsigned>(loadWait.held.size()),held);log(line);loadWait={};
+}
+// v0.12.6 (Katz 2026-12-18: "the loading between levels is taking too long, sometimes it loads if the joiner
+// disconnects"): whether client slot i still has a connection (in, loading, or reconnecting after the level change):
+// its userinfo, which the engine fills at connect and empties when it drops the client (decomp host.c SV_DropClient).
+// GetInfoKeyBuffer (engine slot 106) reads svs.clients[i-1].userinfo for the edict at index i (pr_cmds.c); that edict
+// is found from the world's and the listen host's own (slot 1), because PEntityOfEntIndex gives none for the last slot
+// before its player spawns (pr_edict.c). Without them every slot counts as connected (the old 60 s wait).
+bool slot_connected(int i){
+ if(!engine[72]||!engine[106]||i<1)return true;auto w=eng<Edict*(__cdecl*)(int)>(72)(0),one=eng<Edict*(__cdecl*)(int)>(72)(1);if(!w||!one)return true;
+ const auto stride=reinterpret_cast<const char*>(one)-reinterpret_cast<const char*>(w);if(stride<=0||stride>4096)return true;
+ const char* info=eng<const char*(__cdecl*)(Edict*)>(106)(reinterpret_cast<Edict*>(reinterpret_cast<char*>(w)+stride*i));return info&&*info;
 }
 void load_wait_frame(){
  if(!loadWait.armed||!scoped()||!globals)return;const unsigned long long now=GetTickCount64();if(!loadWait.since)loadWait.since=now;
  const auto players=connected_players();std::vector<Edict*> ready;for(auto e:players)if(client_ready(e))ready.push_back(e);
  if(static_cast<int>(ready.size())>=loadWait.expected){load_wait_release("everyone is in");return;}
- // A loading player has no player entity yet, so someone who left during the change is only given up after 60 s.
+ // A loading player has no player entity yet. Someone who left during the change (no connection on his slot) is given
+ // up once his slot has been empty for 15 s: a joiner's own retry (Netchan "retrying connection") drops and reconnects
+ // the slot within a few seconds, and keeps being waited for. Otherwise 60 s at most, as before.
+ int connected=0;for(int i=1;i<=load<int>(globals,0x90);++i)if(slot_connected(i))++connected;
+ if(connected<loadWait.expected){if(!loadWait.shortSince)loadWait.shortSince=now;
+  else if(now-loadWait.shortSince>15000){char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LOADWAIT %d of %d player(s) still connected after 15 s: waiting for those only\n",connected,loadWait.expected);log(line);
+   loadWait.expected=connected;loadWait.shortSince=0;if(static_cast<int>(ready.size())>=loadWait.expected){load_wait_release("a player left during the level change");return;}}}
+ else loadWait.shortSince=0;
  if(now-loadWait.since>60000){load_wait_release("60 s passed");return;}
  for(auto e:ready){auto v=vars(e);if(!v||!view_alive(e))continue;auto& bits=loadWait.held[{e,serial(e)}];const unsigned f=load<unsigned>(v,0x1a8);
   for(unsigned b:{FlGodmode,FlNotarget,FlFrozen})if(!(f&b)){bits|=b;store(v,0x1a8,load<unsigned>(v,0x1a8)|b);}}
@@ -975,6 +1002,42 @@ void door_global_keyvalue(Edict* e,const KeyValue* kv){
  if(!kv||!kv->classname||!kv->key||!kv->value||std::strcmp(kv->classname,"env_global"))return;
  auto& d=doorGlobals[e];if(d.serial!=serial(e))d={serial(e),{},-1};
  if(!std::strcmp(kv->key,"globalstate"))d.global=kv->value;else if(!std::strcmp(kv->key,"triggermode"))d.mode=std::atoi(kv->value);
+}
+// v0.12.6 (Katz 2026-12-18: "if you die on carcass too many times and then you kill him and go down, the flag that
+// leaves the door open of the garden and the sophie cutscene ... never fires and hence the keycard is never dropped").
+// The park's return (s4_park3_e*, trigger_once *30) fires park3roofed (Sophie's body, the keycard, the garden wall) only
+// through the multisource multiscrr, which is open while the global "stater" is ON. Only the roof scene writes it:
+// env_global globalr in s4_roofs_e0/e1, fired at 0 s by multiroofscene, triggermode 3 = TOGGLE (decomp buttons.cpp
+// CEnvGlobal::Use). Single player plays that scene once. In co-op it can play again: s4_roofs2's way back (sc_level_243)
+// goes to s4_roofs_e0, a different file from the s4_roofs_e1 the players came through, so it has no kept state; a
+// game-over restart without a save of that map reloads it with the globals of the failed try. Each replay turned the
+// flag OFF again. globalr now sets it ON (triggermode 1): the first play does exactly what the toggle did (absent or
+// OFF -> ON), a replay leaves it ON. Nothing else in the 194 maps writes or reads "stater" (scan 2026-12-18), so the
+// park's first visit, before the roof scene, still finds it absent. Written after ServerActivate's restore, so a kept
+// map state or a save from an older build gets it too. CEnvGlobal (allocation 0xE8): m_globalstate +0xDC, m_triggermode
+// +0xE0 (hl.dll CEnvGlobal::Use 10015FE9, 10015FF6).
+constexpr std::size_t EnvGlobalState=0xdc,EnvGlobalMode=0xe0;
+void roof_flag_activate(){
+ if(!scoped())return;Edict* e=nullptr;
+ for(int n=0;n<1024;++n){
+  e=find_next(e,"classname","env_global");if(!e)break;auto p=ladder_memory(e,0xe8,"env_global");if(!p)continue;
+  const int state=load<int>(p,EnvGlobalState);const char* name=state?string_at(state):nullptr;
+  if(!name||std::strcmp(name,"stater")||load<int>(p,EnvGlobalMode)!=3)continue;
+  store<int>(p,EnvGlobalMode,1);log("[STORYCOOP_RC4] ROOF the roof scene sets Sophie's flag (stater) on instead of toggling it\n");
+ }
+}
+// v0.12.6 second build (a save made after a replay on an older build keeps the flag OFF): the global table the map starts
+// with (a Continue's or a game-over restart's, put back at world spawn) has "stater" present but OFF only when the roof
+// scene ran an even number of times with the old toggle. globalr has no spawnflags, so nothing adds the global before
+// its first Use, and nothing else writes it: absent means the scene never ran (the park's first visit is untouched),
+// present means it ran, and the single-player game never turns it off. It is set ON again the way the map does it: a
+// temporary env_global (globalstate stater, triggermode 1) is spawned, used and removed (helper_use_pairs; CEnvGlobal::Use,
+// decomp buttons.cpp), after the map's ServerActivate, so before anyone can reach the park's trigger.
+void roof_flag_repair(){
+ if(!scoped()||!engine[72])return;GlobalSnapshot before;if(!global_capture(before)||checkpoint_global(before,"stater")!=0)return;
+ helper_use_pairs("env_global",{{"globalstate","stater"},{"triggermode","1"}},eng<Edict*(__cdecl*)(int)>(72)(0));
+ GlobalSnapshot after;const bool on=global_capture(after)&&checkpoint_global(after,"stater")==1;
+ log(on?"[STORYCOOP_RC4] ROOF Sophie's flag (stater) was off after a roof scene replay (older save): set on again\n":"[STORYCOOP_RC4] ROOF Sophie's flag (stater) is off after a roof scene replay and could not be set on\n");
 }
 void door_lock_lookup(Edict* start,const char* key,const char*,Edict* found){
  if(start||!scoped()||!globals||!key||std::strcmp(key,"targetname")||!live(found))return;
@@ -1935,7 +1998,9 @@ void prologue_skip_command(Edict* e,const void* command){
 // PlayerPostThink), and their packets say SOLID_NOT so the clients predict the
 // same. pev->solid is entvars +0x10C; entity_state_t solid is the short at +0x3A.
 std::vector<std::pair<Edict*,int>> collisionOff;
-bool collision_off(){return sessionOptions.have&&!sessionOptions.collision;}
+// v0.12.6 (Katz 2026-12-18: "make player collision off by default"): off unless the host ticked Player collision; a game
+// started without the Create Server window (no session options) has it off too.
+bool collision_off(){return scoped()&&(!sessionOptions.have||!sessionOptions.collision);}
 void collision_restore(){for(const auto& [p,s]:collisionOff)if(live(p))store(vars(p),0x10c,s);collisionOff.clear();}
 void collision_pre(Edict* e){
  collision_restore();if(!collision_off()||!globals)return;
@@ -2093,8 +2158,9 @@ bool fall_reveal(Edict* e){return helper_use_pairs("env_fade",{{"spawnflags","5"
 // A card that is not a weapon and not a personal consumable (keys, fuses, rope, tools...)
 // that shows up in one player's inventory is given to every other player through the game's own
 // cof_giveitems (spawnflag 1), which prints the single-player "You got the <item>" (decomp hud_msg.cpp
-// 1463) for each of them. A player with no free slot simply does not get it: nothing is dropped
-// and nothing is offered again. A player who dies or joins later gets what the others hold
+// 1463) for each of them. A player with no free slot does not get it then: nothing is dropped, and he gets it
+// once he has had room for 5 s (v0.12.6 review: it was never offered again, so a key the team had found was
+// gone for good when the player who held it left). A player who dies or joins later gets what the others hold
 // once he is back. When a player no longer has such a card (he used it: the native InventoryUse,
 // a button's UnlockDoor, a yes/no, a combine) it is taken from every other player too, except after
 // his own "inventorydrop": the key then lies on the floor and the others keep theirs. Inventory given
@@ -2108,23 +2174,38 @@ bool fall_reveal(Edict* e){return helper_use_pairs("env_fade",{{"spawnflags","5"
 // longer loses both when the other spends one. A key picked up again after a drop is the
 // same key (floor): the others already hold it.
 using CardCounts=std::map<std::string,int>;
-struct TeamCards {std::map<std::pair<Edict*,int>,CardCounts> known;std::map<std::string,std::set<std::string>> declined;std::set<std::pair<Edict*,int>> dropping;CardCounts floor;float next=0;};
+struct TeamCards {std::map<std::pair<Edict*,int>,CardCounts> known;std::map<std::string,std::set<std::string>> declined;std::map<std::string,CardCounts> waiting;std::map<std::pair<Edict*,int>,float> roomSince;std::set<std::pair<Edict*,int>> dropping;CardCounts floor;float next=0;};
 TeamCards teamCards;
+// declined: cards he dropped himself; a new game, a load and a game-over restart clear them (v0.12.6 review: they
+// outlived all three, and the team's next copy of that key never reached him). waiting: cards he had no room for, with
+// how many; only for this map, because the next one gives him what the others hold anyway, and an old one could bring
+// back what the story took (the Chapter 4 fuses at the subway).
+void team_cards_reset(){teamCards.declined.clear();teamCards.waiting.clear();teamCards.roomSince.clear();}
 CardCounts team_cards_of(Edict* e){CardCounts out;void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))return out;for(std::size_t i=0;i<6;++i){const char* c=string_at(load<int>(p,0x2200+i*4));if(c&&*c&&team_card(c))++out[c];}return out;}
 int card_count(const CardCounts& counts,const std::string& card){auto it=counts.find(card);return it==counts.end()?0:it->second;}
 void team_known_add(Edict* e,const std::string& card,int delta){if(!delta||!live(e))return;auto it=teamCards.known.find({e,serial(e)});if(it!=teamCards.known.end())it->second[card]+=delta;}
 // Inventory given back (restore_player): not a pickup. The player is caught up with what the others hold once settled.
 void team_cards_restored(Edict* e){if(live(e))teamCards.known.erase({e,serial(e)});}
 void team_cards_command(Edict* e,const char* command){if(command&&!std::strcmp(command,"inventorydrop")&&live(e))teamCards.dropping.insert({e,serial(e)});}
+void team_waiting_clear(const std::string& identity){teamCards.waiting.erase(identity);}   // the bag is lost: what he had no room for went with it
 // Up to as many of this card as "want", while there is room.
 void team_give(Edict* to,const std::string& card,int want){
  const auto identity=player_identity(to);auto& declined=teamCards.declined[identity];if(declined.count(card))return;
  const int index=eng<int(__cdecl*)(Edict*)>(71)(to),before=card_count(team_cards_of(to),card);
  for(int guard=0;guard<6&&card_count(team_cards_of(to),card)<want;++guard){char line[200]{};
-  if(!free_slot(to)){declined.insert(card);std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s: player=%d has no free slot, not given\n",card.c_str(),index);log(line);break;}
+  if(!free_slot(to)){int& w=teamCards.waiting[identity][card];if(w<want){w=want;std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s: player=%d has no free slot, not given until he has one\n",card.c_str(),index);log(line);}break;}
   const bool ok=helper_use_pairs("cof_giveitems",{{"message",card},{"spawnflags","1"}},to);
   std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s %s player=%d\n",card.c_str(),ok?"also given to":"could not be given to",index);log(line);if(!ok)break;}
- team_known_add(to,card,card_count(team_cards_of(to),card)-before);
+ const int now=card_count(team_cards_of(to),card);team_known_add(to,card,now-before);
+ if(now>=want)if(auto w=teamCards.waiting.find(identity);w!=teamCards.waiting.end())w->second.erase(card);
+}
+// Room for 5 s in a row: a slot he empties to pick something else up is not filled under his hands.
+constexpr float TeamRoomTime=5.f;
+void team_waiting(Edict* e,float time){
+ const auto w=teamCards.waiting.find(player_identity(e));const std::pair<Edict*,int> key{e,serial(e)};
+ if(w==teamCards.waiting.end()||w->second.empty()||!free_slot(e)){teamCards.roomSince.erase(key);return;}
+ auto& since=teamCards.roomSince.emplace(key,time).first->second;if(since>time)since=time;if(time-since<TeamRoomTime)return;
+ CardCounts list;list.swap(w->second);teamCards.roomSince.erase(key);for(const auto& [c,n]:list)team_give(e,c,n);   // one try: without room for all of them the rest waits again
 }
 // v0.10.2 (Katz's item 6; tester log 2026-11-03, s4_subway2st1_e1: "KEYITEM inventoryitems/fuse.txt used by
 // player=2: taken from 1 other player(s)", then player 1 at the second fuse socket buttkuk2 with no fuse):
@@ -2164,17 +2245,19 @@ void team_cards_frame(){
   const std::pair<Edict*,int> key{e,serial(e)};
   if(!view_alive(e)){teamCards.known.erase(key);continue;}
   if(!team_settled(e))continue;
-  const auto cards=team_cards_of(e);const auto it=teamCards.known.find(key);const bool dropped=teamCards.dropping.erase(key)!=0;
-  if(it==teamCards.known.end()){teamCards.known[key]=cards;for(auto o:players)if(o!=e&&team_settled(o))for(const auto& [c,n]:team_cards_of(o))team_give(e,c,n);continue;}
+  const auto it=teamCards.known.find(key);const bool dropped=teamCards.dropping.erase(key)!=0;
+  if(it==teamCards.known.end()){teamCards.known[key]=team_cards_of(e);for(auto o:players)if(o!=e&&team_settled(o))for(const auto& [c,n]:team_cards_of(o))team_give(e,c,n);continue;}
+  team_waiting(e,time);const auto cards=team_cards_of(e);   // in this order: a card given here is in "known" too, so it is no pickup and no use
   const CardCounts before=it->second;it->second=cards;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
   std::set<std::string> names;for(const auto& [c,n]:before)names.insert(c);for(const auto& [c,n]:cards)names.insert(c);
   for(const auto& c:names){const int was=card_count(before,c),is=card_count(cards,c);if(was==is)continue;char line[200]{};
-   if(is>was){teamCards.declined[player_identity(e)].erase(c);int fresh=is-was;auto& onFloor=teamCards.floor[c];const int back=(std::min)(fresh,onFloor);onFloor-=back;fresh-=back;
+   if(is>was){teamCards.declined[player_identity(e)].erase(c);teamCards.waiting[player_identity(e)].erase(c);int fresh=is-was;auto& onFloor=teamCards.floor[c];const int back=(std::min)(fresh,onFloor);onFloor-=back;fresh-=back;
     for(auto o:players)if(o!=e&&team_settled(o))team_give(o,c,(std::max)(is,card_count(team_cards_of(o),c)+fresh));continue;}
-   if(dropped){teamCards.declined[player_identity(e)].insert(c);teamCards.floor[c]+=was-is;std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s dropped by player=%d; the others keep theirs\n",c.c_str(),index);log(line);continue;}
+   if(dropped){teamCards.declined[player_identity(e)].insert(c);teamCards.waiting[player_identity(e)].erase(c);teamCards.floor[c]+=was-is;std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s dropped by player=%d; the others keep theirs\n",c.c_str(),index);log(line);continue;}
    if(const int locks=card_locks_left(c);locks>0){std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s used by player=%d: %d more lock(s) for it on this map, the others keep theirs\n",c.c_str(),index,locks);log(line);continue;}
    int taken=0;for(auto o:players){if(o==e)continue;const int had=card_count(team_cards_of(o),c),keep=(std::max)(0,had-(was-is));for(int guard=0;guard<6&&card_count(team_cards_of(o),c)>keep;++guard){if(!helper_use("cof_clearitems","message",c,o))break;++taken;}team_known_add(o,c,card_count(team_cards_of(o),c)-had);}
    for(auto& [identity,set]:teamCards.declined)set.erase(c);
+   for(auto& [identity,counts]:teamCards.waiting)if(auto w=counts.find(c);w!=counts.end()&&(w->second-=was-is)<=0)counts.erase(w);
    std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s used by player=%d: taken from %d other player(s)\n",c.c_str(),index,taken);log(line);
   }
  }
@@ -2218,7 +2301,7 @@ bool inventory_quiet_for(Edict* e){return restoreQuiet>0||(scoped()&&!carry_sett
 struct StoryTeleport {std::string name,dest;int frames=0;};
 std::vector<StoryTeleport> storyTeleports;
 struct StoryAnchor {Edict* who=nullptr;int serial=-1;float at=-100,yaw=NoYaw;} storyAnchor;
-std::set<std::pair<Edict*,int>> storyLateDone;std::unordered_map<Edict*,float> arrivalGrace;
+std::set<std::pair<Edict*,int>> storyLateDone;std::map<std::pair<Edict*,int>,float> arrivalGrace;
 // Sawer's death (Playtest 3000 clip 5 "after sawer death just stuck in a black box"): teleportusus puts
 // the players in a shaft on the func_wall_toggle "walle", which falls away under them at 16.9 s into
 // the exit trigger; the shaft has no light and no other way out. Whatever became of the wall, the exit
@@ -2267,11 +2350,35 @@ void ladder_input_frame(Edict* e,int held){
   for(const auto& l:ladders)if(serial(l.seat.e)==l.seat.serial&&l.seat.climber==eng<int(__cdecl*)(Edict*)>(71)(e)){const float now=load<float>(globals,0);auto& at=ladderTraceAt[e];
    if(now>=at){at=now+1.f;++ladderTraceLines;char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER trace player=%d on %s: his camera is %s, not the climb's\n",l.seat.climber,l.seat.name.c_str(),cam?classname(cam):"gone");log(line);}}}
  if(!cam||!ladder_is_camera(cam)){climbCameras.erase(e);return;}auto cv=vars(cam);if(!cv)return;climbCameras[e]={cam,serial(cam)};
- auto& input=ladderInputs[cam];if(input.serial!=serial(cam))input={serial(cam),false};if(held)input.usercmd=true;
- const int was=load<int>(cv,0x184);if(input.usercmd&&(was&24)!=held)store(cv,0x184,(was&~24)|held);
+ // v0.12.6 (Katz 2026-12-18: ladders stuck 50/50): no copy any more. The engine zeroes a frozen player's usercmd buttons
+ // (decomp sv_user.c 1735), so after the E press (the one unfrozen command) held stayed 0 and this copy wiped every
+ // forwardpressed/backpressed the client sent: stuck whenever W was held while pressing E. The client's commands own the
+ // bits; a key already held when the climb took the view comes as sc_climbkeys (climb_keys_command).
  if(globals&&ladderTraceLines<40){const float now=load<float>(globals,0);auto& at=ladderTraceAt[e];
   if(now>=at){at=now+1.f;++ladderTraceLines;char line[240]{};
    std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER trace player=%d keys=%d camera=%d keys=%d z=%.0f sequence=%d frame=%.0f flags=0x%x\n",eng<int(__cdecl*)(Edict*)>(71)(e),held,eng<int(__cdecl*)(Edict*)>(71)(cam),load<int>(cv,0x184),load<float>(cv,16),load<int>(cv,0x12c),load<float>(cv,0x134),load<unsigned>(v,0x1a8));log(line);}}
+}
+// v0.12.6 (coordinator's ladder follow-up to Katz's report): a key held from before the grab. The client sends
+// forwardpressed/backpressed only on a key going down while its view is on the climb camera (cl_dll input.cpp 512, 550),
+// and the server never sees a frozen climber's held keys (sv_user.c 1735: the wipe comes before CmdStart), so a player
+// who walked into the ladder holding W and pressed E stood still until he let go and pressed again (the single-player
+// game does the same). His game now says once, when the climb camera takes its view, which key is held ("sc_climbkeys 8"
+// for W, "16" for S; client-menu.hpp climb_keys_timer). The climb steps that way only in the direction it starts in: W
+// from the bottom, S from the top (CCoFLadderManager m_bDescending +0xE4, set by Use from the brush's value; hl.dll
+// 1004FCBC). W held at the top would have climbed him straight back off. Letting go sends the game's own release.
+bool climb_keys_command(Edict* e,const char* command){
+ if(!command||std::strcmp(command,"sc_climbkeys"))return false;
+ const char* a=eng<const char*(__cdecl*)(int)>(83)(1);const int bits=a?std::atoi(a):0;
+ if(!scoped()||(bits!=8&&bits!=16)||!live(e))return true;
+ const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
+ const auto apply=[&](const LadderSeat& s){
+  if(serial(s.e)!=s.serial)return false;Edict* cam=nullptr;if(ladder_climber(s.e,&cam)!=index||!cam)return false;
+  auto m=ladder_memory(s.e,0x1b4,"cof_ladder_manager");auto cv=vars(cam);if(!m||!cv)return true;
+  const bool down=load<unsigned char>(m,LadderDescending)!=0;
+  if((bits==8&&!down)||(bits==16&&down)){store<int>(cv,0x184,load<int>(cv,0x184)|bits);char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER player=%d held %s when the climb began\n",index,bits==8?"W":"S");log(line);}
+  return true;};
+ for(const auto& l:ladders){if(apply(l.seat))return true;for(const auto& c:l.copies)if(apply(c))return true;}
+ return true;
 }
 void climb_follow_frame(){
  if(climbFollows.empty()||!globals)return;const float now=load<float>(globals,0);
@@ -2428,7 +2535,7 @@ void spawn_slot_frame(Edict* e){
 // Prethink, once per player and map when his HUD is ready and his inventory is back.
 void story_late_frame(Edict* e){
  if(!scoped()||!globals||!live(e)||!client_ready(e)||!carry_settled(e)||!storyLateDone.insert({e,serial(e)}).second)return;
- const float now=load<float>(globals,0);arrivalGrace[e]=now+3.f;
+ const float now=load<float>(globals,0);arrivalGrace[{e,serial(e)}]=now+3.f;
  if(e==storyAnchor.who)return;
  if(!live(storyAnchor.who)||serial(storyAnchor.who)!=storyAnchor.serial||now-storyAnchor.at>120.f||!view_alive(storyAnchor.who)){if(hub_arrival(e))storyAnchor={e,serial(e),now};return;}
  if(!view_alive(e)||teleports_off()||!free_partner(storyAnchor.who))return;   // v0.10.9: never into the staging room of his scene
@@ -2471,7 +2578,11 @@ bool arrival_touch_blocked(Edict* trigger,Edict* other){
  if(level_change_closing())return true;
  const float now=load<float>(globals,0);
  // Not settled yet counts from the map's start, so a player whose inventory never comes back still has the exits after 20 s.
- auto g=arrivalGrace.find(other);const bool early=loadWait.armed||now<(g!=arrivalGrace.end()?g->second:checkpointMapTime+20.f);
+ // v0.12.6 review: or from the moment he came in, when that is later: a player who joined after 20 s had no protection at
+ // all, or the old time of whoever had the slot before him, and the spawns of s4_hamn2_e0 stand in the exit to s4_hamn3.
+ const auto g=arrivalGrace.find({other,serial(other)});const auto a=allocations.find(other);
+ const float came=a!=allocations.end()&&a->second.serial==serial(other)?(std::max)(checkpointMapTime,a->second.born):checkpointMapTime;
+ const bool early=loadWait.armed||now<(g!=arrivalGrace.end()?g->second:came+20.f);
  if(!trigger_is_exit(trigger))return loadWait.armed;
  auto& inside=exitsArrivedIn[{other,serial(other)}];auto it=inside.find(trigger);
  if(early){inside[trigger]=now;return true;}
@@ -2710,4 +2821,4 @@ void lag_restore(){
  lagMoved.clear();
 }
 void lag_reset(){lagTracks.clear();lagMoved.clear();lagAttack.clear();lagLogged.clear();}
-void coop_map_changed(){lag_reset();bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void coop_map_changed(){lag_reset();bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

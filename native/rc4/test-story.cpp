@@ -199,6 +199,10 @@ int main(int argc,char** argv_){
  store(globals,0,51.f);story_frame();
  assert(load<int>(pd(e),0x60c)==2&&load<unsigned char>(pd(other),0x434)==1&&!load<unsigned char>(pd(e),0x434)&&messages.size()==2&&messages[1]==(std::array<int,3>{{77,1,2}}));
  // The story clearing it on one player (impulse 0) clears it for everyone.
+ // v0.12.6 review: someone new in slot 2 on the same map (same edict, same serial, health cap 0): the cap stays, and he gets it.
+ {void* putBefore=original[18];original[18]=reinterpret_cast<void*>(+[](Edict* p){allocate(p,PlayerBytes);store(ev(p),0x164,100.f);});const int capBefore=capShared,same=serial(other);assert(capBefore>0);
+  const auto sent=messages.size();rc4::put(other);allocations.at(other).commands=true;assert(serial(other)==same&&load<int>(pd(other),0x60c)==0);
+  story_frame();assert(capShared==capBefore&&load<int>(pd(e),0x60c)==capBefore&&load<int>(pd(other),0x60c)==capBefore);messages.resize(sent);original[18]=putBefore;}
  store(pd(e),0x60c,0);story_frame();assert(load<int>(pd(other),0x60c)==0&&capShared==0&&messages.size()==3);
  // A checkpoint keeps it.
  {Checkpoint v;SavedPlayer s1;s1.identity="profile:host";s1.healthCap=1;v.players.push_back(s1);story_load(v);assert(capShared==1);story_reset();}
@@ -289,5 +293,24 @@ int main(int argc,char** argv_){
  net_tune(e);net_tune(e);net_tune(other);
  assert(stuffed.size()==2&&stuffed[0]=="1:cl_updaterate 100\nex_interp 0.01\nsc_report\n"&&stuffed[1]=="2:rate 100000\ncl_updaterate 100\ncl_cmdrate 100\nex_interp 0.06\nsc_report\n"&&logged("NET tuned player=1"));
  netTuned.clear();store(globals,0x0c,10);net_tune(e);assert(stuffed.size()==2);store(globals,0x0c,1);engine[41]=nullptr;
- std::puts("PASS story runtime: co-op dual wield command (slot guard, dead/other maps refused), weapon-hand pose and attack while dual wielding (no anim lock held, native animations kept), dual-wield save holds the weapon hand, shared ending flags across map changes and saves, per-player story wound/night vision kept once per map, checkpoint schema 4 and schema 3 compatibility; 007: credits spaced per player, rejoin restore and missed fan-out replay, client interpolation tuning");
+ // v0.12.6 second build (Katz: no donator-only MP9): after CmdStart (and after ClientPutInServer) every player passes
+ // IsDonator (+0xC4 not 0/3/4) and +0x3B4 is set; a developer's 4 and a donator's 1/2 stay. The team list's DevDonator
+ // byte keeps each player's own report: a 2 for a player whose own game sent neither 1 nor 2 goes out as 0.
+ reset_players();lines.clear();
+ store(pd(e),0xc4,0);store(pd(other),0xc4,3);mp9_open(e,false);mp9_open(other,true);
+ assert(load<int>(pd(e),0xc4)==1&&load<int>(pd(other),0xc4)==2&&load<int>(pd(e),0x3b4)==1&&load<int>(pd(other),0x3b4)==1);
+ store(pd(e),0xc4,4);mp9_open(e,true);assert(load<int>(pd(e),0xc4)==4&&load<int>(pd(e),0x3b4)==1);
+ store(pd(e),0xc4,2);mp9_open(e,true);assert(load<int>(pd(e),0xc4)==2);
+ store(pd(e),0xc4,1);mp9_open(e,true);assert(load<int>(pd(e),0xc4)==1);
+ register_message("DevDonator",1);assert(devDonatorMessage==0);register_message("DevDonator",2);assert(devDonatorMessage==77);
+ devdonator_begin(77);assert(devdonator_byte(2)==2&&devdonator_byte(2)==0);   // player 2 sent 3: no gold name
+ devdonator_begin(77);assert(devdonator_byte(1)==1&&devdonator_byte(2)==2);   // player 1 sent 1: gold name kept
+ devdonator_begin(77);assert(devdonator_byte(1)==1&&devdonator_byte(1)==1);   // a developer's 1 is never touched
+ devdonator_begin(78);assert(devdonator_byte(2)==2&&devdonator_byte(2)==2);   // other messages pass unchanged
+ store(pd(other),0xc4,0);mp9_open(other,false);devdonator_begin(77);assert(devdonator_byte(2)==2&&devdonator_byte(2)==0);   // before his first command
+ store(pd(other),0xc4,1);mp9_open(other,true);devdonator_begin(77);assert(devdonator_byte(2)==2&&devdonator_byte(2)==2);
+ devdonator_begin(77);assert(devdonator_byte(40)==40&&devdonator_byte(2)==0);   // no such player
+ {Edict stray{};store(&stray,4,99);store(ev(&stray),0,2);mp9_open(&stray,true);}   // not a player allocation: nothing written, no crash
+ devDonatorMessage=0;devDonatorWire={};donatorReported={};
+ std::puts("PASS story runtime: co-op dual wield command (slot guard, dead/other maps refused), weapon-hand pose and attack while dual wielding (no anim lock held, native animations kept), dual-wield save holds the weapon hand, shared ending flags across map changes and saves, per-player story wound/night vision kept once per map, checkpoint schema 4 and schema 3 compatibility; 007: credits spaced per player, rejoin restore and missed fan-out replay, client interpolation tuning; v0.12.6: MP9 open to every player (IsDonator flag and +0x3B4 after CmdStart and ClientPutInServer, developer 4 kept), team-list gold name kept to each player's own report");
 }

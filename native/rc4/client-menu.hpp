@@ -192,12 +192,40 @@ void skip_key_poll(bool gameuiActive){
 void qol_timer();void team_line_patch();void session_join_started(const std::string& target);void session_joined_report();   // qol-runtime.hpp (v0.9)
 std::uint64_t steam_own_id();   // relay-runtime.hpp (v0.12.1: sent with sc_mdl)
 void relay_run_frame();          // relay-runtime.hpp (v0.12.5: Steam's callback queue, which the relay network needs, read here)
+// v0.12.6 (Katz 2026-12-18: "the ladders are hella broken 50/50 that they get stuck"). A climb steps only on its
+// camera's IN_FORWARD / IN_BACK (decomp CoF_Ladder.cpp 431-440), which the climber's client sets with "forwardpressed"
+// / "backpressed" on a key going DOWN while its view is attached (cl_dll input.cpp 512, 550); the engine wipes a frozen
+// player's usercmd buttons (sv_user.c 1735), so the server never sees the held key itself. A player who already held
+// W (walking into the ladder) when the climb took his view stood still until he let go and pressed again. In every game
+// (host and joiners) this timer looks at the pinned client.dll: when the view attaches to a new camera with W or S held,
+// it sends "sc_climbkeys 8" (W) or "16" (S) once; the server steps the climb only in the direction it starts in
+// (coop-runtime.hpp climb_keys_command). Letting go sends the game's own "forwardreleased"/"backreleased". A key let go
+// in the same frame as that send can have its release reach the server first: while the view stays on that camera,
+// the timer then sends the release itself once it sees the key up (a second release changes nothing).
+// client.dll: pAttachCamEnt 10542BC0 (IN_ForwardUp 10079069), in_forward.state 10543428, in_back.state 10543434
+// (CL_ButtonBits 1007869F, 100786AE; bit 1 = held).
+constexpr std::uint32_t ClientAttachCamVa=0x10542BC0,ClientForwardStateVa=0x10543428,ClientBackStateVa=0x10543434;
+struct ClimbKeys {std::uint32_t camera=0;int sent=0;};ClimbKeys climbKeys;
+const char* climb_key_command(ClimbKeys& k,std::uint32_t camera,int forward,int back){
+ if(!camera){k={};return nullptr;}
+ if(camera!=k.camera){k.camera=camera;k.sent=(forward&1)?8:(back&1)?16:0;return k.sent==8?"cmd sc_climbkeys 8\n":k.sent==16?"cmd sc_climbkeys 16\n":nullptr;}
+ if(k.sent==8&&!(forward&1)){k.sent=0;return "cmd forwardreleased\n";}
+ if(k.sent==16&&!(back&1)){k.sent=0;return "cmd backreleased\n";}
+ return nullptr;
+}
+void climb_keys_timer(){
+ if(!clientImage||clientImageSize<=ClientBackStateVa-ClientPreferredBase+4||!engine[39])return;
+ const auto at=[](std::uint32_t va){return clientImage+(va-ClientPreferredBase);};
+ const char* command=climb_key_command(climbKeys,*reinterpret_cast<const std::uint32_t*>(at(ClientAttachCamVa)),*reinterpret_cast<const int*>(at(ClientForwardStateVa)),*reinterpret_cast<const int*>(at(ClientBackStateVa)));
+ if(command)eng<void(__cdecl*)(const char*)>(39)(command);
+}
 void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
  // v0.7.1: R does not depend on the pause guard. A game whose engine or GameUI build is
  // not the pinned one had no R at all, and its player's missing vote blocked everybody.
  pause_probe();const bool active=pauseProbe.ready&&reinterpret_cast<bool(__thiscall*)(void*)>((*reinterpret_cast<void***>(pauseProbe.ui))[11])(pauseProbe.ui);
  skip_key_poll(active);if(pauseProbe.ready)menu_hold(active);
  qol_timer();
+ climb_keys_timer();
  relay_run_frame();
 }
 void menu_hold_start(){auto set=reinterpret_cast<UINT_PTR(WINAPI*)(HWND,UINT_PTR,UINT,TIMERPROC)>(user32_proc("SetTimer"));if(clientImage&&!menuTimer&&set)menuTimer=set(nullptr,0,50,&menu_hold_timer);}

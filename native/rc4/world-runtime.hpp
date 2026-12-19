@@ -239,7 +239,7 @@ void boat_frame(Edict* e){
  int moved=0,failed=0;
  for(int i=1;i<=load<int>(globals,0x90);++i){
   auto other=eng<Edict*(__cdecl*)(int)>(72)(i);auto q=vars(other);
-  if(other==e||!q||std::strcmp(classname(other),"player")||load<int>(q,0x174)!=0||load<float>(q,0x164)<=0)continue;
+  if(other==e||!q||std::strcmp(classname(other),"player")||player_left(other)||load<int>(q,0x174)!=0||load<float>(q,0x164)<=0)continue;
   const float dx=load<float>(q,8)-anchor[0],dy=load<float>(q,12)-anchor[1],dz=load<float>(q,16)-anchor[2];
   if(dx*dx+dy*dy+dz*dz<=128*128)continue;   // v0.7 (Playtest 3 clip 19, "partners moved=0"): the far shore can be under 400 units away
   std::array<float,3> at{};if(find_landing(anchor,other,at)&&teleport_to(other,at,load<float>(v,0x54)))++moved;else ++failed;

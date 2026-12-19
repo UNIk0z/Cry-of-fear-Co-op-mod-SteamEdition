@@ -88,7 +88,7 @@ class NetUtils004 {public:
 #undef SC_PAD
 }  // namespace steamabi
 
-constexpr const char* CoopVersion="v0.12.5";
+constexpr const char* CoopVersion="v0.12.6";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -224,10 +224,16 @@ RelayRuntime relayRuntime;
 // lines after "linking through Steam" (the link, the timeout, the link status) never reached the log.
 void relay_step(void*){
  std::vector<std::string> lines;
- if(relayRuntime.steam.alive()){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->step(GetTickCount64());lines.swap(relayRuntime.core->lines);}
+// v0.12.6 (Katz's logs 2026-12-06..18: every "CRASH ... at ?" is the last line, after the game's own shutdown
+// began: the relay thread was inside a Steam call while the game shut Steam down). It now calls Steam only while there
+// is something to do (hosting, a join, the Join list), and "quit"/"exit" park it first (relay_quit_command).
+ if(relayRuntime.steam.alive()){std::lock_guard<std::mutex> guard(relayRuntime.lock);if(!relayRuntime.core->idle())relayRuntime.core->step(GetTickCount64());lines.swap(relayRuntime.core->lines);}
  for(const auto& l:lines)session_log(l.c_str());
  Sleep(1);
 }
+// v0.12.6 second build: the host's map load for the relay's level-change gate (relay.hpp Gate), from deactivate() and the
+// end of activate(). No lock: the relay thread may be in a Steam call, and the flag is atomic.
+void relay_level(bool loading){if(relayRuntime.ready&&relayRuntime.core)relayRuntime.core->level(loading);}
 // v0.12.4/v0.12.5: Steam's periodic work and its callback queue for the relay network, on the game's main thread (see
 // SteamClientRelay::run_frame). The log says once that the queue is read, and when the relay network changes state.
 struct RelayPump {bool said=false;std::string last;std::uint64_t next=0;};RelayPump relayPump;
@@ -254,8 +260,10 @@ bool relay_ready(){
 constexpr std::uint32_t ConnectCommandHandler=0x01D31CDD,ConnectCommandName=0x01EAE450,ConnectCommandList=0x0206B290;
 struct ConnectHook {void(__cdecl** slot)()=nullptr;void(__cdecl* original)()=nullptr;};ConnectHook connectHook;
 // An unloaded DLL must not stay in the engine's command list: the handler goes back first.
+struct QuitHook {void(__cdecl** slot)()=nullptr;void(__cdecl* original)()=nullptr;};QuitHook quitHooks[2];
 void relay_shutdown(bool unloading){
  if(unloading&&connectHook.slot){*connectHook.slot=connectHook.original;connectHook={};}
+ if(unloading)for(auto& q:quitHooks)if(q.slot){*q.slot=q.original;q={};}
  if(unloading&&relayRuntime.worker.running())relayRuntime.worker.park();
 }
 // World spawn of a campaign map on the listen host: friends can join through Steam while sc_friends is on.
@@ -447,8 +455,33 @@ void relay_connect_hook(){
   connectHook={slot,*slot};*slot=&relay_connect_command;log("[STORYCOOP_RC4] JOIN server browser and Steam Join Game go through Steam for friends hosting co-op\n");return;}
  log("[STORYCOOP_RC4] JOIN server browser joins stay by IP: connect not found\n");
 }
+// v0.12.6: "quit" and "exit" (the menu's Quit button runs "quit") stop the relay thread before the engine shuts Steam
+// down, then run the engine's own command. Nothing restarts it: the game is closing. A disconnect or the menu map only
+// ends the host's lobby or the join (relay_world_spawned); the thread then sits idle and a later host or join works.
+// The host's friends and a joiner's host get the "bye" first (Steam may or may not send it before it closes).
+void relay_quit_park(){
+ if(relayRuntime.ready&&relayRuntime.core){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_host();relayRuntime.core->stop_join();relayRuntime.core->listing(false,CoopVersion);}
+ if(relayRuntime.worker.running()){relayRuntime.worker.park(1500);log("[STORYCOOP_RC4] RELAY stopped before the game closes Steam\n");}
+ relayRuntime.ready=false;
+}
+void __cdecl relay_quit_command(){relay_quit_park();if(quitHooks[0].original)quitHooks[0].original();}
+void __cdecl relay_exit_command(){relay_quit_park();if(quitHooks[1].original)quitHooks[1].original();}
+// Both are engine commands (Host_Quit_f); their handlers are swapped like "connect" when they point into hw.dll.
+void relay_quit_hook(){
+ HMODULE hw=GetModuleHandleW(L"hw.dll");wchar_t file[MAX_PATH]{};
+ if(!hw||!GetModuleFileNameW(hw,file,MAX_PATH)||sha_file(file)!=SprayHwSha)return;
+ auto base=reinterpret_cast<unsigned char*>(hw);auto nt=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);const std::size_t size=nt->OptionalHeader.SizeOfImage;
+ const auto rebased=[&](std::uint32_t va){return base+(va-SprayHwBase);};
+ const char* names[2]={"quit","exit"};void(__cdecl* mine[2])()={&relay_quit_command,&relay_exit_command};int hooked=0;
+ auto node=*reinterpret_cast<unsigned char**>(rebased(ConnectCommandList));
+ for(int n=0;node&&n<4096;++n,node=*reinterpret_cast<unsigned char**>(node)){
+  const char* name=*reinterpret_cast<const char**>(node+4);auto slot=reinterpret_cast<void(__cdecl**)()>(node+8);if(!name)continue;
+  for(int k=0;k<2;++k){if(quitHooks[k].slot||std::strcmp(name,names[k]))continue;const auto at=reinterpret_cast<unsigned char*>(*slot);
+   if(at<base||at>=base+size)continue;quitHooks[k]={slot,*slot};*slot=mine[k];++hooked;}}
+ if(hooked)log("[STORYCOOP_RC4] RELAY quit and exit stop the relay first\n");
+}
 void relay_register(){
- engine_lan_patch();relay_connect_hook();
+ engine_lan_patch();relay_connect_hook();relay_quit_hook();
  if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&friendsCvar);
  if(engine[140]){auto add=eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140);add("sc_friends_list",&relay_list_command);add("sc_friends_join",&relay_join_command);add("sc_friends_stop",&relay_stop_command);}
 }

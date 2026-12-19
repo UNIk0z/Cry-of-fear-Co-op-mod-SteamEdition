@@ -24,10 +24,10 @@ struct FakeNet {
  void open_session(std::uint64_t receiver,std::uint64_t sender){if(!open.insert({receiver,sender}).second)return;auto it=held.find({receiver,sender});if(it==held.end())return;for(auto& [ch,m]:it->second)queues[ch][receiver].push_back(m);held.erase(it);}
 };
 struct FakeSteam : steamrelay::RelaySteam {
- FakeNet& net;std::uint64_t id;std::map<std::uint64_t,std::pair<int,std::uint64_t>> calls;std::uint64_t nextCall=1;int sent=0;
+ FakeNet& net;std::uint64_t id;std::map<std::uint64_t,std::pair<int,std::uint64_t>> calls;std::uint64_t nextCall=1;int sent=0,reliableGame=0;
  FakeSteam(FakeNet& n,std::uint64_t i):net(n),id(i){}
  std::uint64_t me() override {return id;}
- bool send(std::uint64_t to,const void* d,int n,bool,int ch) override {steamrelay::Message m;m.from=id;m.data.assign(static_cast<const char*>(d),static_cast<const char*>(d)+n);++sent;
+ bool send(std::uint64_t to,const void* d,int n,bool reliable,int ch) override {reliableGame+=reliable&&ch==0;steamrelay::Message m;m.from=id;m.data.assign(static_cast<const char*>(d),static_cast<const char*>(d)+n);++sent;
   if(!net.strict){net.queues[ch][to].push_back(m);return true;}
   net.open_session(id,to);if(net.open.count({to,id}))net.queues[ch][to].push_back(m);else net.held[{to,id}].push_back({ch,m});return true;}
  void receive(int ch,std::vector<steamrelay::Message>& out) override {auto& q=net.queues[ch][id];while(!q.empty()){out.push_back(q.front());q.pop_front();}}
@@ -55,6 +55,56 @@ static void run(std::initializer_list<steamrelay::Relay*> relays,int rounds=6,st
 static bool logged(const steamrelay::Relay& r,const char* text){for(const auto& l:r.lines)if(l.find(text)!=std::string::npos)return true;return false;}
 static int drain(SOCKET s,std::vector<std::string>& got,sockaddr_in* from=nullptr){int n=0;char b[9000];for(;;){sockaddr_in f{};int len=sizeof(f);const int k=recvfrom(s,b,sizeof(b),0,reinterpret_cast<sockaddr*>(&f),&len);if(k<=0)break;got.emplace_back(b,k);if(from)*from=f;++n;}return n;}
 static void send_to(SOCKET s,unsigned short port,const std::string& data){sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);a.sin_port=htons(port);sendto(s,data.data(),static_cast<int>(data.size()),0,reinterpret_cast<sockaddr*>(&a),sizeof(a));}
+
+// v0.12.6 second build: the engine's side of a level change, after decomp net_chan.c (Netchan_Transmit, _Process, _Clear,
+// _FindBufferById, _CheckForCompletion), sv_main.c (SV_ActivateServer, SV_New_f, SV_ReadPackets, SV_SendClientMessages)
+// and host_cmd.c (Host_Reconnect_f). The packets are real: the plain 8-byte header, then "r<message>;" or
+// "f<id>/<total>/<series>;" in the clear. Each game runs at 14 ms a frame; `lag` is the way between them in ms.
+struct NetModel {
+ std::uint32_t out=1,inSeq=0,inAck=0,last=0;unsigned inAckBit=0,inBit=0,bit=0;bool pending=false;std::string buffer,message;
+ std::deque<std::string> bufs;std::deque<std::deque<std::string>> wait;std::vector<std::string> got;bool stall=false;
+ void clear(){bufs.clear();wait.clear();got.clear();if(pending){bit^=1;pending=false;}}
+ void series(const char* name,int total){std::deque<std::string> s;for(int k=1;k<=total;++k)s.push_back("f"+std::to_string(k)+"/"+std::to_string(total)+"/"+name+";");wait.push_back(s);}
+ std::string transmit(){
+  bool rel=inAck>last&&inAckBit!=bit;
+  if(!pending){if(bufs.empty()&&!wait.empty()){bufs=wait.front();wait.pop_front();}buffer.clear();
+   if(!bufs.empty()){buffer=bufs.front();bufs.pop_front();}else if(!message.empty()){buffer="r"+message+";";message.clear();}
+   if(!buffer.empty()){bit^=1;rel=pending=true;}}
+  const std::uint32_t w1=out|(rel?0x80000000u:0u)|(rel&&!buffer.empty()&&buffer[0]=='f'?0x40000000u:0u),w2=inSeq|(inBit<<31);if(rel)last=out;++out;
+  std::string p(8,'\0');std::memcpy(&p[0],&w1,4);std::memcpy(&p[4],&w2,4);if(rel)p+=buffer;if(p.size()<16)p.resize(16,'\1');return p;}
+ // What the packet delivers ("" nothing, a message, or "done <series>").
+ std::string process(const std::string& p){
+  std::uint32_t w1=0,w2=0;std::memcpy(&w1,&p[0],4);std::memcpy(&w2,&p[4],4);const std::uint32_t seq=w1&0x3fffffffu,ack=w2&0x3fffffffu;
+  if(seq<=inSeq)return "stale";if((w2>>31)==bit&&ack+1>=last)pending=false;inSeq=seq;inAck=ack;inAckBit=w2>>31;if(w1>>31)inBit^=1;
+  const auto end=p.find(';',8);if(!(w1>>31)||end==std::string::npos)return "";const std::string body=p.substr(9,end-9);if(p[8]=='r')return body;
+  if(std::find(got.begin(),got.end(),body)==got.end()){auto at=got.begin();while(at!=got.end()&&std::stoi(*at)<=std::stoi(body))++at;got.insert(at,body);}
+  for(std::size_t k=0;k<got.size();++k)if(std::stoi(got[k])!=static_cast<int>(k+1))stall=true;
+  const auto a=body.find('/'),b=body.find('/',a+1);const int total=std::stoi(body.substr(a+1));if(static_cast<int>(got.size())!=total)return "";got.clear();return "done "+body.substr(b+1);}
+};
+// One level change through both relays: 1 on the new map at the first try, 0 the stall, -1 neither within 4 s.
+static int level_change(steamrelay::Relay& host,steamrelay::Relay& friendRelay,SOCKET server,SOCKET game,int seed,int lag,bool gate){
+ unsigned r=static_cast<unsigned>(seed)*2654435761u;auto chance=[&](int percent){r=r*1664525u+1013904223u;return static_cast<int>((r>>16)%100)<percent;};
+ NetModel sv,cl;std::deque<std::pair<int,std::string>> toFriend,toHost;std::vector<std::string> in,queued;sockaddr_in peer{};const unsigned short port=friendRelay.local_port();
+ auto steps=[&]{++clock_ms;friendRelay.step(clock_ms);host.step(clock_ms);friendRelay.step(clock_ms);};
+ steps();drain(server,in);drain(game,in);   // what the run before left
+ send_to(game,port,"\xff\xff\xff\xff""connect");steps();in.clear();if(drain(server,in,&peer)!=1||in[0].compare(0,4,"\xff\xff\xff\xff"))return -2;
+ auto from_server=[&](const std::string& p){sendto(server,p.data(),static_cast<int>(p.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));};
+ bool spawned=true,old=true,reply=false,reconnect=false;const int total=3+seed%3,phase=(seed*5)%14,start=240+seed%14,load=400;
+ for(int t=0;t<start+load+4000;++t){
+  if(t==start){spawned=false;sv.message.clear();if(gate)host.level(true);}
+  while(!toHost.empty()&&toHost.front().first<=t){send_to(game,port,toHost.front().second);toHost.pop_front();}
+  if(t==start+load){if(gate)host.level(false);sv.clear();sv.message="reconnect";from_server(sv.transmit());sv.series("usermsgs",2);}
+  steps();in.clear();drain(game,in);for(const auto& p:in)toFriend.push_back({t+lag,p});
+  if((t<start||t>=start+load)&&t%14==0){   // SV_Frame; not while the map loads
+   queued.clear();drain(server,queued);for(const auto& p:queued){const auto m=sv.process(p);if(m=="stale")continue;reply=true;
+    if(m=="new"){sv.message.clear();sv.clear();sv.series("serverinfo",total);}else if(m=="sendres")sv.series("resources",2);else if(m=="spawn")sv.series("signon",4);}
+   if(spawned&&chance(40))sv.message="hud";if(spawned||reply)from_server(sv.transmit());reply=false;}
+  if((t+phase)%14==0){   // the friend's frame: commands, his packet, then what has arrived
+   if(reconnect){reconnect=old=false;cl.clear();cl.message="new";}if(old&&chance(5))cl.message="cmd";toHost.push_back({t+lag,cl.transmit()});
+   while(!toFriend.empty()&&toFriend.front().first<=t){const auto m=cl.process(toFriend.front().second);toFriend.pop_front();
+    if(cl.stall)return 0;if(m=="reconnect")reconnect=true;else if(m=="done serverinfo")cl.message="sendres";else if(m=="done resources")cl.message="spawn";else if(m=="done signon")return 1;}}
+ }
+ return -1;}
 
 // The relay thread in a DLL that is unloaded (the engine quits): parked by DllMain, the process goes on.
 static void unload_check(const char* dll){
@@ -118,6 +168,8 @@ int main(int argc,char** argv){
   other.start_host(serverPort,2,"v0.12.0");run({&other},2);assert(other.lobby()&&other.lobby()!=first&&!net.lobbies.count(first));}
  other.stop_host();
  host.stop_host();run({&buddy},2);assert(buddy.join_state()==steamrelay::JoinState::Lost&&buddy.join_problem()=="The host stopped hosting."&&net.lobbies.empty());
+ // v0.12.6: with nothing to do (no hosting, no join running, no Join list) the relay thread leaves Steam alone.
+ assert(host.idle()&&buddy.idle()&&stranger.idle());other.listing(true,"v0.12.0");assert(!other.idle());other.listing(false,"v0.12.0");
  // v0.12.1 (Katz 2026-12-08, "stuck on joining": in the host's lobby, then 30 s of silence): when the host's game never
  // answers, the friend's log says what Steam knows of the link (numbers only).
  fs.status="relay network 100, session 2, end reason 0, last send error none";host.start_host(serverPort,4,"v0.12.0");run({&host},3);
@@ -142,6 +194,60 @@ int main(int argc,char** argv){
   assert(host.friends_linked()==0&&logged(host,"RELAY waiting for a friend's link: relay network 100, session 1, end reason 0, last send error none"));
   int waiting=0;run({&host},40,1000);for(const auto& l:host.lines)waiting+=l.find("waiting for a friend's link")!=std::string::npos;assert(waiting==6);
   buddy.stop_join();host.stop_host();run({&host,&buddy},2);for(auto& q:net.queues)q.clear();net.held.clear();net.open.clear();net.acceptWorks=true;}
+ // v0.12.6 second build (the friend's "Lost/dropped fragment would cause stall" at level changes): after a silence of the
+ // host's game of at least 0.7 s the friend's log gets the plain netchan headers of the next packets both ways (at most
+ // 120, for 4 s), led by the last 6 his game sent during the silence. No trace without a silence; packets unchanged.
+ {FakeNet tn;tn.befriend(10,20);FakeSteam th(tn,10),tf(tn,20);steamrelay::Relay thost(th),tfriend(tf);
+  SOCKET tserver=steamrelay::udp_local(0),tgame=steamrelay::udp_local(0);assert(tserver!=INVALID_SOCKET&&tgame!=INVALID_SOCKET);
+  thost.start_host(steamrelay::udp_port(tserver),4,"v0.12.6");run({&thost},3);tfriend.join(thost.lobby(),"v0.12.6");run({&thost,&tfriend},12);
+  assert(tfriend.join_state()==steamrelay::JoinState::Ready);const unsigned short tport=tfriend.local_port();
+  auto packet=[](std::uint32_t seq,bool rel,bool frag,std::uint32_t ack,bool bit){std::string p(16,'\x01');const std::uint32_t w1=seq|(rel?0x80000000u:0u)|(frag?0x40000000u:0u),w2=ack|(bit?0x80000000u:0u);std::memcpy(&p[0],&w1,4);std::memcpy(&p[4],&w2,4);return p;};
+  sockaddr_in tclient{};std::vector<std::string> got;
+  auto from_host=[&](const std::string& p){sendto(tserver,p.data(),static_cast<int>(p.size()),0,reinterpret_cast<sockaddr*>(&tclient),sizeof(tclient));};
+  send_to(tgame,tport,"\xff\xff\xff\xffgetchallenge steam\n");run({&thost,&tfriend},2,10);assert(drain(tserver,got,&tclient)==1);
+  for(std::uint32_t i=0;i<5;++i){from_host(packet(100+i,false,false,50+i,true));send_to(tgame,tport,packet(50+i,false,false,100+i,true));run({&thost,&tfriend},1,100);}
+  assert(!logged(tfriend,"RELAY NET"));
+  for(std::uint32_t i=0;i<8;++i){send_to(tgame,tport,packet(60+i,i==7,false,104,true));run({&thost,&tfriend},1,375);}   // the host loads a map for 3 s
+  from_host(packet(105,true,false,67,true));run({&thost,&tfriend},1,10);send_to(tgame,tport,packet(68,true,false,105,false));run({&thost,&tfriend},1,10);
+  from_host(packet(106,true,true,68,false));send_to(tgame,tport,"\xff\xff\xff\xffgetchallenge steam\n");run({&thost,&tfriend},1,10);
+  assert(logged(tfriend,"RELAY NET the host's game was silent for 30")&&logged(tfriend,"game seq 67 r1 f0 ack 104 a1 size 16")&&!logged(tfriend,"game seq 61 ")&&logged(tfriend,"game seq 62 r0"));
+  assert(logged(tfriend,"RELAY NET +0 host seq 105 r1 f0 ack 67 a1 size 16")&&logged(tfriend,"game seq 68 r1 f0 ack 105 a0 size 16")&&logged(tfriend,"host seq 106 r1 f1 ack 68 a0 size 16")&&logged(tfriend,"game oob size 23"));
+  int before=0;for(const auto& l:tfriend.lines)before+=l.find("RELAY NET -")!=std::string::npos;assert(before==6);
+  for(std::uint32_t i=0;i<150;++i){from_host(packet(200+i,false,false,70,false));run({&thost,&tfriend},1,10);}
+  int headers=0;for(const auto& l:tfriend.lines)headers+=l.find("RELAY NET +")!=std::string::npos;assert(headers==steamrelay::TraceLines);
+  run({&thost,&tfriend},1,4000);from_host(packet(400,false,false,70,false));run({&thost,&tfriend},1,10);assert(logged(tfriend,"RELAY NET end of headers (120 packets)"));
+  got.clear();drain(tgame,got);assert(!got.empty()&&got.back()==packet(400,false,false,70,false)&&std::find(got.begin(),got.end(),packet(106,true,true,68,false))!=got.end());
+  for(const auto& l:tfriend.lines)assert(l.find("127.0.0.1")==std::string::npos&&l.find("getchallenge")==std::string::npos);
+  tfriend.stop_join();thost.stop_host();closesocket(tserver);closesocket(tgame);}
+ // v0.12.6 second build, the level-change gate: the engine's own packet sequence through both relays (NetModel), nothing lost.
+ // Without the gate many changes end in the friend's "Lost/dropped fragment" stall; with it none.
+ {FakeNet gn;gn.befriend(10,20);gn.befriend(10,30);FakeSteam gh(gn,10),gf(gn,20),g3(gn,30);steamrelay::Relay ghost(gh),gfriend(gf),third(g3);
+  SOCKET gserver=steamrelay::udp_local(0),ggame=steamrelay::udp_local(0),game3=steamrelay::udp_local(0);
+  ghost.start_host(steamrelay::udp_port(gserver),4,"v0.12.6");run({&ghost},3);gfriend.join(ghost.lobby(),"v0.12.6");run({&ghost,&gfriend},12);assert(gfriend.join_state()==steamrelay::JoinState::Ready);
+  for(const int lag:{20,60}){int stalled=0;for(int i=1;i<=30;++i){const int plainRun=level_change(ghost,gfriend,gserver,ggame,i,lag,false),gated=level_change(ghost,gfriend,gserver,ggame,i,lag,true);
+    if((plainRun!=0&&plainRun!=1)||gated!=1)std::printf("level change run %d: without %d, with %d\n",i,plainRun,gated);assert(plainRun==0||plainRun==1);stalled+=plainRun==0;assert(gated==1);ghost.lines.clear();gfriend.lines.clear();}
+   std::printf("level change, %d ms each way: %d of 30 stall without the gate, 0 with it\n",lag,stalled);assert(stalled>=8);}
+  // By hand: two friends, one load. Only packets from before the new map's first packet are left out, each friend for himself.
+  third.join(ghost.lobby(),"v0.12.6");run({&ghost,&gfriend,&third},12);assert(third.join_state()==steamrelay::JoinState::Ready);
+  auto packet=[](std::uint32_t seq,std::uint32_t ack){std::string p(16,'\1');std::memcpy(&p[0],&seq,4);std::memcpy(&p[4],&ack,4);return p;};
+  const std::string hello="\xff\xff\xff\xffgetchallenge steam\n";std::vector<std::string> got;sockaddr_in a{},b{};
+  auto step=[&](std::uint64_t ms){run({&gfriend,&third,&ghost,&gfriend,&third},1,ms);};
+  auto arrives=[&](SOCKET s,steamrelay::Relay& by,const std::string& p){got.clear();drain(gserver,got);got.clear();send_to(s,by.local_port(),p);step(5);drain(gserver,got);return got.size()==1&&got[0]==p;};
+  auto back=[&](const sockaddr_in& to,const std::string& p){sendto(gserver,p.data(),static_cast<int>(p.size()),0,reinterpret_cast<const sockaddr*>(&to),sizeof(to));step(5);};
+  got.clear();drain(gserver,got);send_to(ggame,gfriend.local_port(),hello);step(5);assert(drain(gserver,got,&a)==1);send_to(game3,third.local_port(),hello);step(5);assert(drain(gserver,got,&b)==1&&a.sin_port!=b.sin_port);
+  // A first join, or play without a level change: every packet passes, and all of them unreliably.
+  gh.reliableGame=0;back(a,packet(1,0));back(b,packet(1,0));assert(arrives(ggame,gfriend,packet(1,0))&&arrives(game3,third,packet(1,0))&&gh.reliableGame==0);
+  ghost.level(true);step(5);assert(!arrives(ggame,gfriend,packet(2,1))&&!arrives(game3,third,packet(2,1))&&arrives(game3,third,hello));
+  ghost.level(false);step(5);assert(!arrives(ggame,gfriend,packet(3,1)));
+  back(a,packet(50,2));assert(gh.reliableGame==1);assert(!arrives(ggame,gfriend,packet(4,49))&&arrives(ggame,gfriend,hello));   // a new connection ends it
+  assert(arrives(ggame,gfriend,packet(1,0)));
+  back(b,packet(70,2));assert(gh.reliableGame==2&&!arrives(game3,third,packet(4,69))&&arrives(game3,third,packet(5,70))&&arrives(game3,third,packet(6,69)));
+  back(b,packet(71,2));assert(gh.reliableGame==2&&logged(ghost,"RELAY a friend has the new map's first packet ")&&logged(ghost,"RELAY the host's map loaded in "));
+  // No answer within 3 s of the first packet, no first packet within 10 s, a load over 45 s: the gate opens by itself.
+  ghost.level(true);step(5);ghost.level(false);step(5);back(b,packet(90,2));assert(!arrives(game3,third,packet(7,70)));run({&ghost,&gfriend,&third},4,800);assert(arrives(game3,third,packet(8,70))&&logged(ghost,"did not answer the new map's first packet in time"));
+  assert(!arrives(ggame,gfriend,packet(2,1)));run({&ghost,&gfriend,&third},8,1000);assert(arrives(ggame,gfriend,packet(3,1)));
+  ghost.level(true);step(5);run({&ghost,&gfriend,&third},44,1000);assert(!arrives(ggame,gfriend,packet(4,1)));run({&ghost,&gfriend,&third},2,1000);assert(arrives(ggame,gfriend,packet(5,1)));ghost.level(false);step(5);
+  third.stop_join();gfriend.stop_join();ghost.stop_host();closesocket(gserver);closesocket(ggame);closesocket(game3);}
  // Nothing a relay logs names a player or an ID.
  for(const auto* r:{&host,&buddy,&stranger,&other})for(const auto& l:r->lines)assert(l.find("player")==std::string::npos||l.find("player in the lobby")!=std::string::npos);
  closesocket(game);closesocket(server);WSACleanup();
@@ -166,6 +272,6 @@ int main(int argc,char** argv){
   for(const auto& p:{page,steamrelay::friends_page_text(named,1,"The host has co-op v\xC3\xA9.",""),steamrelay::friends_page_text(named,0,"",named[0].name),steamrelay::friends_page_text(named,0,"",named[1].name)})
    for(const unsigned char c:p)assert(c=='\n'||(c>=0x20&&c<0x7f));
   assert(steamrelay::friends_page_text(named,0,"",named[1].name).find("Joining Steam friend")!=std::string::npos);}
- std::puts("PASS relay fixture: friends-only lobby with the Join list data, friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines); v0.12.3: Steam's session rule (a message waits for an accept or a reply), the link comes up when the host's accept never takes (the host says hi first), link status every 5 s while a link waits. No Steam or game.");
+ std::puts("PASS relay fixture: friends-only lobby with the Join list data, the friend's netchan header trace after a silence of the host (v0.12.6), the level-change gate (the engine's own packet sequence: stalls without it, none with it; per friend, first join and connectionless packets untouched, opens by itself), friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines); v0.12.3: Steam's session rule (a message waits for an accept or a reply), the link comes up when the host's accept never takes (the host says hi first), link status every 5 s while a link waits. No Steam or game.");
  return 0;
 }

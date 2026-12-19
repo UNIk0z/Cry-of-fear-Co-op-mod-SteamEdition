@@ -549,7 +549,7 @@ constexpr StoryEntry StoryEntries[]={{"Chapter-0-Prologue",0,0},{"Chapter-1-Lost
  {"Chapter-4-Drowned-in-Sorrow",4,0},{"Chapter-5-Leaving-this-for-Good",5,0},{"Chapter-6-Its-not-Over-Yet",6,0},{"Chapter-7-Only-Safe-at-Home",7,0},
  {"Load-Save-Slot-1",-1,1},{"Load-Save-Slot-2",-1,2},{"Load-Save-Slot-3",-1,3},{"Load-Save-Slot-4",-1,4},{"Load-Save-Slot-5",-1,5}};
 struct cvar_t {char* name;char* string;int flags;float value;cvar_t* next;};   // engine cvar_s
-cvar_t collisionCvar{const_cast<char*>("sc_collision"),const_cast<char*>("1"),0,1.f,nullptr};
+cvar_t collisionCvar{const_cast<char*>("sc_collision"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.12.6: off by default (Katz)
 // --- Unlock extras: the Chapter 1 secret room (v0.7, docs/V07_TODO.md 2) -------------------
 // Katz 2026-10-27: a host option "Unlock extras" (Create Server window, beside
 // players, difficulty and collision) opens the Chapter 1 padlock room on
@@ -659,7 +659,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.12.5 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.12.6 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}
