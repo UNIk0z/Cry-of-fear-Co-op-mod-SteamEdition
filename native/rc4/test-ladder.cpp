@@ -16,7 +16,8 @@ int index(Edict* e){for(int i=0;i<32;++i)if(e==&entities[i])return i;return -1;}
 Edict* byindex(int i){return i>=0&&i<32?&entities[i]:nullptr;}
 void* ev(Edict* e){return e->data.data()+0x80;}
 void* pd(Edict* e){auto it=mem.find(e);return it==mem.end()?nullptr:it->second.data();}
-void* alloc(Edict* e,int n){mem[e]=std::vector<unsigned char>(n);return mem[e].data();}
+std::vector<unsigned char> freed;   // the C heap: a freed block of the same size is handed out again (engine mem.c: malloc, free)
+void* alloc(Edict* e,int n){if(static_cast<int>(freed.size())==n){mem[e]=std::move(freed);freed.clear();std::fill(mem[e].begin(),mem[e].end(),static_cast<unsigned char>(0));}else mem[e]=std::vector<unsigned char>(n);return mem[e].data();}
 void free_(Edict* e){mem.erase(e);}
 void print(const char* s){lines.emplace_back(s);}
 void setorigin(Edict*,const float*){}
@@ -27,6 +28,9 @@ Edict* find_(Edict* start,const char* key,const char* value){
 }
 Edict* create(int name){auto e=&entities[nextFree++];*e={};store(e,0,0);store(e,4,500+nextFree);store(ev(e),0,name);return e;}
 void remove_(Edict* e){release(e);store(e,0,1);}
+// The engine's own ED_Free (pr_edict.c 90): the private data goes back to the heap, the serial counts up, and the DLL's
+// pfnFreeEntPrivateData (the adapter's release) is NOT called.
+void engine_free(Edict* e){freed=std::move(mem[e]);mem.erase(e);store(e,0,1);store(e,4,load<int>(e,4)+1);}
 // The game's KeyValue: entvars fields only (origin x, model, targetname) plus a record of every key.
 void kv(Edict* e,KeyValue* data){
  if(!std::strcmp(data->key,"targetname"))store(ev(e),0x1d0,intern(data->value));
@@ -50,6 +54,9 @@ std::uint32_t slot(Edict* m){return load<std::uint32_t>(pd(m),0x114);}
 const char* climbArg="";const char* argv_(int i){return i==1?climbArg:"sc_climbkeys";}
 bool same(const char* a,const char* b){return a&&b?!std::strcmp(a,b):a==b;}
 bool logged(const char* part){for(const auto& l:lines)if(l.find(part)!=std::string::npos)return true;return false;}
+std::string wire;   // what his game is sent
+void begin_(int,int type,const float*,Edict*){wire+=std::to_string(type);}void end_(){wire+=";";}void byte_(int v){wire+=" b"+std::to_string(v);}void short_(int v){wire+=" s"+std::to_string(v);}
+void coord_(float v){wire+=" c"+std::to_string(static_cast<int>(v));}void stuff_(Edict*,const char* s,...){wire+=std::string(s)+";";}
 Edict* lookup(const char* name){Edict* out=nullptr;return ladder_find_override(nullptr,"targetname",name,out)?out:&entities[0];}
 }
 int main(){
@@ -166,6 +173,53 @@ int main(){
   auto d=make(31,"env_global","lofu1","",0xe8,0.f);store(pd(d),EnvGlobalState,intern("sc4.door.c_hamn.149.enabled"));store(pd(d),EnvGlobalMode,3);
   roof_flag_activate();assert(load<int>(pd(r),EnvGlobalMode)==1&&load<int>(pd(d),EnvGlobalMode)==3&&logged("ROOF the roof scene sets Sophie's flag"));
   store(r,0,1);store(d,0,1);release(r);release(d);}
+ // v0.12.7 (Katz 2026-12-20: the host locked in the ladder animation, K moved him and the view stayed): the engine frees an
+ // entity without telling the adapter, so its record stays, and the heap gives the next climb camera the same memory on
+ // another edict. Whichever of the two records comes first, the climb is the live camera's.
+ for(int pass=0;pass<2;++pass){const int first=pass?18:16,second=pass?16:18;player(1);
+  auto last=camera(first,100.f,"models/ladder_climb.mdl");const void* block=pd(last);engine_free(last);
+  auto cam=camera(second,100.f,"models/ladder_climb.mdl");assert(pd(cam)==block);
+  lines.clear();climb(a,1,cam);store(ev(a),0x104,50.f);ladder_frame();
+  assert(slot(a)==reinterpret_cast<std::uint32_t>(pd(&entities[1]))&&climbing(&entities[1])&&logged("LADDER nerdclimb14 climbed by player=1"));
+  store(ev(a),0x104,0.f);store(pd(&entities[1]),0x5ac,0u);ladder_frame();engine_free(cam);freed.clear();allocations.erase(&entities[16]);allocations.erase(&entities[18]);}
+ // v0.12.7: one way off a ladder (ladder_let_go) and the safety net that uses it (ladder_guard_frame).
+ {attachCamMessage=70;cameraZoomMessage=71;engine[41]=reinterpret_cast<void*>(&stuff_);engine[46]=reinterpret_cast<void*>(&begin_);engine[47]=reinterpret_cast<void*>(&end_);engine[48]=reinterpret_cast<void*>(&byte_);engine[50]=reinterpret_cast<void*>(&short_);engine[53]=reinterpret_cast<void*>(&coord_);
+  Edict* p1=&entities[1];Edict* cam=nullptr;auto time=[&](float t){store(globals,0,t);};
+  // What CCoFLadderManager::Use leaves behind: slot, think, camera, both handles, the flags, the zoom of a climb.
+  auto begin=[&](Edict* m,int edict){player(1);store(ev(p1),0x164,100.f);store(ev(p1),8,100.f);cam=camera(edict,100.f,"models/ladder_climb.mdl");climb(m,1,cam);store(ev(m),0x104,50.f);
+   for(std::size_t at:{PlayerAttachedCamera,PlayerClientAttachedCamera}){store(pd(p1),at,cam);store(pd(p1),at+4,serial(cam));}
+   store(ev(p1),0x1a8,0x8u|LadderGodmode|LadderNotarget|LadderFrozen);lines.clear();wire.clear();ladder_frame();ladder_input_frame(p1,0);};
+  auto off=[&](Edict* m){return slot(m)==0&&load<float>(ev(m),0x104)==0.f&&!load<std::uint32_t>(pd(p1),PlayerScene)&&!load<std::uint32_t>(pd(p1),PlayerAttachedCamera)&&!load<std::uint32_t>(pd(p1),PlayerClientAttachedCamera)&&load<unsigned>(ev(p1),0x1a8)==0x8u&&(load<unsigned>(ev(cam),0x1a8)&FlKillMe)&&!climbing(p1)&&!climbCameras.count(p1)&&ladderRelease.empty();};
+  const std::string detached="70 s0 b0;finishladder\n;71 c50 b0 b0;";
+  time(10.f);begin(a,16);assert(climbing(p1)&&!off(a));assert(ladder_let_go(p1,"test",true)&&off(a)&&wire==detached&&load<float>(ev(p1),0x274)==90.f&&logged("LADDER player=1 let go of the ladder (test)\n"));
+  assert(!ladder_let_go(p1,"test",true)&&lookup("nerdclimb14")==&entities[0]);remove_(cam);          // once; the ladder is free
+  // A copy's climber too, and nobody else's climb is touched.
+  begin(copy,16);assert(ladder_let_go(p1,"test",true)&&off(copy));remove_(cam);
+  // A climb with a step every few seconds, and one who waits with no key down: left alone.
+  begin(a,16);for(int k=0;k<200;++k){time(20.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1)&&wire.empty());
+  store(ev(cam),0x184,8);for(int k=0;k<200;++k){time(40.f+0.1f*k);if(k%40==0)store(ev(cam),16,static_cast<float>(k));ladder_guard_frame(p1);}assert(climbing(p1));
+  // W down and nothing moves for 6 s of game time. A gap with no word from his game does not count.
+  time(60.f);ladder_guard_frame(p1);time(70.f);ladder_guard_frame(p1);assert(climbing(p1));
+  for(int k=0;k<59;++k){time(70.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1));for(int k=59;k<63;++k){time(70.f+0.1f*k);ladder_guard_frame(p1);}
+  assert(off(a)&&wire==detached&&logged("(no step for 6 s with a key down)"));remove_(cam);
+  // The climb nobody steps (its slot lost, or its think stopped): let go after half a second. Katz's lock of 2026-12-20.
+  begin(a,16);store(pd(a),0x114,0u);time(80.f);ladder_guard_frame(p1);time(80.4f);ladder_guard_frame(p1);assert(load<std::uint32_t>(pd(p1),PlayerScene));time(80.6f);ladder_guard_frame(p1);
+  assert(off(a)&&wire==detached&&logged("(no ladder steps his climb)"));remove_(cam);
+  begin(a,16);store(ev(a),0x104,0.f);time(81.f);ladder_guard_frame(p1);time(81.4f);ladder_guard_frame(p1);time(81.7f);ladder_guard_frame(p1);assert(off(a));remove_(cam);
+  // A climb camera the position test does not take for this ladder's (2000 units up): climbing() says no, the net still frees him.
+  begin(a,16);store(ev(cam),16,2000.f);ladder_frame();assert(!climbing(p1)&&load<unsigned>(ev(p1),0x1a8)&LadderFrozen);time(82.f);ladder_guard_frame(p1);time(82.4f);ladder_guard_frame(p1);time(82.8f);ladder_guard_frame(p1);assert(off(a));remove_(cam);
+  // Moved by something else (a teleport), and down.
+  begin(a,16);time(83.f);ladder_guard_frame(p1);store(ev(p1),8,160.f);ladder_guard_frame(p1);assert(climbing(p1));store(ev(p1),8,400.f);ladder_guard_frame(p1);assert(off(a)&&logged("(he was moved away from it)"));remove_(cam);
+  begin(a,16);time(84.f);ladder_guard_frame(p1);store(ev(p1),0x174,2);ladder_guard_frame(p1);assert(off(a)&&logged("(he is down)"));remove_(cam);
+  // While a scene's camera has him: off the ladder at once, the freeze when the scene is over, no word to his view.
+  {begin(a,16);auto scene=make(17,"trigger_camera","","",0x100,0.f);view_seen(scene,p1);assert(ladder_let_go(p1,"test",true)&&slot(a)==0&&wire.empty()&&load<unsigned>(ev(p1),0x1a8)==(0x8u|LadderNotarget|LadderFrozen)&&ladderRelease.size()==1);
+   ladder_frame();assert(load<unsigned>(ev(p1),0x1a8)&LadderFrozen);clientViews.erase(p1);ladder_frame();assert(load<unsigned>(ev(p1),0x1a8)==0x8u&&ladderRelease.empty());remove_(scene);remove_(cam);}
+  // A keypad's camera is the attached one: the view is his keypad's, not touched.
+  {player(1);auto pad=make(17,"cof_keypad_new","","",0x100,0.f);store(pd(p1),PlayerAttachedCamera,pad);store(pd(p1),PlayerAttachedCamera+4,serial(pad));wire.clear();ladder_view_free(p1);assert(wire.empty());remove_(pad);ladder_view_free(p1);assert(wire=="70 s0 b0;finishladder\n;");}
+  // A scene camera that begins during a climb does not keep the climb's freeze as the player's own.
+  begin(a,16);camera_frame(p1);assert(camera_baseline(p1)==0u);assert(ladder_let_go(p1,"test",true));remove_(cam);store(ev(p1),0x1a8,LadderFrozen);camera_frame(p1);assert(camera_baseline(p1)==LadderFrozen);store(ev(p1),0x1a8,0u);
+  // A climber who leaves: nothing is sent to his game.
+  begin(a,16);ladder_left(p1);assert(slot(a)==0&&wire.empty()&&(load<unsigned>(ev(cam),0x1a8)&FlKillMe));remove_(cam);player(1);}
  // Map change clears everything; unscoped maps never set up ladders.
  ladder_map_reset();assert(ladders.empty()&&ladderKeys.empty());store(globals,0x0c,2);player(1);ladder_activate();assert(ladders.empty());
  std::puts("PASS ladder fixtures: every player climbs at once (a copy of a busy manager with its recorded keys), the lookup after a copy never reaches the busy original, a climb is no cutscene wait, neighbours with stale slots stay free, ended climbs and departed climbers release their slot, a scene ending a climb gives the player back and removes the camera, each climb starts clean, no climber beyond the player slots, no copy of the frozen climber's keys and a key held from before the grab only in the climb's own direction (v0.12.6), a queued drop per manager (v0.10.8), the roof scene's stater flag set on, not toggled (v0.12.6), map reset and unscoped maps untouched");

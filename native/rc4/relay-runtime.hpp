@@ -88,7 +88,7 @@ class NetUtils004 {public:
 #undef SC_PAD
 }  // namespace steamabi
 
-constexpr const char* CoopVersion="v0.12.6";
+constexpr const char* CoopVersion="v0.12.7";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -143,8 +143,8 @@ public:
  std::string name(std::uint64_t id) override {const char* n=friends_->GetFriendPersonaName(id);return n?std::string(n).substr(0,32):std::string{};}
  std::vector<steamrelay::FriendGame> friends_in_game() override {
   std::vector<steamrelay::FriendGame> out;const int n=friends_->GetFriendCount(FriendFlagImmediate);
-  for(int i=0;i<n&&i<500;++i){const auto id=friends_->GetFriendByIndex(i,FriendFlagImmediate).value;steamabi::FriendGameInfo info{};
-   if(id&&friends_->GetFriendGamePlayed(id,&info)&&(info.game&0xffffffull)==CofAppId&&info.lobby)out.push_back({id,info.lobby,info.ip,info.port});}
+  for(int i=0;i<n;++i){const auto id=friends_->GetFriendByIndex(i,FriendFlagImmediate).value;steamabi::FriendGameInfo info{};
+   if(id&&friends_->GetFriendGamePlayed(id,&info)&&(info.game&0xffffffull)==CofAppId)out.push_back({id,info.lobby,info.ip,info.port});}
   return out;
  }
  std::uint64_t create_lobby(int maxMembers) override {return mm_->CreateLobby(LobbyFriendsOnly,maxMembers);}
@@ -214,7 +214,7 @@ private:
 // deleted: at the end of the process its destructor would call a Steam that is already shut down (and DllMain parks
 // the thread first, steamrelay::Worker).
 struct RelayRuntime {
- std::mutex lock;SteamClientRelay steam;steamrelay::Relay* core=nullptr;steamrelay::Worker worker;bool tried=false,ready=false,connectSent=false,shownProblem=false;std::string why;
+ std::mutex lock;SteamClientRelay steam;steamrelay::Relay* core=nullptr;steamrelay::Worker worker;bool closed=false,ready=false,connectSent=false,shownProblem=false;std::string why;
  float nextInfo=0;steamrelay::JoinState lastState=steamrelay::JoinState::Off;
  std::map<unsigned short,std::uint64_t> ports;   // copied each frame from the core while hosting (relay_peer_for_port)
 };
@@ -246,7 +246,9 @@ void relay_run_frame(){
 }
 // Made on first use (hosting with sc_friends, the Join list, a join). False without Steam: the relay stays off.
 bool relay_ready(){
- auto& r=relayRuntime;if(r.tried)return r.ready;r.tried=true;
+ // A try that fails is made again at the next use (the next map of a host, the next click on Join): one at a moment
+ // when Steam was not logged on kept the relay off, and the host off every Join list, until the game was restarted.
+ auto& r=relayRuntime;if(r.ready||r.closed)return r.ready;
  WSADATA w{};if(WSAStartup(MAKEWORD(2,2),&w)!=0){r.why="Windows sockets unavailable";log("[STORYCOOP_RC4] RELAY off: Windows sockets unavailable\n");return false;}
  if(!r.steam.bind(r.why)){log(("[STORYCOOP_RC4] RELAY off: "+r.why+"\n").c_str());return false;}
  r.core=new steamrelay::Relay(r.steam);timeBeginPeriod(1);
@@ -462,7 +464,7 @@ void relay_connect_hook(){
 void relay_quit_park(){
  if(relayRuntime.ready&&relayRuntime.core){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_host();relayRuntime.core->stop_join();relayRuntime.core->listing(false,CoopVersion);}
  if(relayRuntime.worker.running()){relayRuntime.worker.park(1500);log("[STORYCOOP_RC4] RELAY stopped before the game closes Steam\n");}
- relayRuntime.ready=false;
+ relayRuntime.ready=false;relayRuntime.closed=true;
 }
 void __cdecl relay_quit_command(){relay_quit_park();if(quitHooks[0].original)quitHooks[0].original();}
 void __cdecl relay_exit_command(){relay_quit_park();if(quitHooks[1].original)quitHooks[1].original();}

@@ -43,6 +43,7 @@ char* info_buffer(Edict* e){return reinterpret_cast<char*>(e);}
 char* info_value(char* buffer,char* key){static std::string out;out=std::strcmp(key,"name")?"":index(reinterpret_cast<Edict*>(buffer))==1?"Katz":"Bob";return const_cast<char*>(out.c_str());}
 void begin_(int dest,int type,const float*,Edict* e){building={};building.dest=dest;building.type=type;building.to=e;}
 void byte_(int v){building.bytes.push_back(v);}
+void coord_(float){}void setorigin_(Edict*,const float*){}
 void string_(const char* s){building.texts.emplace_back(s?s:"");}
 void end_(){sent.push_back(building);building={};}
 // World: floor z=0 (a standing origin is at z>=36), a wall at x>1000, a pillar at x 480..520, y -20..20.
@@ -170,6 +171,27 @@ int main(int argc,char** argv_){
  store(p2,0,0);now(83.f);loadWait.armed=true;lines.clear();assert(qol_client_command(p1,"sc_unstuck")&&logged("Wait until everyone has loaded."));loadWait.armed=false;
  store(&entities[5],0,0);store(&entities[5],4,9);view_seen(&entities[5],p1);lines.clear();assert(qol_client_command(p1,"sc_unstuck")&&logged("Unstuck is off during a scene."));
  clientViews.erase(p1);store(&entities[5],0,1);
+ // v0.12.7 (Katz 2026-12-20): K on a ladder, the host and a joiner: off the ladder in every respect, then beside the partner.
+ {auto manager=&entities[10],cam=&entities[11];engine[50]=reinterpret_cast<void*>(&byte_);engine[53]=reinterpret_cast<void*>(&coord_);engine[28]=reinterpret_cast<void*>(&setorigin_);attachCamMessage=90;cameraZoomMessage=91;
+  auto up=[&](int i,Edict* e,const char* type,float x,int bytes){*e={};store(e,0,0);store(e,4,300+i);store(ev(e),0,intern(type));store(ev(e),8,x);store(ev(e),0xb8,intern("models/ladder_climb.mdl"));allocate(e,bytes);};
+  auto climb=[&](Edict* who,Edict* other,bool lost){
+   up(10,manager,"cof_ladder_manager",-600.f,0x1b4);up(11,cam,"camera_model",-600.f,0x200);ladders.clear();Ladder l;l.seat.e=manager;l.seat.serial=serial(manager);l.seat.name="nerdclimb3";ladders.push_back(l);
+   store(ev(other),8,200.f);store(ev(other),12,0.f);store(ev(other),16,36.f);store(ev(who),8,-600.f);store(ev(who),12,0.f);store(ev(who),16,36.f);
+   store(pd(who),PlayerScene,reinterpret_cast<std::uint32_t>(pd(cam)));for(std::size_t at:{PlayerAttachedCamera,PlayerClientAttachedCamera}){store(pd(who),at,cam);store(pd(who),at+4,serial(cam));}
+   store(ev(who),0x1a8,LadderGodmode|LadderNotarget|LadderFrozen);if(!lost){store(pd(manager),LadderSlot,reinterpret_cast<std::uint32_t>(pd(who)));store(ev(manager),0x104,50.f);}
+   ladder_frame();assert(climbing(who));lines.clear();sent.clear();stuffed.clear();teleports=0;};
+  auto off=[&](Edict* who){return !load<std::uint32_t>(pd(who),PlayerScene)&&!load<std::uint32_t>(pd(who),PlayerAttachedCamera)&&!load<std::uint32_t>(pd(manager),LadderSlot)&&load<float>(ev(manager),0x104)==0.f&&!(load<unsigned>(ev(who),0x1a8)&(LadderGodmode|LadderNotarget|LadderFrozen))&&(load<unsigned>(ev(cam),0x1a8)&FlKillMe)&&last_to(90,who)&&last_to(90,who)->bytes==std::vector<int>({0,0})&&stuffed[index(who)].find("finishladder")!=std::string::npos;};
+  float t=83.f;argv={"sc_unstuck"};
+  for(bool lost:{false,true})for(Edict* who:{p1,p2}){Edict* other=who==p1?p2:p1;now(t+=20.f);climb(who,other,lost);
+   assert(qol_client_command(who,"sc_unstuck")&&off(who)&&teleports==1&&logged("Moved beside your partner.")&&std::fabs(load<float>(ev(who),8)-200.f)<250.f);
+   // Again on the ladder within the 10 s: off it all the same, where he got on; no move.
+   now(t+=2.f);climb(who,other,lost);assert(qol_client_command(who,"sc_unstuck")&&off(who)&&teleports==0&&logged("You let go of the ladder.")&&load<float>(ev(who),8)==-600.f);
+   lines.clear();assert(qol_client_command(who,"sc_unstuck")&&logged("Unstuck again in"));}
+  // Nobody to go to: off the ladder, where he got on.
+  now(t+=20.f);climb(p1,p2,false);store(p2,0,1);assert(qol_client_command(p1,"sc_unstuck")&&off(p1)&&teleports==0&&logged("You let go of the ladder."));store(p2,0,0);
+  // Typed "stuck" does the same.
+  now(t+=20.f);climb(p2,p1,false);argv={"say","stuck"};stuck_command(p2,"say");assert(off(p2)&&teleports==1&&logged("Moved next to your partner."));
+  ladders.clear();allocations.erase(manager);allocations.erase(cam);store(manager,0,1);store(cam,0,1);attachCamMessage=cameraZoomMessage=0;qol_map_changed();}
  // The key prompt: once, 8 s after the player is ready, from the installed hints file.
  sent.clear();now(100.f);unstuck_hint_frame(p1);assert(sent.empty());now(108.5f);unstuck_hint_frame(p1);
  {const Sent* h=last_to(80,p1);assert(h&&h->texts==std::vector<std::string>({"storycoop_unstuck","txtfiles/storycoop_hints.txt"}));}

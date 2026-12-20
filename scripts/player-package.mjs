@@ -131,7 +131,7 @@ export function readMe(version){
   '',
   'CO-OP KEYS',
   '  K  Unstuck: out of a wall or prop, or next to your partner (alone: a free',
-  '     spot nearby). Once every 10 seconds, not in cutscenes or on ladders.',
+  '     spot nearby). Once every 10 seconds, not in cutscenes.',
   '     Typing "stuck" in the chat (Y) still works too.',
   '  ]  Picture mode: HUD on/off, for screenshots (H before v0.10.8).',
   '  T  Spray your logo (pick the picture with Spray in "Cry of Fear Co-op.exe").',

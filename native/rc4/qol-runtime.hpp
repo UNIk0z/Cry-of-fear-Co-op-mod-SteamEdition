@@ -116,7 +116,12 @@ void objective_late_frame(Edict* e){
 // "sc_unstuck", bound to K by storycoop_comfort.cfg: a player inside a wall or a prop goes to the nearest
 // spot where he fits (v0.8 item 6's clear-spot test, rings out from where he stands); a player who is
 // not inside anything goes beside the nearest partner (Katz: this replaces a regroup vote); alone, to a
-// clear spot nearby. Once per 10 s, never while down, in a scene, on a ladder or during the load wait.
+// clear spot nearby. Once per 10 s, never while down, in a scene or during the load wait.
+// v0.12.7 (Katz 2026-12-20: "if the player pressed k then he would also get unstuck from the ladder, currently ... all it
+// does is move me to the player but the view and the player still gets locked unto the ladder"): K was refused on a ladder,
+// and for a climb the server had lost it moved the body only. K now takes him off the ladder first, whatever state the
+// climb is in (ladder-runtime.hpp ladder_let_go: freeze, climb camera, view, zoom, the ladder itself), also while the 10 s
+// run, then moves him beside his partner as before; with no partner to go to he stands where he got on.
 constexpr float UnstuckCooldown=10.f;
 std::unordered_map<Edict*,std::pair<int,float>> unstuckUsed;
 bool hull_stuck(Edict* e,const std::array<float,3>& at){
@@ -140,8 +145,10 @@ bool unstuck_command(Edict* e,const char* command){
  auto say=[&](const char* text){eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,1,text);};
  const int index=eng<int(__cdecl*)(Edict*)>(71)(e);const float now=load<float>(globals,0);
  auto& used=unstuckUsed[e];if(used.first!=serial(e)||used.second>now)used={serial(e),-100.f};
+ const bool free=view_alive(e)&&!in_scene(e),ladder=free&&ladder_let_go(e,"K",true);if(free&&!ladder)ladder_view_free(e);
+ if(ladder&&now-used.second<UnstuckCooldown){say("You let go of the ladder.");return true;}
  if(now-used.second<UnstuckCooldown){char text[64]{};std::snprintf(text,sizeof(text),"Unstuck again in %d s.",static_cast<int>(std::ceil(UnstuckCooldown-(now-used.second))));say(text);return true;}
- auto v=vars(e);const char* refused=!view_alive(e)?"Unstuck is off while you are down.":in_scene(e)?"Unstuck is off during a scene.":climbing(e)||load<int>(v,0x108)==5?"Unstuck is off on a ladder.":loadWait.armed?"Wait until everyone has loaded.":nullptr;
+ auto v=vars(e);const char* refused=!view_alive(e)?"Unstuck is off while you are down.":in_scene(e)?"Unstuck is off during a scene.":loadWait.armed?"Wait until everyone has loaded.":nullptr;
  if(refused){say(refused);char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] UNSTUCK player=%d refused: %s\n",index,refused);log(line);return true;}
  const std::array<float,3> at{load<float>(v,8),load<float>(v,12),load<float>(v,16)};const float yaw=load<float>(v,0x54);
  std::array<float,3> to{};const char* how=nullptr;const bool inside=hull_stuck(e,at);
@@ -149,9 +156,10 @@ bool unstuck_command(Edict* e,const char* command){
  else{
   Edict* partner=rescue_partner(e);   // v0.10.9: never beside one in a scene's staging room, on a ladder or in a spawn room
   if(partner){if(move_beside(e,partner))how="beside your partner";}
-  else if(unstuck_spot(at,e,false,to)&&teleport_to(e,to,yaw))how="to a clear spot nearby";
+  else if(!ladder&&unstuck_spot(at,e,false,to)&&teleport_to(e,to,yaw))how="to a clear spot nearby";
  }
  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] UNSTUCK player=%d at %.0f %.0f %.0f%s: %s\n",index,at[0],at[1],at[2],inside?" (inside something)":"",how?how:"no free spot found");log(line);
+ if(!how&&ladder){used.second=now;say("You let go of the ladder.");return true;}
  if(!how){say("No free spot found.\nTry again from another place.");return true;}
  used.second=now;say((std::string("Moved ")+how+".").c_str());objective_remind(e,"used unstuck");return true;
 }

@@ -62,6 +62,7 @@ struct RelaySteam {
 
 constexpr int MaxGamePacket=8192,MaxPacketsPerSecond=3000;
 constexpr std::uint64_t KeepaliveMs=1000,PeerTimeoutMs=30000,MemberPollMs=500,ScanMs=3000,QuickScanMs=500,HelloMs=1000,StatusMs=5000;
+constexpr std::uint64_t LobbyRetryMs=15000,LobbyLostMs=10000;   // the host's lobby: opened again (host_step)
 constexpr int StatusLines=6;   // link-status lines per link attempt (v0.12.3)
 constexpr std::uint64_t TraceGapMs=700,TraceMs=4000;constexpr int TraceLines=120,TraceRecent=6;   // the friend's packet-header trace (v0.12.6)
 constexpr std::uint64_t GateLoadMs=45000,GateAwaitMs=10000,GateMs=3000;   // the level-change gate (v0.12.6 second build)
@@ -125,9 +126,7 @@ public:
  void start_host(unsigned short gamePort,int maxPlayers,const std::string& version){
   // v0.12.1: a server restarted with another player count gets a new lobby (Steam keeps a lobby's member limit).
   stop_join();listing_=false;if(hosting_&&gamePort_==gamePort&&maxPlayers_==maxPlayers)return;stop_host();
-  hosting_=true;gamePort_=gamePort;maxPlayers_=maxPlayers;version_=version;lobbyCall_=steam_.create_lobby(maxPlayers);lobby_=0;
-  say(lobbyCall_?"RELAY hosting: opening a friends-only Steam lobby":"RELAY hosting refused: Steam would not open a lobby");
-  if(!lobbyCall_)hosting_=false;
+  hosting_=true;gamePort_=gamePort;maxPlayers_=maxPlayers;version_=version;lobbyTries_=0;open_lobby();
  }
  // The "bye" is not followed by CloseSessionWithUser: that frees the session at once, unsent messages with it, and
  // the friend would wait 30 s for "The host stopped answering". Unused sessions time out by themselves.
@@ -167,7 +166,7 @@ public:
  unsigned short local_port() const {return localPort_;}
  std::uint64_t joined_host() const {return host_;}
  // ---- the friends' Join list ----
- void listing(bool on,const std::string& version){if(on&&!listing_){nextScan_=0;quickScans_=4;}listing_=on;version_=version;}
+ void listing(bool on,const std::string& version){if(on&&!listing_){nextScan_=0;quickScans_=4;listed_.clear();}listing_=on;version_=version;}
  const std::vector<HostRow>& rows() const {return rows_;}
  // v0.12.1 (Katz: "the server browser should join with steam"): the lobby of the Steam friend whose game Steam shows at
  // this address (the one the server browser and Steam's Join Game connect to), 0 if none. A lobby whose data says it is
@@ -203,12 +202,12 @@ private:
  // always pass and end the gate (a new connection starts from zero). The gate opens by itself 3 s after the first
  // packet (10 s without one) and after 45 s of loading (the server drops a player it has not heard for 60 s).
  struct Gate {bool await=false;std::uint32_t first=0;std::uint64_t until=0;int dropped=0;};
- struct Peer {SOCKET sock=INVALID_SOCKET;std::uint64_t heard=0,pinged=0;Flood flood;Gate gate;};
+ struct Peer {SOCKET sock=INVALID_SOCKET;std::uint64_t heard=0,pinged=0,lobby=0;Flood flood;Gate gate;};   // lobby: the one he linked in
  std::atomic<bool> loading_{false};bool wasLoading_=false;std::uint64_t loadSince_=0;
  RelaySteam& steam_;std::uint64_t now_=0;std::vector<Message> messages_;
  std::string version_;
  // host
- bool hosting_=false;unsigned short gamePort_=27015;int maxPlayers_=4;std::uint64_t lobbyCall_=0,lobby_=0,nextMembers_=0;
+ bool hosting_=false;unsigned short gamePort_=27015;int maxPlayers_=4;std::uint64_t lobbyCall_=0,lobby_=0,nextMembers_=0,nextLobby_=0,lobbyHeld_=0;int lobbyTries_=0;
  std::map<std::uint64_t,Peer> peers_;std::set<std::uint64_t> members_,refusedLogged_;std::map<std::string,std::string> wanted_,info_;
  // v0.12.3: friends in the lobby who are not linked yet: the host says "hi" to them every second and logs what Steam
  // knows of the link every 5 s (a few lines each).
@@ -217,7 +216,7 @@ private:
  bool heardHi_=false;JoinState state_=JoinState::Off;std::uint64_t joinLobby_=0,joinCall_=0,host_=0,hostHeard_=0,nextHello_=0,nextPing_=0,nextStatus_=0;int statusLines_=0;
  SOCKET local_=INVALID_SOCKET;unsigned short localPort_=0;sockaddr_in gameAddr_{};Flood hostFlood_;std::string why_;
  // list
- bool listing_=false;std::uint64_t nextScan_=0;std::vector<HostRow> rows_;
+ bool listing_=false;std::uint64_t nextScan_=0;std::vector<HostRow> rows_;std::string listed_;
  char buffer_[MaxGamePacket+1]{};
 
  // v0.12.6 second build (the friend's console: "Lost/dropped fragment would cause stall, retrying connection" at 4 of 5
@@ -287,7 +286,7 @@ private:
     Peer p;p.sock=udp_local(0);if(p.sock==INVALID_SOCKET){say("RELAY could not open a local port for a friend");return;}
     sockaddr_in server{};server.sin_family=AF_INET;server.sin_addr.s_addr=htonl(INADDR_LOOPBACK);server.sin_port=htons(gamePort_);
     if(connect(p.sock,reinterpret_cast<sockaddr*>(&server),sizeof(server))!=0){closesocket(p.sock);say("RELAY could not reach this game's server port");return;}
-    p.heard=now_;it=peers_.emplace(m.from,p).first;pending_.erase(m.from);send_control(m.from,"ok");say("RELAY a friend linked through Steam ("+std::to_string(peers_.size())+" linked)");return;
+    p.heard=now_;p.lobby=lobby_;it=peers_.emplace(m.from,p).first;pending_.erase(m.from);send_control(m.from,"ok");say("RELAY a friend linked through Steam ("+std::to_string(peers_.size())+" linked)");return;
    }
    it->second.heard=now_;if(word=="hello")send_control(m.from,"ok");
    else if(word=="bye"){drop_peer(m.from,"left");}
@@ -316,16 +315,36 @@ private:
  }
  void drop_peer(std::uint64_t id,const char* why){auto it=peers_.find(id);if(it==peers_.end())return;closesocket(it->second.sock);peers_.erase(it);steam_.close(id);say(std::string("RELAY a friend ")+why+" ("+std::to_string(peers_.size())+" linked)");}
 
+ // After v0.12.6 (a player 2026-12-19: "cant see his steam friend in the join window"): a host whose lobby Steam did not
+ // open, or whose lobby was gone after his Steam connection dropped, was on nobody's Join list until he hosted again
+ // (a lobby that failed to open: until the next map), and nothing said so. A lobby that does not open is asked for again every 15 s
+ // (the first 3 tries are logged). One the host himself has been missing from for 10 s is replaced by a new one; until
+ // then nobody is dropped for not being on its member list, and the friends linked in the old one stay linked (they
+ // leave with their "bye", or after 30 s of silence).
+ void open_lobby(){
+  lobbyCall_=steam_.create_lobby(maxPlayers_);lobby_=0;lobbyHeld_=0;nextLobby_=now_+LobbyRetryMs;if(++lobbyTries_>3)return;
+  say(lobbyCall_?"RELAY hosting: opening a friends-only Steam lobby":"RELAY hosting refused: Steam would not open a lobby; trying again in 15 s");
+ }
  void host_step(){
+  if(!lobby_&&!lobbyCall_&&now_>=nextLobby_)open_lobby();
   if(!lobby_&&lobbyCall_){std::uint64_t lobby=0;const int r=steam_.created(lobbyCall_,lobby);
-   if(r<0||(r>0&&!lobby)){lobbyCall_=0;hosting_=false;say("RELAY hosting failed: Steam did not open the lobby");return;}
-   if(r>0){lobby_=lobby;lobbyCall_=0;info_.clear();say("RELAY lobby open; Steam friends can join from the Join list");}}
-  if(!lobby_)return;
+   if(r<0||(r>0&&!lobby)){lobbyCall_=0;nextLobby_=now_+LobbyRetryMs;if(lobbyTries_<=3)say("RELAY hosting failed: Steam did not open the lobby; trying again in 15 s");}
+   else if(r>0){lobby_=lobby;lobbyCall_=0;lobbyTries_=0;info_.clear();say("RELAY lobby open; Steam friends can join from the Join list");}}
+  if(lobby_)lobby_step();
+  peers_step();
+ }
+ void lobby_step(){
   if(wanted_!=info_){for(const auto& [k,v]:wanted_)if(!info_.count(k)||info_[k]!=v)steam_.set_lobby(lobby_,k.c_str(),v.c_str());info_=wanted_;}
-  if(now_>=nextMembers_){nextMembers_=now_+MemberPollMs;members_.clear();
-   for(auto id:steam_.lobby_members(lobby_)){if(id==steam_.me())continue;members_.insert(id);if(steam_.is_friend(id)){steam_.accept(id);if(!peers_.count(id)&&!pending_.count(id)){pending_[id];say("RELAY a friend entered the lobby; linking through Steam");}}}
-   for(auto it=peers_.begin();it!=peers_.end();){const auto id=it->first;++it;if(!members_.count(id))drop_peer(id,"left the lobby");}
+  if(now_>=nextMembers_){nextMembers_=now_+MemberPollMs;const auto inside=steam_.lobby_members(lobby_);
+   if(std::find(inside.begin(),inside.end(),steam_.me())!=inside.end())lobbyHeld_=now_;
+   else if(lobbyHeld_){if(now_-lobbyHeld_<LobbyLostMs)return;
+    say("RELAY the Steam lobby was lost (Steam reconnected?); opening a new one");steam_.leave_lobby(lobby_);members_.clear();pending_.clear();open_lobby();return;}
+   members_.clear();
+   for(auto id:inside){if(id==steam_.me())continue;members_.insert(id);if(steam_.is_friend(id)){steam_.accept(id);if(!peers_.count(id)&&!pending_.count(id)){pending_[id];say("RELAY a friend entered the lobby; linking through Steam");}}}
+   for(auto it=peers_.begin();it!=peers_.end();){const auto id=it->first;const bool here=it->second.lobby==lobby_;++it;if(here&&!members_.count(id))drop_peer(id,"left the lobby");}
    for(auto it=pending_.begin();it!=pending_.end();)if(!members_.count(it->first))it=pending_.erase(it);else ++it;}
+ }
+ void peers_step(){
   // v0.12.3 (Katz: "it just says trying to connect through relay and never does"): the host does not only wait for the
   // friend's hello. Sending to him accepts his Steam session (SendMessageToUser accepts a pending session request) and
   // opens one from this side, so the link starts from both ends; he answers "hi" with his hello at once.
@@ -359,12 +378,17 @@ private:
  // few scans come 0.5 s apart instead of 3 s, so the list fills at once. A lobby that is not ours never gets an "sc".
  int quickScans_=0;
  void scan(){
-  std::vector<HostRow> rows;bool missing=false;
-  for(const auto& f:steam_.friends_in_game()){if(!f.lobby)continue;steam_.request_lobby(f.lobby);const auto sc=steam_.lobby_data(f.lobby,"sc");missing=missing||sc.empty();if(sc!="1")continue;
+  std::vector<HostRow> rows;bool missing=false;int playing=0,lobbies=0;
+  for(const auto& f:steam_.friends_in_game()){++playing;if(!f.lobby)continue;++lobbies;steam_.request_lobby(f.lobby);const auto sc=steam_.lobby_data(f.lobby,"sc");missing=missing||sc.empty();if(sc!="1")continue;
    HostRow r;r.lobby=f.lobby;r.host=f.id;r.name=friends_name(steam_.name(f.id));r.map=friends_ascii(steam_.lobby_data(f.lobby,"map"));r.version=steam_.lobby_data(f.lobby,"version");
    r.players=std::atoi(steam_.lobby_data(f.lobby,"players").c_str());r.maxPlayers=std::atoi(steam_.lobby_data(f.lobby,"max").c_str());
    r.full=r.maxPlayers>0&&r.players>=r.maxPlayers;r.sameVersion=r.version==version_;r.version=friends_ascii(r.version);rows.push_back(r);}
-  rows_=rows;if(missing&&quickScans_>0){--quickScans_;nextScan_=now_+QuickScanMs;}
+  rows_=rows;
+  // Why a friend is not listed: Steam does not show him in the game at all (offline, invisible or private), he has no
+  // Steam lobby (not hosting, or hosting without Steam friends), or the lobby is not a co-op game's.
+  const std::string now="RELAY Join list: "+std::to_string(playing)+" Steam friend(s) in Cry of Fear, "+std::to_string(lobbies)+" with a Steam lobby, "+std::to_string(rows.size())+" hosting co-op";
+  if(now!=listed_&&!(missing&&quickScans_>0)){listed_=now;say(now);}   // not while the lobbies' data is still coming
+  if(missing&&quickScans_>0){--quickScans_;nextScan_=now_+QuickScanMs;}
  }
 };
 

@@ -202,8 +202,10 @@ bool find_landing(const std::array<float,3>& anchor,Edict* skip,std::array<float
 }
 // Native cof_teleport (100A7990) puts the player origin at target+mins.z+1,
 // i.e. 37 units above the target, zeroes velocity and copies the angles.
+// v0.12.7: a climber is taken off his ladder first (his freeze and view stayed on it, and the climb's end pulled him back).
 bool teleport_to(Edict* e,const std::array<float,3>& at,float yaw){
  if(!engine[23]||!engine[67]||!engine[22]||!original[1]||!original[6])return false;
+ ladder_let_go(e,"moved",true);
  Edict* marker=eng<Edict*(__cdecl*)(int)>(23)(eng<int(__cdecl*)(const char*)>(67)("info_teleport_destination"));if(!live(marker))return false;
  char origin[96]{},angles[48]{};std::snprintf(origin,sizeof(origin),"%.2f %.2f %.2f",at[0],at[1],at[2]-37.0f);std::snprintf(angles,sizeof(angles),"0 %.2f 0",yaw);
  bool okay=true;

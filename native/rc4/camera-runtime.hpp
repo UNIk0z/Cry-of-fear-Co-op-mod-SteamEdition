@@ -88,7 +88,11 @@ bool client_in_game(Edict* e,float settle){
  auto c=commandsSeen.find(e);if(!globals||c==commandsSeen.end()||c->second.first!=serial(e))return false;const float now=load<float>(globals,0);
  if(now<c->second.second){c->second.second=now;return false;}return now-c->second.second>=settle;
 }
-unsigned camera_baseline(Edict* e){auto it=cameraControls.find(e);return it!=cameraControls.end()&&it->second.first==serial(e)?it->second.second:load<unsigned>(vars(e),0x1a8)&0x1080u;}
+// v0.12.7: a climb's freeze and notarget are the ladder's, not the player's own. Kept as his own when a scene camera began
+// during the climb, they came back with the scene's end although the climb had ended under it: frozen for good.
+Edict* ladder_camera_of(Edict* e);   // ladder-runtime.hpp
+unsigned camera_own_controls(Edict* e){return ladder_camera_of(e)?0u:load<unsigned>(vars(e),0x1a8)&0x1080u;}
+unsigned camera_baseline(Edict* e){auto it=cameraControls.find(e);return it!=cameraControls.end()&&it->second.first==serial(e)?it->second.second:camera_own_controls(e);}
 void camera_restore_view(Edict* client,Edict* target,void* p){
  // Public engine calls mirror native UTIL_SetView and the ViewEntity HUD
  // update. Down players may not reach that native HUD update until revival.
@@ -130,7 +134,7 @@ void camera_frame(Edict* client){
    CameraLease lease;lease.playerSerial=serial(client);lease.owner=camera_ref(current);lease.view=nativeViews.at(client);
    lease.previous=previousViews.count(client)?previousViews.at(client):camera_ref(client);lease.controls=camera_baseline(client);
    it=cameraLeases.emplace(client,lease).first;
-  }else{cinematic_release(client,p);cameraControls[client]={serial(client),load<unsigned>(vars(client),0x1a8)&0x1080u};return;}
+  }else{cinematic_release(client,p);cameraControls[client]={serial(client),camera_own_controls(client)};return;}
  }
  if(it->second.playerSerial!=serial(client)){camera_forget(client);return;}
  cinematic_hold(client,p);

@@ -67,13 +67,13 @@ test('level change: the host\'s relay leaves out a friend\'s packets from before
 test('v0.12.6 package: the delivered v0.12.5 third build is the parent, its own README and start page, version and menu credit',()=>{
  assert.equal(V0125C_PARENT,'1b0cc058c925dab4bf62eaf9df21197bd29936c023d56c24a5b97f32ac1ed976');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v0126=args[6]==='v0126',v013=args[6]==='v013'||v0126,")&&pack.includes("id:'v0.12.6',version:'v0.12.6',parentCatalog:V0125C_PARENT"));
- assert.equal(pack.split('(v0126?V0125C_PARENT:v013?V0125_PARENT:').length,3);   // the parent check and the known builds
+ assert.ok(pack.includes("v0126=args[6]==='v0126'||v0127,v013=args[6]==='v013'||v0126,")&&pack.includes("id:'v0.12.6',version:'v0.12.6',parentCatalog:V0125C_PARENT"));
+ assert.equal(pack.split(':v0126?V0125C_PARENT:v013?V0125_PARENT:').length,3);   // the parent check and the known builds
  assert.ok(pack.includes("v0126&&target==='README.md'?'docs/V0126_RELEASE.md'")&&pack.includes("v0126?'docs/V0126_START.md'"));
  const readme=read('docs/V0126_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.6')&&read('docs/V0126_START.md').includes('"Cry of Fear Co-op v0.12.6.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.6')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.12.6"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.6 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.12.7"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.7 developed by'));
 });
 
 test('v0.12.6 review: a departed player counts nowhere, and the next player in his slot starts fresh',()=>{
@@ -93,4 +93,11 @@ test('v0.12.6 review: the Windows and the Linux installer replace an older Creat
   names(py.match(/ keep = present and [^\n]*/)[0],/'([^']+)' in text/g),names(py.match(/ root_stale = root_text[^\n]*/)[0],/'([^']+)'/g)];
  for(const l of lists){assert.deepEqual(l,lists[0]);assert.ok(l.includes('Players collide'));}
  assert.ok(!read('scripts/player-package.mjs').includes('A save keeps its own players, collision'));   // the window decides it, also for a save
+});
+
+test('Join list, after v0.12.6: a failed relay start is tried again, every friend is looked at, the log says who is in the game',()=>{
+ const r=read('native/rc4/relay-runtime.hpp'),core=read('native/rc4/relay.hpp');
+ assert.ok(r.includes('if(r.ready||r.closed)return r.ready;')&&!r.includes('r.tried')&&r.includes('relayRuntime.ready=false;relayRuntime.closed=true;'));   // only quitting keeps it off
+ assert.ok(r.includes('for(int i=0;i<n;++i){const auto id=friends_->GetFriendByIndex(i,FriendFlagImmediate).value;')&&r.includes('(info.game&0xffffffull)==CofAppId)out.push_back'));
+ assert.ok(core.includes('if(!lobby_&&!lobbyCall_&&now_>=nextLobby_)open_lobby();')&&core.includes('" hosting co-op"'));
 });

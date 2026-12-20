@@ -13,7 +13,7 @@ struct FakeNet {
  std::map<std::uint64_t,std::deque<steamrelay::Message>> queues[2];
  std::set<std::pair<std::uint64_t,std::uint64_t>> friends;
  std::map<std::uint64_t,FakeLobby> lobbies;std::uint64_t nextLobby=900;
- std::map<std::string,std::uint64_t> games;   // who plays in which lobby (friends_in_game)
+ std::set<std::uint64_t> playing;   // in the game without a lobby (friends_in_game)
  std::map<std::uint64_t,std::pair<std::uint32_t,std::uint16_t>> servers;   // the game server Steam shows for a player (v0.12.1)
  bool befriend(std::uint64_t a,std::uint64_t b){friends.insert({a,b});friends.insert({b,a});return true;}
  // v0.12.3: Steam's session rule (isteamnetworkingmessages.h): a message waits until its receiver accepts the sender's
@@ -37,10 +37,11 @@ struct FakeSteam : steamrelay::RelaySteam {
  bool is_friend(std::uint64_t other) override {return net.friends.count({id,other})>0;}
  std::string name(std::uint64_t other) override {return "player"+std::to_string(other);}
  int scans=0;std::set<std::uint64_t> asked,known;
- std::vector<steamrelay::FriendGame> friends_in_game() override {++scans;std::vector<steamrelay::FriendGame> out;for(auto& [lobbyId,l]:net.lobbies)if(is_friend(l.owner)){steamrelay::FriendGame g{l.owner,lobbyId};auto sv=net.servers.find(l.owner);if(sv!=net.servers.end()){g.ip=sv->second.first;g.port=sv->second.second;}out.push_back(g);}return out;}
- std::uint64_t create_lobby(int) override {const auto c=nextCall++;calls[c]={1,0};return c;}
+ std::vector<steamrelay::FriendGame> friends_in_game() override {++scans;std::vector<steamrelay::FriendGame> out;for(auto& [lobbyId,l]:net.lobbies)if(is_friend(l.owner)){steamrelay::FriendGame g{l.owner,lobbyId};auto sv=net.servers.find(l.owner);if(sv!=net.servers.end()){g.ip=sv->second.first;g.port=sv->second.second;}out.push_back(g);}for(auto p:net.playing)if(is_friend(p))out.push_back({p,0});return out;}
+ int refuse=0,fail=0,opened=0;   // the next lobbies Steam refuses at once, or fails to make
+ std::uint64_t create_lobby(int) override {++opened;if(refuse>0){--refuse;return 0;}const auto c=nextCall++;calls[c]={1,0};return c;}
  std::uint64_t join_lobby(std::uint64_t lobby) override {const auto c=nextCall++;calls[c]={2,lobby};return c;}
- int created(std::uint64_t call,std::uint64_t& lobby) override {auto& c=calls.at(call);if(c.first!=1)return -1;lobby=net.nextLobby++;net.lobbies[lobby].owner=id;net.lobbies[lobby].members={id};c.first=0;return 1;}
+ int created(std::uint64_t call,std::uint64_t& lobby) override {auto& c=calls.at(call);if(c.first!=1)return -1;if(fail>0){--fail;c.first=0;return -1;}lobby=net.nextLobby++;net.lobbies[lobby].owner=id;net.lobbies[lobby].members={id};c.first=0;return 1;}
  int entered(std::uint64_t call,std::uint64_t& lobby) override {auto& c=calls.at(call);if(c.first!=2||!net.lobbies.count(c.second))return -1;lobby=c.second;net.lobbies[lobby].members.push_back(id);c.first=0;return 1;}
  void leave_lobby(std::uint64_t lobby) override {auto it=net.lobbies.find(lobby);if(it==net.lobbies.end())return;if(it->second.owner==id){net.lobbies.erase(it);return;}auto& m=it->second.members;m.erase(std::remove(m.begin(),m.end(),id),m.end());}
  void set_lobby(std::uint64_t lobby,const char* k,const char* v) override {net.lobbies[lobby].data[k]=v;}
@@ -248,6 +249,28 @@ int main(int argc,char** argv){
   assert(!arrives(ggame,gfriend,packet(2,1)));run({&ghost,&gfriend,&third},8,1000);assert(arrives(ggame,gfriend,packet(3,1)));
   ghost.level(true);step(5);run({&ghost,&gfriend,&third},44,1000);assert(!arrives(ggame,gfriend,packet(4,1)));run({&ghost,&gfriend,&third},2,1000);assert(arrives(ggame,gfriend,packet(5,1)));ghost.level(false);step(5);
   third.stop_join();gfriend.stop_join();ghost.stop_host();closesocket(gserver);closesocket(ggame);closesocket(game3);}
+ // After v0.12.6 (a player 2026-12-19: "cant see his steam friend in the join window"). Steam refuses the host's lobby, then
+ // fails to make one: he asks again by himself and is listed. Before, he was on nobody's list until his next map.
+ {FakeNet ln;ln.befriend(10,20);ln.befriend(20,30);ln.playing={30};FakeSteam lh(ln,10),lf(ln,20);steamrelay::Relay lhost(lh),lfriend(lf);
+  SOCKET lserver=steamrelay::udp_local(0),lgame=steamrelay::udp_local(0);const unsigned short lport=steamrelay::udp_port(lserver);
+  lfriend.listing(true,"v0.12.6");lh.refuse=1;lh.fail=1;lhost.start_host(lport,4,"v0.12.6");lhost.set_info({{"sc","1"},{"version","v0.12.6"},{"players","1"},{"max","4"}});
+  run({&lhost,&lfriend},3);assert(lhost.hosting()&&!lhost.lobby()&&lfriend.rows().empty()&&logged(lhost,"refused")&&logged(lhost,"hosting failed"));
+  assert(logged(lfriend,"RELAY Join list: 1 Steam friend(s) in Cry of Fear, 0 with a Steam lobby, 0 hosting co-op"));   // the friend in the game who does not host
+  const int asks=lh.opened;run({&lhost,&lfriend},10,1000);assert(lh.opened==asks&&!lhost.lobby());   // not before 15 s
+  run({&lhost,&lfriend},12,1000);assert(lhost.lobby()&&lh.opened==asks+1&&lfriend.rows().size()==1&&logged(lfriend,"2 Steam friend(s) in Cry of Fear, 1 with a Steam lobby, 1 hosting co-op"));
+  // Steam drops the host from his own lobby. A short gap: nothing changes, and his linked friend stays. A long one:
+  // a new lobby with the same data, the friend still linked, the list shows the host again.
+  lfriend.join(lhost.lobby(),"v0.12.6");run({&lhost,&lfriend},12);assert(lfriend.join_state()==steamrelay::JoinState::Ready&&lhost.friends_linked()==1);
+  const auto lobby=lhost.lobby();const FakeLobby kept=ln.lobbies.at(lobby);ln.lobbies.erase(lobby);run({&lhost,&lfriend},8,1000);assert(lhost.lobby()==lobby&&lhost.friends_linked()==1&&lh.opened==asks+1);
+  ln.lobbies[lobby]=kept;run({&lhost,&lfriend},8,1000);assert(lhost.lobby()==lobby&&lhost.friends_linked()==1);
+  ln.lobbies.erase(lobby);run({&lhost,&lfriend},14,1000);assert(lhost.lobby()&&lhost.lobby()!=lobby&&ln.lobbies.at(lhost.lobby()).data.at("sc")=="1"&&logged(lhost,"the Steam lobby was lost"));
+  assert(lhost.friends_linked()==1&&lfriend.join_state()==steamrelay::JoinState::Ready);std::vector<std::string> got;
+  send_to(lgame,lfriend.local_port(),"\xff\xff\xff\xffping");run({&lhost,&lfriend},4,10);assert(drain(lserver,got)==1);
+  lfriend.stop_join();run({&lhost},2);assert(lhost.friends_linked()==0);lfriend.listing(true,"v0.12.6");run({&lfriend},8,1000);assert(lfriend.rows().size()==1&&lfriend.rows()[0].lobby==lhost.lobby());
+  // A friend who leaves the lobby he linked in is still dropped at once.
+  lfriend.join(lhost.lobby(),"v0.12.6");run({&lhost,&lfriend},12);assert(lhost.friends_linked()==1);auto& m=ln.lobbies.at(lhost.lobby()).members;m.erase(std::remove(m.begin(),m.end(),std::uint64_t{20}),m.end());
+  run({&lhost},6);assert(lhost.friends_linked()==0&&logged(lhost,"left the lobby"));
+  lfriend.stop_join();lhost.stop_host();assert(lhost.idle()&&ln.lobbies.empty());closesocket(lserver);closesocket(lgame);}
  // Nothing a relay logs names a player or an ID.
  for(const auto* r:{&host,&buddy,&stranger,&other})for(const auto& l:r->lines)assert(l.find("player")==std::string::npos||l.find("player in the lobby")!=std::string::npos);
  closesocket(game);closesocket(server);WSACleanup();
@@ -272,6 +295,6 @@ int main(int argc,char** argv){
   for(const auto& p:{page,steamrelay::friends_page_text(named,1,"The host has co-op v\xC3\xA9.",""),steamrelay::friends_page_text(named,0,"",named[0].name),steamrelay::friends_page_text(named,0,"",named[1].name)})
    for(const unsigned char c:p)assert(c=='\n'||(c>=0x20&&c<0x7f));
   assert(steamrelay::friends_page_text(named,0,"",named[1].name).find("Joining Steam friend")!=std::string::npos);}
- std::puts("PASS relay fixture: friends-only lobby with the Join list data, the friend's netchan header trace after a silence of the host (v0.12.6), the level-change gate (the engine's own packet sequence: stalls without it, none with it; per friend, first join and connectionless packets untouched, opens by itself), friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines); v0.12.3: Steam's session rule (a message waits for an accept or a reply), the link comes up when the host's accept never takes (the host says hi first), link status every 5 s while a link waits. No Steam or game.");
+ std::puts("PASS relay fixture: friends-only lobby with the Join list data, the friend's netchan header trace after a silence of the host (v0.12.6), the level-change gate (the engine's own packet sequence: stalls without it, none with it; per friend, first join and connectionless packets untouched, opens by itself), friend list rows, link and game packets both ways over loopback, oversized and flooding packets dropped, stranger in the lobby refused, other version refused, 30 s timeout, bye, host stop (the bye arrives although the session is closed), refused players leave the lobby, the list stops while joining or hosting, the relay thread parked when its DLL is unloaded, the Steam Friends page text (4 games around the marked one, short lines); v0.12.3: Steam's session rule (a message waits for an accept or a reply), the link comes up when the host's accept never takes (the host says hi first), link status every 5 s while a link waits; after v0.12.6: a host's lobby that does not open is asked for again, a lost one is replaced with the linked friends kept, the friend's log counts who is in the game and who hosts. No Steam or game.");
  return 0;
 }

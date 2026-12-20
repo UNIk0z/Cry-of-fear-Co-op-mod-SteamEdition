@@ -552,6 +552,7 @@ void stuck_command(Edict* e,const char* command){
  if(!player_ready_for_move(e)){print("Can't move you right now.\n");return;}
  Edict* partner=rescue_partner(e);   // v0.10.9: the nearest free one (not in a scene, on a ladder or in a spawn room)
  if(!partner){print("No partner to move to.\n");return;}
+ ladder_let_go(e,"stuck",true);   // v0.12.7: his body was moved, his view and freeze stayed on the ladder
  used=now;const bool moved=move_beside(e,partner);print(moved?"Moved next to your partner.\n":"No free spot next to\nyour partner. Try again.\n");
  char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STUCK player=%d %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),moved?"moved beside the partner":"no landing found");log(line);
 }

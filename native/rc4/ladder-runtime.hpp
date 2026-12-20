@@ -55,10 +55,13 @@
 //    m_bGotOnButNotDescended +0x1A8 (the next climb's camera did not rise after a
 //    player got on at the top and went back off). Each climb starts clean.
 constexpr std::size_t LadderDescending=0xe4,LadderSlot=0x114,LadderEnableControl=0xdd,LadderQueuedPrevious=0x121,LadderGotOn=0x1a8,PlayerScene=0x5ac,PlayerCutsceneWait=0x3c8;
+constexpr std::size_t PlayerAttachedCamera=0x388,PlayerClientAttachedCamera=0x5c0;   // EHANDLEs {edict, serial}: m_pAttachedCamera (hl.dll 1004EE02), m_pClientAttachedCamera (1004FDC0)
 constexpr unsigned LadderGodmode=0x40u,LadderNotarget=0x80u,LadderFrozen=0x1000u;
 struct LadderSeat {Edict* e=nullptr;int serial=-1;std::string name;int climber=0;unsigned stamp=0;Edict* camera=nullptr;int cameraSerial=-1;};
 struct Ladder {LadderSeat seat;std::vector<LadderSeat> copies;};
 std::vector<Ladder> ladders;
+struct LadderGuard {int serial=-1;Edict* camera=nullptr;int cameraSerial=-1;std::array<float,3> at{};std::array<float,3> step{};float since=0,orphan=-1,seen=0;};
+std::unordered_map<Edict*,LadderGuard> ladderGuards;   // v0.12.7: ladder_guard_frame
 std::unordered_map<Edict*,unsigned> ladderRelease;   // player -> allocation stamp: frozen by a climb a scene ended
 bool move_beside(Edict* who,Edict* anchor);bool camera_view(Edict* host);Edict* lease_camera(Edict* e);   // coop-runtime.hpp
 struct LadderKeys {int serial=-1;std::vector<std::pair<std::string,std::string>> keys;};
@@ -78,7 +81,7 @@ struct LadderQueueScope {
  ~LadderQueueScope(){if(!flag)return;if(live(e))ladderQueued[e]={serial(e),*flag};*flag=0;}
  LadderQueueScope(const LadderQueueScope&)=delete;LadderQueueScope& operator=(const LadderQueueScope&)=delete;
 };
-void ladder_reset(){ladders.clear();ladderRelease.clear();ladderQueued.clear();}
+void ladder_reset(){ladders.clear();ladderRelease.clear();ladderGuards.clear();ladderQueued.clear();}
 // ServerDeactivate: the next map records its own managers.
 std::unordered_map<Edict*,float> ladderTraceAt;int ladderTraceLines=0;   // coop-runtime.hpp ladder_input_frame: the climb trace
 // v0.12.5 (Katz: "in the tunnel of metro station there are bugged ladders where sometimes the animation doesnt play for
@@ -103,9 +106,17 @@ void* ladder_memory(Edict* e,std::size_t bytes,const char* type){
  return it->second.memory;
 }
 // The entity behind a raw CBaseEntity* (player +0x5AC), or null when it no longer exists.
+// v0.12.7 (Katz 2026-12-20: the host locked in the ladder animation; K moved him, the view stayed on the ladder; before
+// that "stuck 50/50" in every version since v0.7): this gave up at the FIRST record with that memory. The engine frees an
+// entity itself (ED_Free -> FreeEntPrivateData -> free, pr_edict.c 90/501) and never calls the DLL's pfnFreeEntPrivateData,
+// so the records of removed entities stay until the next map, and the C heap hands a freed block out again: the climb
+// camera of one climb often stands in the memory of the last one, on another edict. With the dead record first, the live
+// climb had "no camera": ladder_climber emptied the manager's climber slot, LadderThink had nobody to step or let go
+// (CoF_Ladder.cpp 322-443 all ask m_pPlayer), the start animation ran out and he stayed frozen with his view on the
+// camera, while climbing() said no and K moved his body only. A record counts only while its entity lives.
 Edict* ladder_tracked(std::uint32_t handle){
  if(!handle)return nullptr;
- for(const auto& a:allocations)if(reinterpret_cast<std::uint32_t>(a.second.memory)==handle)return a.second.serial==serial(a.first)?a.first:nullptr;
+ for(const auto& a:allocations)if(reinterpret_cast<std::uint32_t>(a.second.memory)==handle&&a.second.serial==serial(a.first))return a.first;
  return nullptr;
 }
 bool ladder_holds(Edict* manager,Edict* camera){
@@ -223,6 +234,80 @@ void ladder_frame(){
  }
  ladder_release_frame();
 }
+// v0.12.7: one way off a ladder, for every case that is not the climb's own end (K, "stuck", any move by the adapter, the
+// guard below, a departure). Until now nothing let a climber go but LadderThink: K refused, or (a climb the server had lost)
+// moved his body while the freeze, the camera and his view stayed. This undoes everything CCoFLadderManager::Use did
+// (CoF_Ladder.cpp 509-546), as LadderThink's own end does (330-418): the manager's climber, its think and its per-climb
+// bytes, his climb camera (+0x5AC and both attached-camera handles), freeze, notarget and godmode, and on his own game the
+// attached view ("AttachCam" 0 and "finishladder") and the zoom. He stays where his body stands: where he got on. While a
+// scene holds him the freeze stays until it is over (ladderRelease). His move type is never changed by a climb.
+// The climb camera that holds him, wherever it stands: a camera_model with a ladder's model (only ladders use
+// models/ladder_climb.mdl on the served maps).
+Edict* ladder_camera_of(Edict* e){
+ void* p=nullptr;std::size_t n=0;if(ladders.empty()||!player_memory(e,p,n))return nullptr;
+ auto c=ladder_tracked(load<std::uint32_t>(p,PlayerScene));auto cv=c?vars(c):nullptr;if(!cv||std::strcmp(classname(c),"camera_model"))return nullptr;
+ const int model=load<int>(cv,0xb8);
+ for(const auto& l:ladders){auto mv=vars(l.seat.e);const int m=mv?load<int>(mv,0xb8):0;if(model&&m&&(m==model||!_stricmp(string_at(m),string_at(model))))return c;}
+ return nullptr;
+}
+Edict* ladder_attached(void* p){return resolve(load<std::uint32_t>(p,PlayerAttachedCamera),load<int>(p,PlayerAttachedCamera+4));}
+// His own game lets go of the ladder view. Not while another view has him: a scene, a keypad (its camera is the attached one).
+void ladder_view_free(Edict* e){
+ void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n)||ladder_attached(p)||ladder_tracked(load<std::uint32_t>(p,PlayerScene))||camera_view(e)||lease_camera(e))return;
+ if(attachCamMessage>0&&engine[46]&&engine[47]&&engine[48]&&engine[50]){eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,attachCamMessage,nullptr,e);eng<void(__cdecl*)(int)>(50)(0);eng<void(__cdecl*)(int)>(48)(0);eng<void(__cdecl*)()>(47)();}
+ if(engine[41])eng<void(__cdecl*)(Edict*,const char*,...)>(41)(e,"finishladder\n");
+}
+bool ladder_let_go(Edict* e,const char* why,bool tell){
+ void* p=nullptr;std::size_t n=0;auto v=vars(e);auto a=allocations.find(e);if(ladders.empty()||!v||!player_memory(e,p,n)||a==allocations.end())return false;
+ const auto me=reinterpret_cast<std::uint32_t>(p);const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
+ Edict* camera=ladder_camera_of(e);bool held=camera!=nullptr;
+ auto drop=[&](LadderSeat& s){
+  if(serial(s.e)!=s.serial)return;auto m=ladder_memory(s.e,0x1b4,"cof_ladder_manager");auto mv=vars(s.e);if(!m||!mv)return;
+  const auto slot=load<std::uint32_t>(m,LadderSlot);
+  if(slot==me||(!slot&&s.climber==index)){if(slot&&load<float>(mv,0x104)>0)held=true;store<std::uint32_t>(m,LadderSlot,0);store(mv,0x104,0.f);ladder_fresh(s.e);ladderQueued.erase(s.e);}
+  if(s.climber!=index)return;
+  if(s.camera&&s.camera!=camera&&live(s.camera)&&serial(s.camera)==s.cameraSerial)entity_retire(s.camera);
+  s.climber=0;s.camera=nullptr;s.cameraSerial=-1;};
+ for(auto& l:ladders){drop(l.seat);for(auto& c:l.copies)drop(c);}
+ if(ladderRelease.erase(e)>0)held=true;
+ climbCameras.erase(e);ladderGuards.erase(e);if(!held)return false;
+ if(camera){
+  if(ladder_attached(p)==camera)for(std::size_t at:{PlayerAttachedCamera,PlayerClientAttachedCamera}){store<std::uint32_t>(p,at,0);store<std::uint32_t>(p,at+4,0);}
+  store<std::uint32_t>(p,PlayerScene,0);entity_retire(camera);}
+ const bool scene=ladder_tracked(load<std::uint32_t>(p,PlayerScene))||camera_view(e)||lease_camera(e);
+ store(v,0x1a8,load<unsigned>(v,0x1a8)&~(LadderGodmode|(scene?0u:LadderFrozen|LadderNotarget)));
+ if(scene)ladderRelease[e]=a->second.stamp;
+ else{
+  store(v,0x274,90.f);   // vuser2.x, the zoom (1004F052)
+  if(tell){ladder_view_free(e);
+   if(cameraZoomMessage>0&&engine[46]&&engine[47]&&engine[48]&&engine[53]){eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,cameraZoomMessage,nullptr,e);eng<void(__cdecl*)(float)>(53)(50.f);eng<void(__cdecl*)(int)>(48)(0);eng<void(__cdecl*)(int)>(48)(0);eng<void(__cdecl*)()>(47)();}}}
+ char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER player=%d let go of the ladder (%s)%s\n",index,why,scene?", controls back after the scene":"");log(line);
+ return true;
+}
+// v0.12.7, the safety net: after every ladder frame, a player whose view a climb camera holds is let go when
+//  - he is down (a frozen body: no SPACE, and the revived or respawned player was still on the ladder; a climb gives
+//    godmode, but "kill" and the maps' own killers do not ask for it);
+//  - his body is no longer where he got on (frozen, so only a teleport moves him: a story teleport, a chat "stuck"); the
+//    climb's end used to pull him back to the ladder;
+//  - no manager steps his climb for 0.5 s (its climber is somebody else or nobody, or its think has stopped);
+//  - W or S is down on his climb camera and neither its height, its animation nor its frame has moved for 6 s of game
+//    time (the longest climb animation, climb_roofs_start_up, lasts 4.3 s).
+// A climber who just waits on the ladder, no key down, is left alone.
+void ladder_guard_frame(Edict* e){
+ auto cam=ladder_camera_of(e);auto v=vars(e),cv=cam?vars(cam):nullptr;if(!cv||!v||!globals){if(!ladderGuards.empty())ladderGuards.erase(e);return;}
+ const float now=load<float>(globals,0);auto& g=ladderGuards[e];
+ const std::array<float,3> step{load<float>(cv,16),static_cast<float>(load<int>(cv,0x12c)),load<float>(cv,0x134)},at{load<float>(v,8),load<float>(v,12),load<float>(v,16)};
+ if(g.serial!=serial(e)||g.camera!=cam||g.cameraSerial!=serial(cam)||now<g.since)g={serial(e),cam,serial(cam),at,step,now,-1.f,now};
+ if(now-g.seen>0.5f){g.since=now;g.orphan=-1;}g.seen=now;   // his game sent nothing for a while: the time starts again
+ const int keys=load<int>(cv,0x184)&(8|16);if(step!=g.step||!keys){g.step=step;g.since=now;}
+ void* p=nullptr;std::size_t n=0;player_memory(e,p,n);const auto me=reinterpret_cast<std::uint32_t>(p);
+ auto steps=[&](const LadderSeat& s){if(serial(s.e)!=s.serial)return false;auto m=ladder_memory(s.e,0x1b4,"cof_ladder_manager");return m&&load<std::uint32_t>(m,LadderSlot)==me&&load<float>(vars(s.e),0x104)>0;};
+ bool driven=false;for(const auto& l:ladders){driven=driven||steps(l.seat);for(const auto& c:l.copies)driven=driven||steps(c);}
+ if(driven)g.orphan=-1;else if(g.orphan<0||now<g.orphan)g.orphan=now;
+ float moved=0;for(int k=0;k<3;++k)moved+=(at[k]-g.at[k])*(at[k]-g.at[k]);
+ const char* why=!view_alive(e)?"he is down":moved>128.f*128.f?"he was moved away from it":!driven&&now-g.orphan>=0.5f?"no ladder steps his climb":now-g.since>=6.f?"no step for 6 s with a key down":nullptr;
+ if(why)ladder_let_go(e,why,true);
+}
 // Before the player's think: a climb is no cutscene to wait for. Native rule
 // otherwise: a camera with iuser4 1 (+0x254) never counts, any other does.
 void ladder_wait_frame(Edict* e){
@@ -234,10 +319,5 @@ void ladder_wait_frame(Edict* e){
  store<unsigned char>(p,PlayerCutsceneWait,0);
  char line[130]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER player=%d not held by the cutscene wait (only a climb)\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);
 }
-// A climber who leaves: the seat frees and the camera goes too.
-void ladder_left(Edict* e){
- void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))return;const auto me=reinterpret_cast<std::uint32_t>(p);
- auto leave=[&](LadderSeat& s){auto m=ladder_memory(s.e,0x1b4,"cof_ladder_manager");if(!m||load<std::uint32_t>(m,LadderSlot)!=me)return;store<std::uint32_t>(m,LadderSlot,0);store<std::uint32_t>(p,PlayerScene,0);ladder_watch(s);};
- for(auto& l:ladders){if(serial(l.seat.e)==l.seat.serial)leave(l.seat);for(auto& c:l.copies)if(serial(c.e)==c.serial)leave(c);}
- ladderRelease.erase(e);
-}
+// A climber who leaves: the seat frees and the camera goes too. Nothing is sent to his game.
+void ladder_left(Edict* e){ladder_let_go(e,"he left the game",false);ladderRelease.erase(e);}
