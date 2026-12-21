@@ -16,9 +16,9 @@ test('Linux: older Steam user interfaces are tried, and coop.sh names an old Pro
  assert.ok(read('native/rc4/relay-runtime.hpp').includes('{"SteamUser023","SteamUser022","SteamUser021"}'));
  assert.ok(read('linux/coop-linux.py').includes('proton_too_old(proton)'));
 });
-test('ladder check: a jump between two frames, never down; 8 s without a step',()=>{
+test('ladder check: a jump between two frames, never down; 35 s without a step',()=>{
  const l=read('native/rc4/ladder-runtime.hpp');
- assert.ok(l.includes('if(k<2||d>0)moved+=d*d;}g.at=at;')&&l.includes('now-g.since>=8.f?"no step for 8 s with a key down"'));
+ assert.ok(l.includes('if(k<2||d>0)moved+=d*d;}g.at=at;')&&l.includes('now-g.since>=35.f?"no step for 35 s with a key down"'));
 });
 test('v0.12.8 package: v0.12.7 is the parent, its own README and start page, version and menu credit',()=>{
  assert.equal(V0127_PARENT,'dae23f69a30756213a875bdf809317244439d0291cfeed0c5801e825296908a1');

@@ -200,10 +200,10 @@ int main(){
   store(ev(cam),0x184,8);for(int k=0;k<200;++k){time(40.f+0.1f*k);if(k%40==0)store(ev(cam),16,static_cast<float>(k));ladder_guard_frame(p1);}assert(climbing(p1));
   // v0.12.8: the longest start animation (models/ladder_climb_doctor.mdl climb_roofs_start_up, 5.43 s) with W held all along.
   store(ev(cam),0x184,0);time(60.f);ladder_guard_frame(p1);store(ev(cam),0x184,8);for(int k=0;k<70;++k){time(61.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1)&&wire.empty());store(ev(cam),16,50.f);time(68.1f);ladder_guard_frame(p1);
-  // W down and nothing moves for 8 s of game time. A gap with no word from his game does not count.
+  // W down and nothing moves for 35 s of game time (Katz 2026-12-21: 30-40 s). A gap with no word from his game does not count.
   time(69.f);ladder_guard_frame(p1);time(79.f);ladder_guard_frame(p1);assert(climbing(p1));
-  for(int k=0;k<79;++k){time(79.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1));for(int k=79;k<83;++k){time(79.f+0.1f*k);ladder_guard_frame(p1);}
-  assert(off(a)&&wire==detached&&logged("(no step for 8 s with a key down)"));remove_(cam);
+  for(int k=0;k<349;++k){time(79.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1));for(int k=349;k<353;++k){time(79.f+0.1f*k);ladder_guard_frame(p1);}
+  assert(off(a)&&wire==detached&&logged("(no step for 35 s with a key down)"));remove_(cam);
   // The climb nobody steps (its slot lost, or its think stopped): let go after half a second. Katz's lock of 2026-12-20.
   begin(a,16);store(pd(a),0x114,0u);time(90.f);ladder_guard_frame(p1);time(90.4f);ladder_guard_frame(p1);assert(load<std::uint32_t>(pd(p1),PlayerScene));time(90.6f);ladder_guard_frame(p1);
   assert(off(a)&&wire==detached&&logged("(no ladder steps his climb)"));remove_(cam);
