@@ -14,7 +14,7 @@ std::unordered_map<Edict*,std::vector<unsigned char>> mem;
 std::array<unsigned char,0xa0> globalData{};
 std::vector<std::string> lines,argv;std::string gameDir;
 std::vector<std::array<int,3>> messages;
-const char* strings(int n){switch(n){case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "weapon_dualweapon";case 5:return "models/player.mdl";case 6:return "weapon_switchblade";case 7:return "weapon_mobile";case 8:return "cof_giveitems";case 9:return "sc3_native_497";case 10:return "c_game_menu1";case 11:return "cof_campaign_story4";case 12:return "inventory/weapon_switchblade.txt";case 13:return "inventory/weapon_mobile.txt";case 14:return "inventory/weapon_glock.txt";}return "";}
+const char* strings(int n){switch(n){case 99:return "trigger_camera";case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "weapon_dualweapon";case 5:return "models/player.mdl";case 6:return "weapon_switchblade";case 7:return "weapon_mobile";case 8:return "cof_giveitems";case 9:return "sc3_native_497";case 10:return "c_game_menu1";case 11:return "cof_campaign_story4";case 12:return "inventory/weapon_switchblade.txt";case 13:return "inventory/weapon_mobile.txt";case 14:return "inventory/weapon_glock.txt";}return "";}
 int index(Edict* e){for(int i=0;i<10;++i)if(e==&entities[i])return i;return -1;}
 Edict* byindex(int i){return i>=0&&i<10?&entities[i]:nullptr;}
 void* ev(Edict* e){return e->data.data()+0x80;}
@@ -250,6 +250,29 @@ int main(int argc,char** argv_){
  messages.clear();score_sync();assert(messages.empty());
  // The partner's light goes off: the host's plain spot is shown again.
  store(pd(other),0x5d0,0u);score_sync();assert(messages.size()==5&&sent(2,1,1));
+ // v0.12.8: a game that draws teammates' flashlights (sc_mdl's 9th word) gets the real beam (0x20) for every light: the
+ // phone in the hand (1), in the pocket (2), the Glock (4), the Maglite (8). Never its own entry, whatever its own light.
+ {auto report=[&](Edict* who,const char* beams){argv={"sc_mdl","simon","auto","1","0","0","0","-","-",beams};assert(model_report_command(who,"sc_mdl"));};
+  auto frag=[&](int to,int who){int last=-1;for(std::size_t i=0;i+4<messages.size();i+=5)if(messages[i][0]==66&&messages[i][1]==to&&messages[i][2]==who)last=messages[i+1][2];return last;};
+  store(ev(e),0x164,100.f);store(ev(other),0x164,100.f);report(e,"1");report(other,"1");
+  auto packets=[&]{player_packet(e,other);player_packet(other,e);};float t=300.f;store(globals,0,t);packets();
+  for(const unsigned light:{1u,2u,4u,8u}){
+   store(pd(e),0x5d0,light);store(pd(other),0x5d0,1u);messages.clear();score(1,static_cast<int>(light));score(2,1);score_sync();
+   assert(frag(2,1)==0x20&&frag(1,2)==0x20&&!(frag(1,1)&0x29)&&!(frag(2,2)&0x29));
+   messages.clear();score_sync();assert(messages.empty());                                                            // once
+   store(pd(e),0x5d0,0u);score(1,0);score_sync();assert(frag(2,1)==0);}                                                  // off
+  // A kill count in frags is no light; a burning flare (16) keeps its bit beside the beam.
+  messages.clear();score(1,9);assert(frag(2,1)==0);store(pd(e),0x5d0,20u);score(1,20);assert(frag(2,1)==(0x20|16));
+  // Down: off. Up again: on.
+  store(ev(e),0x174,2);messages.clear();score_sync();assert(frag(2,1)==16);store(ev(e),0x174,0);score_sync();assert(frag(2,1)==(0x20|16));
+  // The viewer in a scene: off; back: on.
+  {auto cam=&entities[9];*cam={};store(cam,4,90);store(ev(cam),0,99);view_seen(cam,other);messages.clear();score_sync();assert(frag(2,1)==16);clientViews.erase(other);score_sync();assert(frag(2,1)==(0x20|16));store(cam,0,1);}
+  // Not sent to him for more than 1 s (far away, other room): off; seen again: on.
+  store(globals,0,t+1.5f);messages.clear();score_sync();assert(frag(2,1)==16&&frag(1,2)==0);packets();score_sync();assert(frag(2,1)==(0x20|16)&&frag(1,2)==0x20);
+  // A late joiner whose game has not reported yet, or an older one: the plain spot, his own phone light kept.
+  store(pd(e),0x5d0,1u);score(1,1);report(other,"0");messages.clear();score_sync();assert(frag(2,1)==0);store(pd(other),0x5d0,0u);messages.clear();score_sync();assert(frag(2,1)==1);
+  // The slot's next player starts without the report.
+  report(other,"1");assert(beamClients[2]);player_slot_fresh(other);assert(!beamClients[2]);beamClients={};modelReports.clear();store(pd(e),0x5d0,0u);}
  // Other maps: untouched broadcast.
  messages.clear();store(globals,0x0c,10);score(1,1);assert(messages.size()==5&&messages[0][1]==-1);store(globals,0x0c,1);
  score_reset();scoreInfoMessage=0;

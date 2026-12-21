@@ -241,8 +241,8 @@ void ladder_frame(){
 // bytes, his climb camera (+0x5AC and both attached-camera handles), freeze, notarget and godmode, and on his own game the
 // attached view ("AttachCam" 0 and "finishladder") and the zoom. He stays where his body stands: where he got on. While a
 // scene holds him the freeze stays until it is over (ladderRelease). His move type is never changed by a climb.
-// The climb camera that holds him, wherever it stands: a camera_model with a ladder's model (only ladders use
-// models/ladder_climb.mdl on the served maps).
+// The climb camera that holds him, wherever it stands: a camera_model with the model of one of this map's ladders
+// (models/ladder_climb.mdl or ladder_climb_doctor.mdl; nothing else uses them).
 Edict* ladder_camera_of(Edict* e){
  void* p=nullptr;std::size_t n=0;if(ladders.empty()||!player_memory(e,p,n))return nullptr;
  auto c=ladder_tracked(load<std::uint32_t>(p,PlayerScene));auto cv=c?vars(c):nullptr;if(!cv||std::strcmp(classname(c),"camera_model"))return nullptr;
@@ -288,10 +288,13 @@ bool ladder_let_go(Edict* e,const char* why,bool tell){
 //  - he is down (a frozen body: no SPACE, and the revived or respawned player was still on the ladder; a climb gives
 //    godmode, but "kill" and the maps' own killers do not ask for it);
 //  - his body is no longer where he got on (frozen, so only a teleport moves him: a story teleport, a chat "stuck"); the
-//    climb's end used to pull him back to the ladder;
+//    climb's end used to pull him back to the ladder. v0.12.8: 128 units sideways or up from one frame to the next. Use
+//    keeps his speed (CoF_Ladder.cpp 509-546), so after E in the air the frozen body still falls, down a whole shaft at
+//    times, and slides on; the climb itself is fine;
 //  - no manager steps his climb for 0.5 s (its climber is somebody else or nobody, or its think has stopped);
-//  - W or S is down on his climb camera and neither its height, its animation nor its frame has moved for 6 s of game
-//    time (the longest climb animation, climb_roofs_start_up, lasts 4.3 s).
+//  - W or S is down on his climb camera and neither its height, its animation nor its frame has moved for 8 s of game
+//    time. The longest animation of the 125 ladders, climb_roofs_start_up, lasts 4.29 s, and 5.43 s in
+//    models/ladder_climb_doctor.mdl (v0.12.8; the limit was 6 s).
 // A climber who just waits on the ladder, no key down, is left alone.
 void ladder_guard_frame(Edict* e){
  auto cam=ladder_camera_of(e);auto v=vars(e),cv=cam?vars(cam):nullptr;if(!cv||!v||!globals){if(!ladderGuards.empty())ladderGuards.erase(e);return;}
@@ -304,8 +307,8 @@ void ladder_guard_frame(Edict* e){
  auto steps=[&](const LadderSeat& s){if(serial(s.e)!=s.serial)return false;auto m=ladder_memory(s.e,0x1b4,"cof_ladder_manager");return m&&load<std::uint32_t>(m,LadderSlot)==me&&load<float>(vars(s.e),0x104)>0;};
  bool driven=false;for(const auto& l:ladders){driven=driven||steps(l.seat);for(const auto& c:l.copies)driven=driven||steps(c);}
  if(driven)g.orphan=-1;else if(g.orphan<0||now<g.orphan)g.orphan=now;
- float moved=0;for(int k=0;k<3;++k)moved+=(at[k]-g.at[k])*(at[k]-g.at[k]);
- const char* why=!view_alive(e)?"he is down":moved>128.f*128.f?"he was moved away from it":!driven&&now-g.orphan>=0.5f?"no ladder steps his climb":now-g.since>=6.f?"no step for 6 s with a key down":nullptr;
+ float moved=0;for(int k=0;k<3;++k){const float d=at[k]-g.at[k];if(k<2||d>0)moved+=d*d;}g.at=at;
+ const char* why=!view_alive(e)?"he is down":moved>128.f*128.f?"he was moved away from it":!driven&&now-g.orphan>=0.5f?"no ladder steps his climb":now-g.since>=8.f?"no step for 8 s with a key down":nullptr;
  if(why)ladder_let_go(e,why,true);
 }
 // Before the player's think: a climb is no cutscene to wait for. Native rule

@@ -44,7 +44,7 @@ void rejoin_reset();
 void carry_reset();void give_reset();void give_owed_reset();void give_lookup(Edict*,const char*,const char*,Edict*);void regroup_lookup(Edict*,const char*,const char*,Edict*);void give_flush();bool hide_player_from(Edict*,Edict*);void door_music(const char*,int,float);
 void light_hud_reset(Edict* e);   // session-runtime.hpp (v0.10.8)
 void downpour_hud_reset(Edict* e);void downpour_fade_begin(int dest,int type,Edict* e);void downpour_fade_short(int value);int downpour_rain_short(int value);bool downpour_quiet_sample(const char* sample);   // downpour-runtime.hpp
-bool logo_begin(int,int,Edict*);bool logo_write(int);bool logo_end();bool score_begin(int,int,Edict*);bool score_write(int,int);bool score_end();void score_reset();void score_sync();extern int scoreInfoMessage;
+bool logo_begin(int,int,Edict*);bool logo_write(int);bool logo_end();bool score_begin(int,int,Edict*);bool score_write(int,int);bool score_end();void score_reset();void score_sync();void player_packet(Edict*,Edict*);extern int scoreInfoMessage;
 void fanout_lookup(Edict*,const char*,const char*,Edict*);void door_lock_lookup(Edict*,const char*,const char*,Edict*);bool ladder_find_override(Edict*,const char*,const char*,Edict*&);void strip_clear_arm(Edict*);void strip_clear_sent(int,Edict*);void deploy_guard(Edict*);void collision_hold(Edict*);bool collision_touch_blocked(Edict*,Edict*);void door_hide_frame(Edict*);void strip_clear_frame(Edict*);void bag_lookup(Edict*,const char*,const char*,Edict*);void evidence_sound(Edict*,const char*);void evidence_lookup(Edict*,const char*,const char*);
 void checkpoint_world_ready();
 bool recorder_begin(int,int,const float*,Edict*);
@@ -176,6 +176,7 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  }
  if(result&&hide&&state)store(state,0x3c,load<unsigned>(state,0x3c)|0x80u);
  if(result&&player&&state&&collision_off())store<short>(state,0x3a,0);   // v0.5 E2: collision off
+ if(result&&player&&!hide)player_packet(e,host);   // v0.12.8: his flashlight shows while he does
  if(result&&player&&state&&!hide)outline_state(state,e,host);   // v0.10: far teammates outlined (sc_outline)
  if(result&&player&&state&&!hide)flare_state(state,e,host);   // v0.12.5: a teammate's hand flare lights for everyone
  if(result&&!player&&state)pickup_unblocking(state,e);   // v0.10.2: pickup copies block nobody
@@ -530,6 +531,7 @@ template<> void slot_forget(std::set<std::pair<Edict*,int>>& m,Edict* e){for(aut
 void player_slot_fresh(Edict* e){
  if(!e)return;
  camera_forget(e);clientViews.erase(e);joinViews.erase(e);commandsSeen.erase(e);keypadSeen.erase(e);objectiveSeen.erase(e);quickNotices.erase(e);
+ {const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index>0&&index<33)beamClients[index]=false;}
  lightNotified.erase(e);lightSeen.erase(e);lightHudReset.erase(e);quickPresses.erase(e);poses.erase(e);storyApplied.erase(e);capSeen.erase(e);logos.erase(e);climbCameras.erase(e);ladderGuards.erase(e);
  carryDone.erase(e);carryNext.erase(e);carryStale.erase(e);equipWants.erase(e);morphineWatch.erase(e);lastPlaces.erase(e);sceneSeen.erase(e);sceneFollowers.erase(e);idleProbes.erase(e);
  fallBacks.erase(e);fallWatch.erase(e);skipJump.erase(e);stripClears.erase(e);staleCards.erase(e);climbFollows.erase(e);boxedPlayers.erase(e);spawnSlotTried.erase(e);lagAttack.erase(e);

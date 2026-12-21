@@ -135,6 +135,19 @@ int patch_apply(const std::vector<ClientPatch>& patches,unsigned char* image,std
  }
  FlushInstructionCache(GetCurrentProcess(),image,imageSize);return 1;
 }
+// v0.12.8: the client's light for another player (10065260, story-runtime.hpp teammate_beam), two faults.
+//  - Light slot: the key is -(player index), and -1 and -2 are the viewer's own phone lights (100AEA10): the host's light
+//    put out his partner's own phone light. The loop's 6-byte nop becomes "sub dword ptr [ebp-0Ch],64h": keys -100 and
+//    down, which nothing else uses (-1, -2, -8, -50, -66, -300).
+//  - Aim: it reads the drawn model's angles (+B54), where the body's blend has set the pitch to 0 (StudioPlayerBlend), so
+//    the beam never went up or down. It now reads the angles the server sent (curstate.angles +2CC); their pitch is the
+//    view's divided by -3 (sv_user.c 1054), so the factor -1.0 becomes the client's own -3.0.
+std::vector<ClientPatch> teammate_light_patches(){
+ return {{0x1006529A,{0x66,0x0f,0x1f,0x44,0x00,0x00},{0x83,0x6d,0xf4,0x64,0x90,0x90},false},
+  {0x1006557B,client_dword(0xB58),client_dword(0x2D0),false},{0x1006558B,client_dword(0xB5C),client_dword(0x2D4),false},
+  {0x10065598,client_dword(0xB54),client_dword(0x2CC),false},{0x100655A0,client_dword(0x1013E428),client_dword(0x1013EFA4),true}};
+}
+bool teammateLights=false;
 bool clientMenuTried=false;unsigned char* clientImage=nullptr;std::size_t clientImageSize=0;
 // on: the join box texts and picture; off: the game's own again. Each site must
 // hold one of the two values; anything else changes nothing.
@@ -483,7 +496,7 @@ void __cdecl model_report_send(){
  // "_sc" and "_sid", and the host keys saves by them (checkpoint-runtime.hpp ids_reported).
  const std::string install=dir.empty()?std::string{}:install_id_local(dir);const auto steam=steam_own_id();
  const std::string text="cmd sc_mdl "+model+" "+hands+" "+std::to_string(language<0||language>7?1:language)+" "+std::to_string(colour<0||colour>8?0:colour)+" "+(noir?"1":"0")+" "+std::to_string(parts)
-  +" "+(install.empty()?std::string("-"):install)+" "+(steam?std::to_string(steam):std::string("-"))+"\n";if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
+  +" "+(install.empty()?std::string("-"):install)+" "+(steam?std::to_string(steam):std::string("-"))+(teammateLights?" 1":" 0")+"\n";if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
  session_joined_report();
 }
 // --- Up to ten syringes in co-op (v0.6.1) ---------------------------------------------
@@ -524,7 +537,9 @@ void client_menu_patch(){
  std::error_code error;const auto bytes=std::filesystem::file_size(file,error);
  if(dos->e_magic!=IMAGE_DOS_SIGNATURE||nt->Signature!=IMAGE_NT_SIGNATURE||error||bytes!=1754112){log("[STORYCOOP_RC4] MENU co-op menu off: client.dll is not the expected game version\n");return;}
  std::string why;const int result=client_menu_apply(base,nt->OptionalHeader.SizeOfImage,reinterpret_cast<std::uint32_t>(base),why);
- if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();}
+ if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();
+  std::string light;teammateLights=patch_apply(teammate_light_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),light)!=0;
+  log(teammateLights?"[STORYCOOP_RC4] LIGHT teammates' flashlights drawn as beams\n":("[STORYCOOP_RC4] LIGHT teammates' flashlights stay plain: "+light+"\n").c_str());}
  if(result==1)log("[STORYCOOP_RC4] MENU co-op main menu set up in memory (the client.dll file is not changed)\n");
  else if(result==2)log("[STORYCOOP_RC4] MENU co-op main menu already in place\n");
  else {const std::string line="[STORYCOOP_RC4] MENU co-op menu off: "+why+"; the game's own menu stays\n";log(line.c_str());}

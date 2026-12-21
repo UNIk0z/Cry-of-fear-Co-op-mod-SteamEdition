@@ -815,6 +815,21 @@ def setup(game, uninstall=False, check_only=False):
 
 
 # ---------------------------------------------------------------- run
+# v0.12.8: the Proton version this game's prefix was last started with ("9.0-203", "GE-Proton9-20",
+# "experimental-10.0-20250101"); '' before the first start. The Steam friends list needs Proton 7 or newer.
+def proton_version(game):
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.normpath(game)))), 'compatdata', APP_ID, 'version')
+    try:
+        return open(path, encoding='utf-8', errors='replace').read(64).strip()
+    except OSError:
+        return ''
+
+
+def proton_too_old(version):
+    m = re.search(r'\d+', version)
+    return bool(m) and int(m.group()) < 7
+
+
 def run(game, dry=False):
     if not exists(game, 'cl_dlls/storycoop_rc4.dll'):
         raise Stop('The co-op mod is not installed in %s. Run the installer first (game closed).' % game)
@@ -833,6 +848,12 @@ def run(game, dry=False):
     if other:
         say('Warning: Cry of Fear add-ons found in %s (%s): move them out of the "addons" folder while playing co-op.'
             % (addons, ', '.join(other)))
+    proton = proton_version(game)
+    if proton:
+        say('Proton: %s' % proton)
+    if proton_too_old(proton):
+        say('Warning: the Steam friends list in Join needs Proton 7 or newer. In Steam: right-click Cry of Fear, Properties, '
+            'Compatibility, and pick a newer Proton.')
     args = ['-condebug', '-insecure']
     name = persona_name()
     if name:

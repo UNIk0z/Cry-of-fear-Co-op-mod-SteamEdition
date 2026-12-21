@@ -438,12 +438,29 @@ struct ScoreEntry {bool known=false;int frags=0,deaths=0,third=0,team=0;};
 std::array<ScoreEntry,33> scoreTable{};std::map<std::pair<int,int>,std::array<int,4>> scoreSent;
 struct ScoreCapture {bool active=false;int dest=0,to=0,bytes=0,shorts=0,index=0;std::array<int,4> values{};} scoreCapture;
 int scoreInfoMessage=0,scoreLines=0;
-void score_reset(){scoreTable={};scoreSent.clear();scoreCapture={};scoreLines=0;}
+extern std::map<std::pair<int,int>,float> playerPackets;
+void score_reset(){playerPackets.clear();scoreTable={};scoreSent.clear();scoreCapture={};scoreLines=0;}
 unsigned score_own_flags(Edict* e){void* p=nullptr;std::size_t n=0;return player_memory(e,p,n)?load<unsigned>(p,0x5d0)&0x3fu:0u;}
 int score_seen(int viewer,unsigned own,int index,int frags){
  if(frags<0||!(frags&0x29))return frags;
  const bool hide=index==viewer||(index==1&&(own&1u))||(index==2&&(own&2u)&&!(own&4u));
  return hide?frags&~0x29:frags;
+}
+// v0.12.8 (Katz 2026-12-20: "only a small surrounding light around the player that has either the glock flashlight on or the
+// phone flashlight on ... make sure that both players can see their flashlights whenever its on"). Client 10065260 draws
+// for another player's bit 1 (phone) a 60-unit glow, for bit 8 (Maglite) a 60-unit spot where it lands, for bits 2 (phone
+// light while something else is in the hand) and 4 (Glock) nothing. Its bit 0x20 is a real flashlight: 700 units, a 50
+// degree cone, gfx/flashlight2.tga, from the model's chest (attachment 3). A teammate whose light is on now goes to the
+// others with 0x20 alone; pev->frags on the server never holds it (light_frame), so the F key's light stays off. The
+// client's two faults in it are put right in memory (client-menu.hpp teammate_light_patches); a game that has not
+// reported them (sc_mdl's 9th word) gets the plain spots as before. His light goes out when he is down or in a scene, when
+// the viewer is in a scene, and 1 s after his entity stopped coming (it would stay lit where he was last seen).
+std::array<bool,33> beamClients{};std::map<std::pair<int,int>,float> playerPackets;   // {viewer, player} -> last sent (adapter.cpp AddToFullPack)
+bool in_scene(Edict* e);   // qol-runtime.hpp
+void player_packet(Edict* player,Edict* viewer){if(globals&&player!=viewer)playerPackets[{eng<int(__cdecl*)(Edict*)>(71)(viewer),eng<int(__cdecl*)(Edict*)>(71)(player)}]=load<float>(globals,0);}
+bool teammate_beam(int viewer,Edict* to,int index){
+ auto from=eng<Edict*(__cdecl*)(int)>(72)(index);if(!(score_own_flags(from)&0xfu)||!view_alive(from)||in_scene(from)||in_scene(to)||camera_view(to))return false;
+ const auto it=playerPackets.find({viewer,index});if(it==playerPackets.end())return false;const float age=load<float>(globals,0)-it->second;return age>=0&&age<=1.f;
 }
 void score_sync(){
  if(scoreInfoMessage<=0||!globals||!scoped())return;
@@ -451,9 +468,11 @@ void score_sync(){
   auto e=eng<Edict*(__cdecl*)(int)>(72)(viewer);void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n)){for(int i=1;i<33;++i)scoreSent.erase({viewer,i});continue;}
   const unsigned own=load<unsigned>(p,0x5d0)&0x3fu;
   for(int i=1;i<33;++i){const auto& t=scoreTable[i];if(!t.known)continue;
-   const std::array<int,4> want{{score_seen(viewer,own,i,t.frags),t.deaths,t.third,t.team}};auto it=scoreSent.find({viewer,i});if(it!=scoreSent.end()&&it->second==want)continue;
+   const bool beam=beamClients[viewer]&&i!=viewer;
+   const std::array<int,4> want{{beam?((t.frags>0?t.frags&~0x2f:0)|(teammate_beam(viewer,e,i)?0x20:0)):score_seen(viewer,own,i,t.frags),t.deaths,t.third,t.team}};auto it=scoreSent.find({viewer,i});if(it!=scoreSent.end()&&it->second==want)continue;
    eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,scoreInfoMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(i);for(int v:want)eng<void(__cdecl*)(int)>(50)(v);eng<void(__cdecl*)()>(47)();
-   if(want[0]!=t.frags&&scoreLines<40&&(it==scoreSent.end()||it->second[0]==t.frags)){++scoreLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d gets player %d's light flags %d without the plain spot (own textured spot kept)\n",viewer,i,t.frags);log(line);}
+   if(beam&&scoreLines<120&&((want[0]&0x20)!=0)!=(it!=scoreSent.end()&&(it->second[0]&0x20)!=0)){++scoreLines;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d sees player %d's flashlight %s\n",viewer,i,want[0]&0x20?"on":"off");log(line);}
+   if(!beam&&want[0]!=t.frags&&scoreLines<40&&(it==scoreSent.end()||it->second[0]==t.frags)){++scoreLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d gets player %d's light flags %d without the plain spot (own textured spot kept)\n",viewer,i,t.frags);log(line);}
    scoreSent[{viewer,i}]=want;}
  }
 }

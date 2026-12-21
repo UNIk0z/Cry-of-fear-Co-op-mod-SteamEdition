@@ -988,6 +988,17 @@ int main(int argc,char** argv_){
   downpour_map_changed();cvars["sc_downpour"]=0;store(globals,0x0c,mapBefore);downpour_world_spawned();assert(!downpour.on);
   engine[31]=lineBefore;engine[45]=contentsBefore;engine[28]=originBefore;rainDataMessage=0;setFogMessage=0;screenFadeMessage=fadeBefore;}
 
+ // v0.12.8 (Katz: no Steam friends in Join on Linux): Proton's Steam client hands out only the interface versions it was built with.
+ {struct FakeClient : steamabi::Client012 {
+   std::set<std::string> has;std::vector<std::string> asked;int one=0;
+   void pad0() override{}void pad1() override{}void pad2() override{}void pad3() override{}void pad4() override{}void pad6() override{}void pad7() override{}void pad11() override{}
+   void* GetISteamUser(int,int,const char* v) override{asked.push_back(v);return has.count(v)?&one:nullptr;}
+   void* GetISteamFriends(int,int,const char*) override{return nullptr;}void* GetISteamUtils(int,const char*) override{return nullptr;}
+   void* GetISteamMatchmaking(int,int,const char*) override{return nullptr;}void* GetISteamGenericInterface(int,int,const char*) override{return nullptr;}} client;
+  client.has={"SteamUser021","SteamUser022","SteamUser023"};assert(steam_user_interface(&client,1,1)&&client.asked==std::vector<std::string>{"SteamUser023"});                // Windows, Proton 8+
+  client.has={"SteamUser020","SteamUser021"};client.asked.clear();assert(steam_user_interface(&client,1,1)&&client.asked.back()=="SteamUser021");                             // Proton 7
+  client.has={"SteamUser020"};assert(!steam_user_interface(&client,1,1));assert(wine_version().empty());}
+
  std::puts("PASS v0.10 fixture: options, hardcore, scaling, dodge, ping, scare removed (v0.10.8), run timer, black and white, outline, hunted, bosses");
  std::puts("PASS v0.10.2 fixture: co-op doors without the wait (sc_doorwait 0), ownerless touches, unblocking pickup copies, key inside a door, fuse sockets, phone for everyone, story facing, no teleports, arrival loop");
  std::puts("PASS v0.10.3 fixture: doors that change the map wait for every living player (co-op zones and plain doors, the ending door), sc_doorwait 0 as v0.10.2");

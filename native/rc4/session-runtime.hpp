@@ -111,7 +111,7 @@ std::map<int,ModelReport> modelReports;
 std::map<int,int> playerLanguage;bool checkpoint_host(Edict* e);
 // v0.10: words 4 and 5 are the player's colour and black-and-white choice; run timer for new games and loads (qol2-runtime.hpp).
 void player_prefs_report(int index,const std::string& colour,const std::string& noir);void run_timer_set(double seconds);double run_timer_saved(int slot);
-bool model_report_command(Edict* e,const char* command);
+bool model_report_command(Edict* e,const char* command);extern std::array<bool,33> beamClients;   // story-runtime.hpp
 // v0.7: Simon's outfits, in the order of the client's clothes state 1..11. Each is a
 // player model built at install (scripts/simon-model.mjs), so every PC has them.
 struct ModelOutfit {const char* model;const char* label;};
@@ -206,6 +206,7 @@ bool model_report_command(Edict* e,const char* command){
  if(!command||std::strcmp(command,"sc_mdl")||!live(e))return false;
  auto arg=[](int i){const char* a=eng<const char*(__cdecl*)(int)>(83)(i);return std::string(a?a:"");};
  const std::string model=arg(1),hands=arg(2);const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index<1||index>32)return true;
+ beamClients[index]=arg(9)=="1";   // v0.12.8: his game draws teammates' flashlights (client-menu.hpp teammate_light_patches)
  if(!model_name_ok(model)||!(hands=="auto"||hands=="simon"||model_outfit(hands)||(hands_skin_name(hands)&&model_name_ok(hands.substr(3)))))return true;
  const std::string parts=arg(6);const int skins=hands_skin_name(hands)&&parts.size()==1&&parts[0]>='1'&&parts[0]<='7'?parts[0]-'0':0;
  auto& r=modelReports[index];if(r.model!=model||r.hands!=hands||r.skins!=skins){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d reports model %.32s, hands %.40s\n",index,model.c_str(),hands.c_str());log(line);}
@@ -659,7 +660,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.12.7 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.12.8 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}

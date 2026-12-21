@@ -29,6 +29,10 @@ int main(int argc,char** argv){
  if(argc<2||!std::filesystem::is_regular_file(std::filesystem::path(argv[1])/"cl_dlls"/"client.dll")){std::puts("SKIP patch lists: no game folder given");return 0;}
  const std::filesystem::path game=argv[1];
  auto client=mapped(game/"cl_dlls"/"client.dll");
+ // v0.12.8, teammates' flashlights: the function they sit in (the loop's start after the nop, the beam's "mulss"), and the -3.0.
+ {auto own=client;const auto at=[&](std::uint32_t va,std::vector<unsigned char> want){return std::equal(want.begin(),want.end(),own.begin()+(va-ClientPreferredBase));};
+  if(!at(0x1006528F,{0x89,0x45,0xf4})||!at(0x100652A0,{0x50,0xff,0x15})||!at(0x1006562B-5,{0xff,0x75,0xf4})||!at(0x1006559C,{0xf3,0x0f,0x59,0x05})||!at(0x1013EFA4,{0x00,0x00,0x40,0xc0})){std::puts("FAIL teammate light addresses");return 1;}
+  apply("teammate_light_patches",teammate_light_patches(),own);}
  // In the order the game runs them: the co-op menu first, then each box and the hold on top of it.
  apply("client_patches",client_patches(),client);
  for(const auto& [name,list]:std::vector<std::pair<const char*,std::vector<ClientPatch>>>{{"join_box_patches",join_box_patches()},{"model_box_patches",model_box_patches()},{"menu_hold_patches",menu_hold_patches()}}){apply(name,list,client);apply(name,list,client,true);}

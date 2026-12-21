@@ -198,18 +198,23 @@ int main(){
   // A climb with a step every few seconds, and one who waits with no key down: left alone.
   begin(a,16);for(int k=0;k<200;++k){time(20.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1)&&wire.empty());
   store(ev(cam),0x184,8);for(int k=0;k<200;++k){time(40.f+0.1f*k);if(k%40==0)store(ev(cam),16,static_cast<float>(k));ladder_guard_frame(p1);}assert(climbing(p1));
-  // W down and nothing moves for 6 s of game time. A gap with no word from his game does not count.
-  time(60.f);ladder_guard_frame(p1);time(70.f);ladder_guard_frame(p1);assert(climbing(p1));
-  for(int k=0;k<59;++k){time(70.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1));for(int k=59;k<63;++k){time(70.f+0.1f*k);ladder_guard_frame(p1);}
-  assert(off(a)&&wire==detached&&logged("(no step for 6 s with a key down)"));remove_(cam);
+  // v0.12.8: the longest start animation (models/ladder_climb_doctor.mdl climb_roofs_start_up, 5.43 s) with W held all along.
+  store(ev(cam),0x184,0);time(60.f);ladder_guard_frame(p1);store(ev(cam),0x184,8);for(int k=0;k<70;++k){time(61.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1)&&wire.empty());store(ev(cam),16,50.f);time(68.1f);ladder_guard_frame(p1);
+  // W down and nothing moves for 8 s of game time. A gap with no word from his game does not count.
+  time(69.f);ladder_guard_frame(p1);time(79.f);ladder_guard_frame(p1);assert(climbing(p1));
+  for(int k=0;k<79;++k){time(79.f+0.1f*k);ladder_guard_frame(p1);}assert(climbing(p1));for(int k=79;k<83;++k){time(79.f+0.1f*k);ladder_guard_frame(p1);}
+  assert(off(a)&&wire==detached&&logged("(no step for 8 s with a key down)"));remove_(cam);
   // The climb nobody steps (its slot lost, or its think stopped): let go after half a second. Katz's lock of 2026-12-20.
-  begin(a,16);store(pd(a),0x114,0u);time(80.f);ladder_guard_frame(p1);time(80.4f);ladder_guard_frame(p1);assert(load<std::uint32_t>(pd(p1),PlayerScene));time(80.6f);ladder_guard_frame(p1);
+  begin(a,16);store(pd(a),0x114,0u);time(90.f);ladder_guard_frame(p1);time(90.4f);ladder_guard_frame(p1);assert(load<std::uint32_t>(pd(p1),PlayerScene));time(90.6f);ladder_guard_frame(p1);
   assert(off(a)&&wire==detached&&logged("(no ladder steps his climb)"));remove_(cam);
   begin(a,16);store(ev(a),0x104,0.f);time(81.f);ladder_guard_frame(p1);time(81.4f);ladder_guard_frame(p1);time(81.7f);ladder_guard_frame(p1);assert(off(a));remove_(cam);
   // A climb camera the position test does not take for this ladder's (2000 units up): climbing() says no, the net still frees him.
   begin(a,16);store(ev(cam),16,2000.f);ladder_frame();assert(!climbing(p1)&&load<unsigned>(ev(p1),0x1a8)&LadderFrozen);time(82.f);ladder_guard_frame(p1);time(82.4f);ladder_guard_frame(p1);time(82.8f);ladder_guard_frame(p1);assert(off(a));remove_(cam);
   // Moved by something else (a teleport), and down.
   begin(a,16);time(83.f);ladder_guard_frame(p1);store(ev(p1),8,160.f);ladder_guard_frame(p1);assert(climbing(p1));store(ev(p1),8,400.f);ladder_guard_frame(p1);assert(off(a)&&logged("(he was moved away from it)"));remove_(cam);
+  // v0.12.8: E pressed in the air over a shaft. The frozen body falls to the floor; the climb goes on. Put up 200 units: moved.
+  begin(a,16);time(83.5f);ladder_guard_frame(p1);store(ev(p1),16,-500.f);ladder_guard_frame(p1);assert(climbing(p1)&&wire.empty());
+  for(int k=1;k<=25;++k){store(ev(p1),8,20.f*k);ladder_guard_frame(p1);}assert(climbing(p1)&&wire.empty());store(ev(p1),16,200.f);ladder_guard_frame(p1);assert(off(a)&&logged("(he was moved away from it)"));store(ev(p1),8,0.f);store(ev(p1),16,0.f);remove_(cam);
   begin(a,16);time(84.f);ladder_guard_frame(p1);store(ev(p1),0x174,2);ladder_guard_frame(p1);assert(off(a)&&logged("(he is down)"));remove_(cam);
   // While a scene's camera has him: off the ladder at once, the freeze when the scene is over, no word to his view.
   {begin(a,16);auto scene=make(17,"trigger_camera","","",0x100,0.f);view_seen(scene,p1);assert(ladder_let_go(p1,"test",true)&&slot(a)==0&&wire.empty()&&load<unsigned>(ev(p1),0x1a8)==(0x8u|LadderNotarget|LadderFrozen)&&ladderRelease.size()==1);

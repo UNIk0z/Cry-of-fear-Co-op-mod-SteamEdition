@@ -88,7 +88,22 @@ class NetUtils004 {public:
 #undef SC_PAD
 }  // namespace steamabi
 
-constexpr const char* CoopVersion="v0.12.7";
+// v0.12.8 (Katz 2026-12-20: "steam friends in the join simons game doesnt appear on linux"). Under Proton the Steam client
+// is its lsteamclient, which hands out only the versions it was built with and nothing for any other: Proton 8 and later
+// have SteamUser023, Proton 7.0 ends at SteamUser021 (lsteamclient/win_constructors_table.dat of each branch). There the
+// relay was off without a word, and Join opened the IP box instead of the friends page. GetSteamID, the one method used,
+// is slot 2 in all three. The other interfaces asked for are in every Proton from 7.0 on, with the same slots.
+inline steamabi::User023* steam_user_interface(steamabi::Client012* c,int user,int pipe){
+ for(const char* v:{"SteamUser023","SteamUser022","SteamUser021"})if(void* u=c->GetISteamUser(user,pipe,v))return static_cast<steamabi::User023*>(u);
+ return nullptr;
+}
+// Wine's own version (Proton), or "" on Windows.
+std::string wine_version(){
+ HMODULE nt=GetModuleHandleW(L"ntdll.dll");auto f=nt?reinterpret_cast<const char*(__cdecl*)()>(GetProcAddress(nt,"wine_get_version")):nullptr;
+ const char* v=f?f():nullptr;return v?std::string(v).substr(0,32):std::string{};
+}
+
+constexpr const char* CoopVersion="v0.12.8";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -102,10 +117,12 @@ public:
   if(!client||!userHandle||!pipeHandle){why="steam_api.dll has no SteamClient";return false;}
   auto c=client();const int user=userHandle(),pipe=pipeHandle();if(!c||!user||!pipe){why="Steam is not running for this game";return false;}
   pipe_=pipeHandle;
-  user_=static_cast<steamabi::User023*>(c->GetISteamUser(user,pipe,"SteamUser023"));friends_=static_cast<steamabi::Friends017*>(c->GetISteamFriends(user,pipe,"SteamFriends017"));
+  user_=steam_user_interface(c,user,pipe);friends_=static_cast<steamabi::Friends017*>(c->GetISteamFriends(user,pipe,"SteamFriends017"));
   utils_=static_cast<steamabi::Utils010*>(c->GetISteamUtils(pipe,"SteamUtils010"));mm_=static_cast<steamabi::Matchmaking009*>(c->GetISteamMatchmaking(user,pipe,"SteamMatchMaking009"));
   net_=static_cast<steamabi::NetMessages002*>(c->GetISteamGenericInterface(user,pipe,"SteamNetworkingMessages002"));netUtils_=static_cast<steamabi::NetUtils004*>(c->GetISteamGenericInterface(user,pipe,"SteamNetworkingUtils004"));
-  if(!user_||!friends_||!utils_||!mm_||!net_||!netUtils_){why="the Steam client did not hand out its networking interfaces";return false;}
+  if(!user_||!friends_||!utils_||!mm_||!net_||!netUtils_){
+   why=std::string("the Steam client has no ")+(!user_?"SteamUser021-023":!friends_?"SteamFriends017":!utils_?"SteamUtils010":!mm_?"SteamMatchMaking009":!net_?"SteamNetworkingMessages002":"SteamNetworkingUtils004");
+   const auto wine=wine_version();if(!wine.empty())why+=" (Wine "+wine+": use Proton 7 or newer)";return false;}
   const int zero=0;iceOff=netUtils_->SetConfigValue(104,1,0,1,&zero);   // k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, global, int32 0: relay only, no IP shared
   // v0.12.3: as CoFLink: a 16 MB send buffer and 256 KB/s to 2 MB/s send rates (SendBufferSize 9, SendRateMin 10,
   // SendRateMax 11), so a burst of game packets is not dropped.
@@ -253,7 +270,8 @@ bool relay_ready(){
  if(!r.steam.bind(r.why)){log(("[STORYCOOP_RC4] RELAY off: "+r.why+"\n").c_str());return false;}
  r.core=new steamrelay::Relay(r.steam);timeBeginPeriod(1);
  if(!r.worker.start(&relay_step,nullptr)){r.why="no thread for the relay";log("[STORYCOOP_RC4] RELAY off: no thread\n");return false;}
- r.ready=true;log(("[STORYCOOP_RC4] RELAY ready (Steam relay network "+r.steam.relay_network()+(r.steam.iceOff?", no direct connections)\n":", direct connections could not be turned off)\n")).c_str());return true;
+ r.ready=true;log(("[STORYCOOP_RC4] RELAY ready (Steam relay network "+r.steam.relay_network()+(r.steam.iceOff?", no direct connections)\n":", direct connections could not be turned off)\n")).c_str());
+ const auto wine=wine_version();if(!wine.empty())log(("[STORYCOOP_RC4] RELAY running under Wine "+wine+" (Proton)\n").c_str());return true;
 }
 // DllMain, DLL_PROCESS_DETACH: when the engine unloads this DLL (it quits, or restarts its video) the relay thread
 // must not run on in it. At process end (reserved set) Windows has already stopped the thread.
@@ -289,7 +307,7 @@ std::uint64_t steam_own_id(){
  auto client=reinterpret_cast<steamabi::Client012*(__cdecl*)()>(GetProcAddress(api,"SteamClient"));
  auto userHandle=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(api,"SteamAPI_GetHSteamUser"));auto pipeHandle=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(api,"SteamAPI_GetHSteamPipe"));
  if(!client||!userHandle||!pipeHandle)return 0;auto c=client();const int user=userHandle(),pipe=pipeHandle();if(!c||!user||!pipe)return 0;
- auto u=static_cast<steamabi::User023*>(c->GetISteamUser(user,pipe,"SteamUser023"));return u?u->GetSteamID().value:0;
+ auto u=steam_user_interface(c,user,pipe);return u?u->GetSteamID().value:0;
 }
 struct SteamAnnounce {bool done=false;int tries=0;};SteamAnnounce steamAnnounce;
 void steam_id_announce(){
@@ -306,6 +324,7 @@ void relay_notice(const std::string& text){if(engine[80]){auto e=eng<Edict*(__cd
 // the power button close the panel in the client and send stopcomputer, so Next shows the page again (as the Hands
 // page does). The relay scans the friends' games every 3 s while the page is open, and the page follows the list.
 // Without Steam, the picture or the panel, Join opens the IP join box at once. The console commands stay.
+void relay_print(const std::string& text);
 struct FriendsBox {Edict* who=nullptr;int serial=-1;std::size_t marked=0;std::uint64_t markedLobby=0;std::vector<steamrelay::HostRow> rows;std::string shown,note,linking;};
 FriendsBox friendsBox;
 constexpr const char* FriendsPicture="gfx/vgui/sc_mbf.tga";
@@ -329,7 +348,10 @@ bool friends_box_command(Edict* e,const char* command){
  if(!std::strcmp(command,"sc_modelbox")){friends_box_close(nullptr);return false;}
  if(!std::strcmp(command,"sc_joinbox")){
   friends_box_close(nullptr);
-  if(computerMessage<=0||!live(e)||!friends_picture_ready()||!relay_ready())return false;   // the IP join box (client-menu.hpp)
+  if(computerMessage<=0||!live(e))return false;   // the IP join box (client-menu.hpp)
+  // v0.12.8: why the friends page does not open is said, not only logged.
+  if(!friends_picture_ready()){log("[STORYCOOP_RC4] FRIENDS page off: gfx/vgui/sc_mbf.tga is missing\n");relay_notice("Steam friends list off:\ninstall the co-op mod again.");return false;}
+  if(!relay_ready()){relay_notice("Steam friends list off.\nThe reason is in the co-op log.");relay_print("Steam friends list off: "+relayRuntime.why+"\n");return false;}
   model_box_close(nullptr);if(joinBox.who)join_box_close(nullptr);
   if(!model_box_text(true))return false;
   if(!model_box_set_picture(FriendsPicture)){model_box_text(false);return false;}
