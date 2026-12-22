@@ -22,7 +22,7 @@ test('collision off by default: the adapter, the save options, the cvar and the 
  assert.ok(read('native/rc4/checkpoint.hpp').includes('struct SessionOptions {bool have=false;int maxPlayers=2,collision=0,friendlyFire=0;};'));
  assert.ok(read('native/rc4/session-runtime.hpp').includes('cvar_t collisionCvar{const_cast<char*>("sc_collision"),const_cast<char*>("0"),0,0.f,nullptr};'));
  assert.ok(read('scripts/menu/sc_setup.scr').includes('\t"sc_collision"\n\t{\n\t\t"Players collide"\n\t\t{ BOOL }\n\t\t{ "0" }\n\t}'));
- const ps=read('scripts/install-story-package.ps1');assert.ok(ps.includes("-and $setupText -match 'Players collide' -and $setupText -match 'sc_pursuer';")&&ps.includes(",'Players collide','sc_pursuer' |"));
+ const ps=read('scripts/install-story-package.ps1');assert.ok(ps.includes("-and $setupText -match 'Players collide' -and $setupText -match 'sc_pursuer' -and $setupText -match 'sc_flashlight';")&&ps.includes(",'Players collide','sc_pursuer','sc_flashlight' |"));
 });
 test('quit: the relay thread says bye and parks before quit/exit; idle it leaves Steam alone',()=>{
  const r=read('native/rc4/relay-runtime.hpp');
@@ -55,7 +55,7 @@ test('MP9: no donator-only gate (Katz, second build): the flag after CmdStart an
  const a=read('native/rc4/adapter.cpp');
  assert.ok(a.includes('constexpr std::size_t PlayerDonator=0xc4,PlayerAllowedTmp=0x3b4;')&&a.includes(' if(v==0)store<int>(p,PlayerDonator,1);else if(v==3)store<int>(p,PlayerDonator,2);\n store<int>(p,PlayerAllowedTmp,1);'));
  assert.ok(a.includes('native<void(__cdecl*)(Edict*)>(18)(e);if(verified)mp9_open(e,false);'));
- assert.ok(a.includes('native<void(__cdecl*)(const Edict*,const void*,unsigned int)>(43)(actor,command,seed);\n auto e=const_cast<Edict*>(actor);if(verified){mp9_open(e,true);'));
+ assert.ok(a.includes('native<void(__cdecl*)(const Edict*,const void*,unsigned int)>(43)(actor,command,seed);\n auto e=const_cast<Edict*>(actor);if(verified){command_tick(e);mp9_open(e,true);'));
  assert.ok(a.includes('if(name&&std::strcmp(name,"DevDonator")==0&&bytes==2)devDonatorMessage=id;')&&a.includes('{devdonator_begin(type);downpour_fade_begin(')&&a.includes('void __cdecl write_byte(int value){value=devdonator_byte(value);'));
 });
 test('level change: the host\'s relay leaves out a friend\'s packets from before the new map\'s first packet (second build)',()=>{
@@ -73,12 +73,12 @@ test('v0.12.6 package: the delivered v0.12.5 third build is the parent, its own 
  const readme=read('docs/V0126_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.6')&&read('docs/V0126_START.md').includes('"Cry of Fear Co-op v0.12.6.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.6')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.13.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.13.2 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.0 developed by'));
 });
 
 test('v0.12.6 review: a departed player counts nowhere, and the next player in his slot starts fresh',()=>{
  const adapter=read('native/rc4/adapter.cpp'),coop=read('native/rc4/coop-runtime.hpp'),checkpoint=read('native/rc4/checkpoint-runtime.hpp'),camera=read('native/rc4/camera-runtime.hpp');
- assert.match(adapter,/void __cdecl put\(Edict\* e\)\{crumb\("putinserver",e\);player_slot_fresh\(e\);native</);   // before the game makes the new player
+ assert.match(adapter,/void __cdecl put\(Edict\* e\)\{crumb\("putinserver",e\);player_slot_fresh\(e\);command_tick\(e\);native</);   // before the game makes the new player
  assert.match(adapter,/bool player_left\(Edict\* e\)\{[^\n]*0x264\)!=0\.f/);
  for(const [name,text,line] of [['player_memory',adapter,/bool player_memory\([^]*?return false;/],['connected_players',checkpoint,/std::vector<Edict\*> connected_players\(\)\{[^\n]*/],['view_alive',camera,/bool view_alive\([^\n]*/],['player_ready_for_move',coop,/bool player_ready_for_move\([^\n]*/]])assert.ok(text.match(line)?.[0].includes('player_left(e)'),name);
  // Every record kept per (player, serial) on a map is in the list, or is named there as staying.

@@ -187,6 +187,9 @@ $bad=@($bad | Where-Object { -not ($otherSha.ContainsKey($_) -and [IO.File]::Exi
 # v0.1: the CO-OP title (built from this PC's own title) is optional too.
 $built=@($catalog.extras | Where-Object { $null -ne $_ -and $null -ne $_.deltaFrom } | ForEach-Object { $_.target.Replace('/','\') })
 $bad=@($bad | Where-Object { -not ($built -contains $_ -and -not [IO.File]::Exists((Join-Path $game $_))) })
+# v0.13.3: so is a model built from this PC's own files; the installer said above which one it left out, and why.
+$skippable=@($catalog.extras | Where-Object { $null -ne $_ -and $_.optional -and $_.build } | ForEach-Object { $_.target.Replace('/','\') })
+$bad=@($bad | Where-Object { -not ($skippable -contains $_ -and -not [IO.File]::Exists((Join-Path $game $_))) })
 # v0.9: a player's own settings files (sc_setup.scr, storycoop_server.cfg, storycoop_comfort.cfg) may hold his changes.
 $bad=@($bad | Where-Object { -not ($mutable.ContainsKey($_) -and [IO.File]::Exists((Join-Path $game $_))) })
 # v0.10.7: a co-op binary written a moment ago and gone now was taken by the antivirus (the adapter first).

@@ -33,7 +33,7 @@ void carry_seed(const std::vector<SavedPlayer>& saved){for(const auto& p:saved)i
 bool carry_departing(Edict* e){
  if(!scoped()||checkpointRestoreFailed||!live(e)||std::strcmp(classname(e),"player")||player_left(e))return false;
  if(loadingCheckpoint){auto r=restoredPlayers.find(e);if(r==restoredPlayers.end()||r->second!=serial(e))return false;}
- const auto identity=player_identity(e);SavedPlayer p;if(identity.empty()||!client_ready(e)||!capture_player(e,p,false,true))return false;
+ const auto identity=player_identity(e);SavedPlayer p;if(identity.empty()||respawn_record(e)||!client_ready(e)||!capture_player(e,p,false,true))return false;
  carryBank[identity]=std::move(p);return true;
 }
 // v0.1: every map change of the story goes through the engine's ChangeLevel
@@ -61,7 +61,7 @@ void carry_frame(Edict* e){
  // is 0 (1007C987); in co-op every recorder offers the save at once.
  if(!load<unsigned char>(p,0x21d8))store<unsigned char>(p,0x21d8,1);
  if(loadingCheckpoint){auto r=restoredPlayers.find(e);if(r==restoredPlayers.end()||r->second!=serial(e))return;}
- const auto identity=player_identity(e);if(identity.empty()||!client_ready(e))return;
+ const auto identity=player_identity(e);if(identity.empty()||!client_ready(e))return;identity_seen(e,identity);
  const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
  auto done=carryDone.find(e);
  if(done==carryDone.end()||done->second!=serial(e)){
@@ -93,7 +93,8 @@ void carry_frame(Edict* e){
   carryEntry[identity]=now;carryBank[identity]=std::move(now);return;
  }
  if(departedPlayers.count(identity))return;   // not given back yet: the empty bag is no record
- const float t=load<float>(globals,0);auto& next=carryNext[e];if(t<next)return;next=t+1.f;
+ if(respawn_record(e))return;   // v0.14.0: his items come back in a moment, the empty bag is no record
+ const float t=load<float>(globals,0);auto& next=carryNext[e];if(t<next)return;next=t+1.f;live_pose_seen(e,identity);
  // v0.12.3 (Katz: "if i took a pistol in 1 level and then took a shotgun, the state of inventory that gets saved to the
  // rest of the players is -1 move ... so only the pistol gets saved"): one item that could not be read failed this whole
  // read, so the record stayed at what he had before, and a save, a respawn, a rejoin and the next level change all used
@@ -116,7 +117,8 @@ void team_waiting_clear(const std::string& identity);
 void bag_wiped(Edict* e){equip_cancel(e);const auto identity=player_identity(e);team_waiting_clear(identity);SavedPlayer p;if(!identity.empty()&&capture_player(e,p,false)){carryEntry[identity]=p;carryBank[identity]=std::move(p);}}
 // The last good record of a player who cannot be captured right now (the
 // partner of the one saving is on a ladder, in a scene, reviving...).
-const SavedPlayer* carry_record(Edict* e){const auto identity=player_identity(e);auto it=carryBank.find(identity);return identity.empty()||it==carryBank.end()?nullptr:&it->second;}
+const SavedPlayer* carry_record_of(const std::string& identity){auto it=carryBank.find(identity);return identity.empty()||it==carryBank.end()?nullptr:&it->second;}
+const SavedPlayer* carry_record(Edict* e){return carry_record_of(player_identity(e));}
 
 // --- The held weapon and dual wield come back (v0.5) --------------------------------
 // Playtest: "players revert to the knife" after a level change or a load (logs:
@@ -588,6 +590,11 @@ Edict* rescue_partner(Edict* e);   // below
 struct FallBack {int serial=-1;SavedPlayer record;bool have=false;Edict* partner=nullptr;int partnerSerial=-1;float due=-1;bool down=false,revived=false,itemsDone=false;float fellAt=-1;};
 std::unordered_map<Edict*,FallBack> fallBacks;
 float distance2(Edict* a,Edict* b){auto p=vars(a),q=vars(b);float d=0;if(p&&q)for(int k=0;k<3;++k){const float x=load<float>(p,8+k*4)-load<float>(q,8+k*4);d+=x*x;}return d;}
+// v0.14.0: between a respawn that emptied him and the return of his items (fall_back_frame) his record is the one from before.
+const SavedPlayer* respawn_record(Edict* e){
+ auto it=fallBacks.find(e);if(it==fallBacks.end())return nullptr;const auto& b=it->second;
+ return b.serial==serial(e)&&b.have&&!b.itemsDone&&!b.revived&&view_alive(e)&&!(b.down&&lose_items_on())?&b.record:nullptr;
+}
 void fall_back_frame(Edict* e){
  auto it=fallBacks.find(e);if(it==fallBacks.end()||!globals)return;auto& b=it->second;if(b.serial!=serial(e)){fallBacks.erase(it);return;}
  if(!view_alive(e))return;const float now=load<float>(globals,0);if(b.due<0){b.due=now+0.5f;return;}if(now<b.due)return;
@@ -1243,13 +1250,13 @@ void boss_save_frame(){
 // applied, alive, not in a scene, the load wait over, 3 s settled), it is saved into the hidden slot 6 as the
 // boss fight is; no menu lists it. A game over then loads the newest save of the map (this one, or a tape save
 // made later), so everyone gets back what they had when they came in. Not when this session already has a save
-// of the map (loaded or made: it is newer), not with saving off (sv_coop_nosave), not during a boss fight.
+// of the map from this visit (loaded or made: it is newer; v0.13.4 third build: one from an earlier visit is not), not with saving off (sv_coop_nosave), not during a boss fight.
 bool team_settled(Edict* e);   // below
 struct ArrivalSave {bool done=false;float start=-1,settledAt=-1,next=0;} arrivalSave;
 void arrival_save_frame(){
  if(arrivalSave.done||!scoped()||!globals||bossOver||!checkpoint_map(map_name()))return;
  const float now=load<float>(globals,0);if(arrivalSave.start<0||now<arrivalSave.start)arrivalSave.start=now;
- if(hardcore_nosave()||sessionSave.map==map_name()||legacy_checkpoint_map(map_name())){arrivalSave.done=true;return;}   // s4_start*: saved only at its two recorders
+ if(hardcore_nosave()||(sessionSave.map==map_name()&&!sessionSave.old)||legacy_checkpoint_map(map_name())){arrivalSave.done=true;return;}   // s4_start*: saved only at its two recorders
  if(now-arrivalSave.start>180.f){arrivalSave.done=true;log("[STORYCOOP] AUTOSAVE map arrival: nobody was settled for 3 minutes, not saved\n");return;}
  if(loadWait.armed||loadWait.pending||boss_fight()||(loadingCheckpoint&&!hostConfirmed))return;
  const auto players=connected_players();
@@ -2054,8 +2061,9 @@ std::vector<std::pair<Edict*,int>> collisionOff;
 bool collision_off(){return scoped()&&(!sessionOptions.have||!sessionOptions.collision);}
 void collision_restore(){for(const auto& [p,s]:collisionOff)if(live(p))store(vars(p),0x10c,s);collisionOff.clear();}
 void collision_pre(Edict* e){
- collision_restore();if(!collision_off()||!globals)return;
+ collision_restore();if(!scoped()||!globals)return;const bool all=collision_off();
  for(int i=1;i<=load<int>(globals,0x90);++i){auto p=eng<Edict*(__cdecl*)(int)>(72)(i);auto v=vars(p);if(p==e||!live(p)||!v||std::strcmp(classname(p),"player"))continue;
+  if(!all&&!climb_camera_now(p))continue;   // v0.13.4: collision on: a climber's body waits at the foot unseen (story-runtime.hpp climb_state), nobody bumps into it
   const int solid=load<int>(v,0x10c);if(solid==0)continue;collisionOff.push_back({p,solid});store(v,0x10c,0);}
 }
 // v0.5.5 (Katz 2026-10-23: "FIX THE SKIP BUTTON"): in a dev run R, SPACE and

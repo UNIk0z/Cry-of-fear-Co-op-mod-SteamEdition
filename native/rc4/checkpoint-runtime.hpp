@@ -21,7 +21,9 @@ int requestedRecorder=0;
 std::unordered_map<Edict*,std::string> checkpointWait;
 // coop-fixes-008: the save this session last committed or loaded, and the
 // map the game restarted because every player was dead (game over).
-struct SessionSave {int slot=0;std::string map;} sessionSave;std::string gameOverMap;
+// v0.13.4 third build (review): old once the party has left that map. Back on it without a newer save, the save is from
+// before everything done since, so neither the arrival autosave nor a game over may take it for the map's save.
+struct SessionSave {int slot=0;std::string map;bool old=false;} sessionSave;std::string gameOverMap;
 struct MapEntryGlobals {std::string map;GlobalSnapshot globals;};MapEntryGlobals mapEntryGlobals;   // v0.12.6: map_entry_globals
 std::vector<SavedPlayer>::iterator checkpoint_role_record(Edict* e);
 void carry_seed(const std::vector<SavedPlayer>& saved);
@@ -241,6 +243,7 @@ void quick_notice_frame(Edict* e){
 // readable=true (v0.12.3, the fall-back records only): an inventory name or an item that cannot be read is left out
 // (captureNote says what) instead of failing the whole read, and a held item that is not among them is no reason to fail.
 std::string captureNote;
+void rejoin_bank(Edict* e);bool rejoin_pending(const std::string& identity);void rejoin_loaded();   // story-runtime.hpp (v0.14.0)
 bool capture_player(Edict* actor,SavedPlayer& result,bool strict=true,bool readable=false){
  captureNote.clear();void* p=nullptr;std::size_t n=0;auto ev=vars(actor);if(!ev||!player_memory(actor,p,n))return checkpoint_fail("player memory unavailable");
  if(load<int>(ev,0x174)!=0||load<float>(ev,0x164)<=0)return checkpoint_fail("player dead or down");
@@ -279,7 +282,7 @@ void checkpoint_summary(const char* phase,int index,const SavedPlayer& p){
  char line[260]{};std::snprintf(line,sizeof(line),"[STORYCOOP] CHECKPOINT %s player=%d health=%.0f stamina=%.0f weapons=%u inventory=%u reserve=%d equipped=%s\n",phase,index,p.health,p.stamina,static_cast<unsigned>(p.weapons.size()),static_cast<unsigned>(items),reserve,p.equipped.empty()?"-":p.equipped.c_str());log(line);
 }
 void bank_player(const SavedPlayer& value){auto it=std::find_if(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& p){return p.identity==value.identity;});if(it==playerBank.end())playerBank.push_back(value);else *it=value;}
-void checkpoint_capture_departing(Edict* e){if(!scoped()||checkpointRestoreFailed||player_left(e))return;if(loadingCheckpoint){auto restored=restoredPlayers.find(e);if(!hostConfirmed||restored==restoredPlayers.end()||restored->second!=serial(e))return;}SavedPlayer p;if(capture_player(e,p))bank_player(p);}
+void checkpoint_capture_departing(Edict* e){if(!scoped()||checkpointRestoreFailed||player_left(e))return;if(loadingCheckpoint){auto restored=restoredPlayers.find(e);if(!hostConfirmed||restored==restoredPlayers.end()||restored->second!=serial(e))return;}SavedPlayer p;if(capture_player(e,p))bank_player(p);else rejoin_bank(e);}
 bool helper_use_pairs(const char* type,const std::vector<std::pair<std::string,std::string>>& pairs,Edict* actor){
  if(!engine[23]||!engine[67]||!engine[22]||!original[1]||!original[3]||!original[6])return false;
  int id=eng<int(__cdecl*)(const char*)>(67)(type);Edict* helper=eng<Edict*(__cdecl*)(int)>(23)(id);if(!live(helper))return false;
@@ -495,9 +498,12 @@ constexpr int AutosaveSlot=6;
 bool checkpoint_autosave(const char* why){
  Edict* host=globals&&engine[72]?eng<Edict*(__cdecl*)(int)>(72)(1):nullptr;if(!checkpoint_host(host)||!view_alive(host))return false;
  const int slot=checkpointSlot,recorder=requestedRecorder;checkpointSlot=AutosaveSlot;requestedRecorder=1;autosaveQuiet=true;
+ // v0.13.4 third build (review): saved means THIS save was written. The arrival autosave sits in the same slot on the same map, so
+ // a refused boss-fight save used to count as saved and was never tried again.
+ const SessionSave before=sessionSave;sessionSave={};
  checkpoint_save(host);
  autosaveQuiet=false;checkpointSlot=slot;requestedRecorder=recorder;
- const bool saved=sessionSave.slot==AutosaveSlot&&sessionSave.map==map_name();
+ const bool saved=sessionSave.slot==AutosaveSlot;if(!saved)sessionSave=before;
  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP] AUTOSAVE %s on %s: %s\n",why,map_name(),saved?"saved":"not saved yet");log(line);return saved;
 }
 int argument_number(int i){const char* s=eng<const char*(__cdecl*)(int)>(83)(i);if(!s||!*s)return -1;int n=0;for(;*s;++s){if(*s<'0'||*s>'9'||n>100000)return -1;n=n*10+(*s-'0');}return n;}
@@ -518,7 +524,7 @@ bool checkpoint_stage(Checkpoint value,bool backup,int slot){
  state_load_slot(slot,value);
  // v0.3 audit: a player not restored yet (still joining) when the map is left
  // keeps the save's record for the next map (carry_seed); it used to be dropped.
- carry_reset();sessionSave={slot,value.map};loadedCheckpoint=std::move(value);playerBank=loadedCheckpoint.players;carry_seed(playerBank);loadingCheckpoint=true;hostConfirmed=false;restoredPlayers.clear();checkpointWait.clear();checkpointSlot=slot;
+ carry_reset();rejoin_loaded();sessionSave={slot,value.map};loadedCheckpoint=std::move(value);playerBank=loadedCheckpoint.players;carry_seed(playerBank);loadingCheckpoint=true;hostConfirmed=false;restoredPlayers.clear();checkpointWait.clear();checkpointSlot=slot;
  log(backup?"[STORYCOOP] LOAD staged from valid BACKUP before map entities; waiting for host identity and native HUD.\n":"[STORYCOOP] LOAD staged before map entities; waiting for host identity and native HUD.\n");return true;
 }
 // Continue queues the fully validated payload BEFORE +map. Worldspawn consumes
@@ -584,9 +590,9 @@ void checkpoint_world_ready(){
  // save is on the restarted map, load it exactly like Continue: positions,
  // inventories, quick keys, taken pickups and opened doors.
  if(!checkpointPrepared&&!gameOverMap.empty()){
-  const std::string over=gameOverMap;gameOverMap.clear();
+  const std::string over=gameOverMap;gameOverMap.clear();if(over!=map_name())sessionSave.old=true;   // everyone was dead, yet the party went on to another map
   auto dir=checkpoint_directory();Checkpoint value;bool backup=false;char line[200]{};
-  if(over==map_name()&&sessionSave.map==over&&!dir.empty()&&read_checkpoint(dir,sessionSave.slot,value,backup)&&value.map==over){
+  if(over==map_name()&&sessionSave.map==over&&!sessionSave.old&&!dir.empty()&&read_checkpoint(dir,sessionSave.slot,value,backup)&&value.map==over){
    loadedCheckpoint=std::move(value);checkpointSlot=sessionSave.slot;checkpointPrepared=true;checkpointPreparedBackup=backup;
    std::snprintf(line,sizeof(line),"[STORYCOOP] GAME OVER restart of %s: loading the last save (slot%d)\n",over.c_str(),checkpointSlot);
   }else if(over==map_name()&&mapEntryGlobals.map==over){
@@ -646,6 +652,9 @@ void checkpoint_player_frame(Edict* e){
  // is, by construction, the host who saved. An exact identity match is
  // preferred; otherwise the host role selects the owner record.
  if(!hostConfirmed){if(checkpoint_host(host)){hostConfirmed=true;if(player_identity(host)!=loadedCheckpoint.owner)log("[STORYCOOP] RESTORE host matched by role (identity changed or unavailable)\n");}else {checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: listen-server host not ready.\n");return;}}
+ // v0.14.0: he left this loaded game after his restore (a crash) and is back in another slot: what he left with counts
+ // (rejoin_frame), not the save's older record.
+ if(rejoin_pending(identity)){restoredPlayers[e]=serial(e);return;}
  if(identity.empty()){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: stable player identity unavailable (Steam pending or several unidentified guests).\n");return;}int duplicates=0;for(int i=1;i<=load<int>(globals,0x90);++i){auto other=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(other)&&identity==player_identity(other))++duplicates;}if(duplicates!=1){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: duplicate identities; assign distinct saved profiles.\n");return;}
  auto it=checkpoint_record_for(e,identity);
  if(it==playerBank.end()){it=checkpoint_role_record(e);if(it!=playerBank.end())log(checkpoint_host(e)?"[STORYCOOP] RESTORE host record matched by role\n":"[STORYCOOP] RESTORE guest record matched by role (single unmatched guest and record)\n");}
@@ -662,7 +671,7 @@ void checkpoint_player_frame(Edict* e){
 // rest of the session, on every later map and every autosave too. It now holds on the map where it failed only:
 // what the next map carries is the game as it goes on, and a save there goes to the slot the host picks.
 void checkpoint_map_changed(){
- loadingCheckpoint=false;restoredPlayers.clear();
+ loadingCheckpoint=false;restoredPlayers.clear();if(gameOverMap.empty())sessionSave.old=true;   // a game-over restart stays on the map
  if(playerRestoreFailed){playerRestoreFailed=false;log("[STORYCOOP] Saving allowed again: the map where a player restore failed is left\n");}
 }
 // --- Save slot choice (coop-fixes-012, user request) ---------------------------

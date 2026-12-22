@@ -52,6 +52,12 @@ int main(int argc,char** argv){
  p.identity="profile:third";v.players.push_back(p);p.identity="profile:fourth";v.players.push_back(p);assert(decode_checkpoint(encode_checkpoint(v),loaded)&&loaded.players.size()==4);
  const std::filesystem::path dir(argv[1]);assert(commit_checkpoint(dir,1,v));bool backup=false;assert(read_checkpoint(dir,1,loaded,backup)&&!backup);v.players[0].health=64;assert(commit_checkpoint(dir,1,v));assert(read_checkpoint(dir,1,loaded,backup)&&loaded.players[0].health==64&&!backup);
  {std::ofstream f(dir/"slot1.cofsave",std::ios::binary|std::ios::trunc);f<<"damaged";}
- assert(read_checkpoint(dir,1,loaded,backup)&&backup&&loaded.players[0].health==83);assert(!commit_checkpoint(dir,1,v));assert(!commit_checkpoint(dir,7,v)&&!commit_checkpoint(dir,0,v));   // v0.7: slots 1-5
- std::puts("PASS checkpoint format and actual Windows atomic files: distinct/four retained identities, inventory/ammo/code round trip, corruption/truncation/path/identity rejection, backup recovery and corrupt-primary commit refusal");
+ assert(read_checkpoint(dir,1,loaded,backup)&&backup&&loaded.players[0].health==83);
+ // v0.13.4 third build (review): the next save sets the damaged file aside, writes the slot and leaves the good .bak alone; so does the save after a second damage.
+ for(int health:{51,52}){v.players[0].health=static_cast<float>(health);{std::ofstream f(dir/"slot1.cofsave",std::ios::binary|std::ios::trunc);f<<"damaged"<<health;}
+  assert(commit_checkpoint(dir,1,v)&&read_checkpoint(dir,1,loaded,backup)&&!backup&&loaded.players[0].health==health);
+  std::string kept;{std::ifstream f(dir/"slot1.cofsave.damaged",std::ios::binary);std::getline(f,kept);}assert(kept=="damaged"+std::to_string(health));
+  {std::ofstream f(dir/"slot1.cofsave",std::ios::binary|std::ios::trunc);f<<"damaged";}assert(read_checkpoint(dir,1,loaded,backup)&&backup&&loaded.players[0].health==83);}
+ assert(!commit_checkpoint(dir,7,v)&&!commit_checkpoint(dir,0,v));   // v0.7: slots 1-5
+ std::puts("PASS checkpoint format and actual Windows atomic files: distinct/four retained identities, inventory/ammo/code round trip, corruption/truncation/path/identity rejection, backup recovery and a corrupt primary set aside by the next save");
 }

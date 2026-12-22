@@ -274,6 +274,47 @@ public static class StoryCoopDownpourModel {
     }
     return ,[StoryCoopDownpourModel]::Build($Source,$Faces)
 }
+# v0.13.3: what a dual wielder holds (scripts\dual-models.mjs). A model is put together from this PC's own files by a
+# recipe from the catalog: copy a range, write offsets, move points (doubles rounded to float32, as in New-SimonModel).
+function Invoke-StoryRecipe([byte[]]$Recipe,[object[]]$Sources,[int]$Size) {
+    if (-not ('StoryCoopRecipe' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+public static class StoryCoopRecipe {
+    static void Room(int at,int n,int limit){if(at<0||n<0||(long)at+n>limit)throw new ArgumentException("range");}
+    public static byte[] Follow(byte[] r,object[] sources,int size){
+        if(size<244||size>16777216)throw new ArgumentException("size");
+        byte[] o=new byte[size];int p=0;
+        for(;;){
+            int step=BitConverter.ToInt32(r,p);p+=4;if(step==0)return o;int to=BitConverter.ToInt32(r,p);p+=4;
+            if(step==1){
+                byte[] s=(byte[])sources[BitConverter.ToInt32(r,p)];int from=BitConverter.ToInt32(r,p+4),n=BitConverter.ToInt32(r,p+8);p+=12;
+                Room(from,n,s.Length);Room(to,n,size);Buffer.BlockCopy(s,from,o,to,n);
+            }else if(step==2){
+                int n=BitConverter.ToInt32(r,p);p+=4;Room(p,n,r.Length);Room(to,n,size);Buffer.BlockCopy(r,p,o,to,n);p+=(n+3)&~3;
+            }else if(step==3){
+                byte[] s=(byte[])sources[BitConverter.ToInt32(r,p)];int from=BitConverter.ToInt32(r,p+4),count=BitConverter.ToInt32(r,p+8);p+=12;
+                double[] m=new double[12];for(int i=0;i<12;++i)m[i]=BitConverter.ToDouble(r,p+i*8);p+=96;
+                if(count<0||count>65536)throw new ArgumentException("count");Room(from,count*12,s.Length);Room(to,count*12,size);
+                for(int i=0;i<count;++i){
+                    double x=BitConverter.ToSingle(s,from+i*12),y=BitConverter.ToSingle(s,from+i*12+4),z=BitConverter.ToSingle(s,from+i*12+8);
+                    for(int a=0;a<3;++a){double t=(double)(m[a*4]*x);t=(double)(t+(double)(m[a*4+1]*y));t=(double)(t+(double)(m[a*4+2]*z));t=(double)(t+m[a*4+3]);Buffer.BlockCopy(BitConverter.GetBytes((float)t),0,o,to+i*12+a*4,4);}
+                }
+            }else if(step==4){   // v0.13.4: a run-length stream of the new file, each number times a factor (scripts\climb-models.mjs)
+                int frames=BitConverter.ToInt32(r,p);double k=BitConverter.ToDouble(r,p+4);p+=12;if(!(k>0&&k<=1))throw new ArgumentException("factor");
+                for(int n=0,at=to;n<frames;){
+                    Room(at,2,size);int valid=o[at],total=o[at+1];if(total==0||valid>total)throw new ArgumentException("run");Room(at+2,valid*2,size);
+                    for(int i=0;i<valid;++i){int q=at+2+i*2;double t=(double)((double)BitConverter.ToInt16(o,q)*k);t=(double)(t+0.5);short v=(short)Math.Floor(t);o[q]=(byte)(v&255);o[q+1]=(byte)((v>>8)&255);}
+                    n+=total;at+=2+valid*2;
+                }
+            }else throw new ArgumentException("step");
+        }
+    }
+}
+'@
+    }
+    return ,[StoryCoopRecipe]::Follow($Recipe,$Sources,$Size)
+}
 # coop-fixes-010: the CO-OP menu title is shipped only as the XOR of the
 # game's own title and the new one (raw deflate); it is rebuilt from this PC's
 # original, which is checked by SHA256 first.
@@ -373,19 +414,19 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
     }
     # v0.5.1: the Create Server entries (maps/Chapter-N-*.bsp, maps/Load-Save-Slot-N.bsp), the
     # join box picture and the Create Server options (sc_setup.scr, rewritten by the game: mutable).
-    if ($extra.target -cnotmatch '^(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)$' -or $extra.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $extra.fileBytes -lt 1) { throw 'Invalid extra file catalog.' }
+    if ($extra.target -cnotmatch '^(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)$' -or $extra.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $extra.fileBytes -lt 1) { throw 'Invalid extra file catalog.' }
     $extraPath=Join-Path $gameRoot ($extra.target.Replace('/','\'))
     $extraExists=[IO.File]::Exists($extraPath)
     # v0.7: a kept sc_setup.scr without the 'Unlock extras' option (sc_extras) is replaced once, so the option shows up.
-    # v0.9: the same for the revive options (sv_coopcprtime); v0.10 for its host options (sc_hunted); v0.10.3 for the door wait (sc_doorwait); v0.10.9 for the item loss on respawn (sc_loseitems); v0.10.10 DownPour (sc_downpour) and no teleports (sc_noteleports); v0.12.0 the limp (sc_limp).
+    # v0.9: the same for the revive options (sv_coopcprtime); v0.10 for its host options (sc_hunted); v0.10.3 for the door wait (sc_doorwait); v0.10.9 for the item loss on respawn (sc_loseitems); v0.10.10 DownPour (sc_downpour) and no teleports (sc_noteleports); v0.12.0 the limp (sc_limp); v0.14.0 the F flashlight (sc_flashlight).
     # v0.12.1 (Katz: "the text on it goes off the box and becomes unreadable"): the short labels; a copy with the old long ones is replaced once.
     # v0.12.6 (Katz: "make player collision off by default"): the label 'Players collide' (default off); a copy without it is replaced once.
     # v0.10.10 (Katz: "i dont see downpour options at all"): the window writes its copy in the game's root folder
     # (GameUI OnApplyChanges, filesystem Open "wb") and reads that one first, so an outdated root copy hid every
     # option added since. It gets the same file as cryoffear, the old one kept beside it as .storycoop-old.
-    if ($extra.mutable -and $extra.target -ceq 'sc_setup.scr') { $setupText=if ($extraExists) { [IO.File]::ReadAllText($extraPath) } else { '' }; $keepSetup=$extraExists -and $setupText -match 'sc_extras' -and $setupText -match 'sv_coopcprtime' -and $setupText -match 'sc_hunted' -and $setupText -match 'sc_doorwait' -and $setupText -match 'sc_loseitems' -and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp' -and $setupText -match 'sc_friends' -and $setupText -match 'Steam friends can join' -and $setupText -match 'Players collide' -and $setupText -match 'sc_pursuer'; $setupReplace=$extraExists -and -not $keepSetup
+    if ($extra.mutable -and $extra.target -ceq 'sc_setup.scr') { $setupText=if ($extraExists) { [IO.File]::ReadAllText($extraPath) } else { '' }; $keepSetup=$extraExists -and $setupText -match 'sc_extras' -and $setupText -match 'sv_coopcprtime' -and $setupText -match 'sc_hunted' -and $setupText -match 'sc_doorwait' -and $setupText -match 'sc_loseitems' -and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp' -and $setupText -match 'sc_friends' -and $setupText -match 'Steam friends can join' -and $setupText -match 'Players collide' -and $setupText -match 'sc_pursuer' -and $setupText -match 'sc_flashlight'; $setupReplace=$extraExists -and -not $keepSetup
         $rootSetup=Join-Path ([IO.Path]::GetDirectoryName($gameRoot.TrimEnd('\'))) 'sc_setup.scr'; $rootText=if (-not $Remove -and [IO.File]::Exists($rootSetup)) { [IO.File]::ReadAllText($rootSetup) } else { $null }
-        $rootStale=$null -ne $rootText -and @('sc_extras','sv_coopcprtime','sc_hunted','sc_doorwait','sc_loseitems','sc_downpour','sc_noteleports','sc_limp','sc_friends','Steam friends can join','Players collide','sc_pursuer' | Where-Object { $rootText -notmatch $_ }).Count -gt 0
+        $rootStale=$null -ne $rootText -and @('sc_extras','sv_coopcprtime','sc_hunted','sc_doorwait','sc_loseitems','sc_downpour','sc_noteleports','sc_limp','sc_friends','Steam friends can join','Players collide','sc_pursuer','sc_flashlight' | Where-Object { $rootText -notmatch $_ }).Count -gt 0
         if ($rootStale -and $keepSetup) { $rootBytes=(Read-CoopBytes $extraPath); $prepared.Add(@{path=$rootSetup; exists=$false; replace=($rootSetup+'.storycoop-old'); originalBytes=(Read-CoopBytes $rootSetup); artifactBytes=$rootBytes; fileBytes=$rootBytes.Length; extra=$true}) }
         if ($Remove -or $keepSetup) { $prepared.Add(@{path=$extraPath; exists=$extraExists; extra=$true}); continue } }
     # v0.9: the host's storycoop_server.cfg and each player's storycoop_comfort.cfg are theirs once there.
@@ -420,6 +461,17 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
         $sourcePath=Join-Path $gameRoot ($extra.source.path.Replace('/','\')); $extraBytes=$null
         if ([IO.File]::Exists($sourcePath) -and (Get-PatchFileSha $sourcePath) -ceq $extra.source.sha256) { try { $extraBytes=New-DownpourModel ((Read-CoopBytes $sourcePath)) $dpFaces } catch { $extraBytes=$null } }
         if ($null -eq $extraBytes -or (Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) { Write-Output ('DownPour model skipped ('+$extra.target+'): '+$extra.source.path+' is missing or a different version. That enemy keeps its usual look in DownPour.'); continue }
+    } elseif ($extra.build -ceq 'story-recipe-model') {
+        # v0.13.3: a weapon with the phone in the other hand, or the phone alone, from this PC's own models. Optional: without it a teammate's hands look empty, as before.
+        $recipeSources=@(); $extraBytes=$null; $recipeOk=$true
+        foreach ($source in @($extra.sources)) {
+            if ($source.path -cnotmatch '^(police/models/weapons/([a-z0-9]+)/p_\2\.mdl|models/weapons/mobile/w_mobile\.mdl)$' -or $source.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid extra file catalog.' }
+            $sourcePath=Join-Path $gameRoot ($source.path.Replace('/','\'))
+            if (-not [IO.File]::Exists($sourcePath) -or (Get-PatchFileSha $sourcePath) -cne $source.sha256) { $recipeOk=$false; break }
+            $recipeSources+=,(Read-CoopBytes $sourcePath)
+        }
+        if ($recipeOk) { try { $extraBytes=Invoke-StoryRecipe ([Convert]::FromBase64String($extra.recipe)) ([object[]]$recipeSources) $extra.fileBytes } catch { $extraBytes=$null } }
+        if ($null -eq $extraBytes -or (Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) { Write-Output ('Teammate weapon model skipped ('+$extra.target+'): a weapon model of the game is missing or a different version. Those hands look empty to you when a teammate dual wields.'); continue }
     } elseif ($extra.build -ceq 'simon-outfit-model') {
         # v0.7: built from the Simon model made just above and this PC's costume textures. Optional: a missing or changed one only leaves that outfit out of the box.
         $outfitName=[IO.Path]::GetFileNameWithoutExtension($extra.target); $outfitParts=@(); $outfitTextures=@(); $outfitOk=$null -ne $simonBuilt
@@ -439,7 +491,7 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
             throw 'Required extra source missing or changed. Nothing installed.'
         }
         $xfBytes=[Convert]::FromBase64String($extra.transforms); $xf=New-Object 'double[]' ($xfBytes.Length/8); for ($i=0; $i -lt $xf.Length; $i++) { $xf[$i]=[BitConverter]::ToDouble($xfBytes,$i*8) }
-        $extraBytes=$null; try { $extraBytes=New-SimonModel ((Read-CoopBytes $policePath)) ((Read-CoopBytes $simonPath)) ([int[]]@($extra.boneMap)) $xf } catch { $extraBytes=$null }
+        $extraBytes=$null; try { $extraBytes=New-SimonModel ((Read-CoopBytes $policePath)) ((Read-CoopBytes $simonPath)) ([int[]]@($extra.boneMap)) $xf; if ($extra.recipe) { $extraBytes=Invoke-StoryRecipe ([Convert]::FromBase64String($extra.recipe)) ([object[]]@(,$extraBytes)) $extra.fileBytes } } catch { $extraBytes=$null }
         if ($null -eq $extraBytes -or (Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) {
             if ($extra.optional) { Skip-CoopBlocked; Write-Output 'Simon player model skipped: the model built on this PC did not match the expected result. Players keep their own models.'; continue }
             throw 'Generated extra mismatch. Nothing installed.'

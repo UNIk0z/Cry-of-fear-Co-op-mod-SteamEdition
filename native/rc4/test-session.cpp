@@ -66,6 +66,19 @@ int main(int argc,char** argv_){
  assert(!logged("Maglite switched off")&&!logged("Glock light switched off")&&logged("LIGHT player=1 flags=f"));
  for(const auto& l:lines)assert(l.find("CLIENT:")==std::string::npos);
  assert(light_command(e,"flashlight")&&!light_command(e,"weapontoggle")&&logged("police flashlight refused")&&logged("CLIENT:No F flashlight in co-op."));
+ // v0.14.0 sc_flashlight 1: F is the game's own flashlight, through its own command (frags 0 / 32); a light the game
+ // refuses stays off; the other lights' bits are kept beside it; down or the option off: out. Off is the default.
+ {assert(!coop_flashlight_on());const auto oldCommand=original[19];static int asked=0;static bool refuse=false;asked=0;refuse=false;
+  original[19]=reinterpret_cast<void*>(+[](Edict* who){++asked;if(!refuse)store(vars(who),0x168,load<float>(vars(who),0x168)==32.f?0.f:32.f);});
+  reset_players();p=pd(e);store(ev(e),0x164,100.f);hostOptions.flashlight=1;store(p,0x5d0,2u);store(ev(e),0x168,2.f);lines.clear();
+  assert(light_command(e,"flashlight")&&asked==1&&coop_light(e)&&load<float>(ev(e),0x168)==34.f&&logged("co-op flashlight on (F)")&&!logged("police flashlight refused"));
+  light_frame(e);assert(load<float>(ev(e),0x168)==34.f&&load<unsigned>(p,0x5d0)==2u);
+  store(ev(e),0x168,1.f);light_frame(e);assert(load<float>(ev(e),0x168)==33.f);   // another light switched: the game wrote its own bits over it
+  assert(light_command(e,"flashlight")&&!coop_light(e)&&load<float>(ev(e),0x168)==1.f&&logged("co-op flashlight off (F)"));
+  refuse=true;assert(light_command(e,"flashlight")&&!coop_light(e)&&load<float>(ev(e),0x168)==1.f);refuse=false;
+  light_command(e,"flashlight");assert(coop_light(e));store(ev(e),0x174,2);light_frame(e);assert(!coop_light(e));store(ev(e),0x174,0);
+  light_command(e,"flashlight");assert(coop_light(e));hostOptions.flashlight=0;light_frame(e);assert(!coop_light(e)&&load<int>(p,0x5d4)==-1);
+  original[19]=oldCommand;light_reset();lines.clear();}
  // The phone light alone is never touched.
  reset_players();p=pd(e);store(p,0x5d0,2u);store(ev(e),0x168,2.f);store(p,0x5d4,2);light_frame(e);assert(load<unsigned>(p,0x5d0)==2u&&load<int>(p,0x5d4)==2);
  // Outside the co-op campaign the light policy is inert.
@@ -149,7 +162,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.13.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.

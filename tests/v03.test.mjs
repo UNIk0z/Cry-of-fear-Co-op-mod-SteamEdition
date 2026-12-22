@@ -24,7 +24,7 @@ test('v0.3 adapter: tape card saves, Drowned victim, map state wired at spawn/ac
  assert.ok(src('session-runtime.hpp').match(/MenuCredit="Co-op mod v0\.([4-9]|[1-9]\d)(\.\d+)? developed by Anas Sammak \(koolkat\)/));
  // Follow-up (user host log 141912 and the first-player audit).
  const story=src('story-runtime.hpp'),pp=src('pp-runtime.hpp');
- assert.ok(story.includes('capture_player(e,p)||capture_player(e,p,false)')&&story.includes('carry_record(e)')&&story.includes(`"the last save's record"`));
+ assert.ok(story.includes('capture_player(e,p)||capture_player(e,p,false)')&&story.includes('carry_record_of(identity)')&&story.includes(`"the last save's record"`));
  assert.ok(adapter.includes('if(acting_override(start,key,value,out))return out;')&&adapter.includes('actingPlayer=e;')&&adapter.includes('"boilercheck"')&&coop.includes('"monster_roofboss"'));
  assert.ok(pp.includes('"cof_playerbreathetoggle","cof_lookat","cof_stopwheelchair"')&&!pp.includes('"cof_phonedisable",')&&coop.includes('void half_frame()')&&adapter.includes('half_frame();')&&pp.includes('actingPlayer=e;native<void(__cdecl*)(Edict*,Edict*)>(3)(pp.actor,e);actingPlayer=nullptr;'));
  assert.ok(src('build.ps1').includes("'state-runtime.hpp'")&&src('test.ps1').includes("name='mapstate'"));

@@ -14,7 +14,7 @@ std::unordered_map<Edict*,std::vector<unsigned char>> mem;
 std::array<unsigned char,0xa0> globalData{};
 std::vector<std::string> lines,argv;std::string gameDir;
 std::vector<std::array<int,3>> messages;
-const char* strings(int n){switch(n){case 99:return "trigger_camera";case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "weapon_dualweapon";case 5:return "models/player.mdl";case 6:return "weapon_switchblade";case 7:return "weapon_mobile";case 8:return "cof_giveitems";case 9:return "sc3_native_497";case 10:return "c_game_menu1";case 11:return "cof_campaign_story4";case 12:return "inventory/weapon_switchblade.txt";case 13:return "inventory/weapon_mobile.txt";case 14:return "inventory/weapon_glock.txt";}return "";}
+const char* strings(int n){switch(n){case 99:return "trigger_camera";case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "weapon_dualweapon";case 5:return "models/player.mdl";case 6:return "weapon_switchblade";case 7:return "weapon_mobile";case 8:return "cof_giveitems";case 9:return "sc3_native_497";case 10:return "c_game_menu1";case 11:return "cof_campaign_story4";case 12:return "inventory/weapon_switchblade.txt";case 13:return "inventory/weapon_mobile.txt";case 14:return "inventory/weapon_glock.txt";case 20:return "camera_model";case 21:return "models/ladder_climb.mdl";case 22:return "cof_ladder_manager";case 23:return "models/mdl_camera.mdl";}return "";}
 int index(Edict* e){for(int i=0;i<10;++i)if(e==&entities[i])return i;return -1;}
 Edict* byindex(int i){return i>=0&&i<10?&entities[i]:nullptr;}
 void* ev(Edict* e){return e->data.data()+0x80;}
@@ -32,6 +32,7 @@ void byte_(int value){messages.push_back({pendingType,pendingTarget,value});}
 void short_(int value){messages.push_back({pendingType,pendingTarget,value});}
 void end(){}
 Edict* fake_find(Edict* start,const char*,const char* value){return !start&&std::strcmp(value,"sc3_native_497")==0?&entities[5]:nullptr;}
+Edict* climb_find(Edict* start,const char*,const char* value){return start?nullptr:!std::strcmp(value,"climbtop")?&entities[8]:!std::strcmp(value,"climbbottom")?&entities[9]:nullptr;}
 int uses=0;
 void give_weapon(Edict* player,int slot,int cls){auto w=&entities[slot];entities[slot]={};store(w,4,10+slot);store(ev(w),0,cls);allocate(w,0x300);store(pd(player),0x2514,reinterpret_cast<std::uint32_t>(pd(w)));}
 void __cdecl fake_use(Edict* used,Edict* other){assert(used==&entities[5]);++uses;give_weapon(other,other==&entities[1]?6:7,7);}
@@ -62,6 +63,25 @@ void write_model(){
  for(std::size_t i=0;i<sizeof(seqs)/sizeof(seqs[0]);++i){auto s=b.data()+200+i*176;std::memcpy(s,seqs[i].name,std::strlen(seqs[i].name));store(s,32,seqs[i].fps);store(s,36,seqs[i].flags);store(s,56,seqs[i].frames);}
  std::filesystem::create_directories(std::filesystem::path(gameDir)/"models");std::ofstream f(std::filesystem::path(gameDir)/"models"/"player.mdl",std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
 }
+// v0.13.3: a player model as the installer builds it (89 sequences, the four dual wield poses last), or without them;
+// v0.13.4: with the 15 climbs after them.
+void write_player(const std::string& model,bool withPoses,bool climbs=false){
+ const int count=climbs?ClimbFirst+ClimbCount:withPoses?89:85;std::vector<unsigned char> b(200+count*176);std::memcpy(b.data(),"IDST",4);store(b.data(),4,10);store(b.data(),164,count);store(b.data(),168,200);
+ for(const auto& d:DualPoses){std::strcpy(reinterpret_cast<char*>(b.data())+200+d.from*176,d.name);if(withPoses)std::strcpy(reinterpret_cast<char*>(b.data())+200+d.to*176,d.dual);}
+ if(climbs)for(int i=0;i<ClimbCount;++i)std::strcpy(reinterpret_cast<char*>(b.data())+200+(ClimbFirst+i)*176,ClimbNames[i]);
+ const auto dir=std::filesystem::path(gameDir)/"models"/"player"/model;std::filesystem::create_directories(dir);std::ofstream f(dir/(model+".mdl"),std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
+}
+void touch(const std::string& file){const auto f=std::filesystem::path(gameDir)/file;std::filesystem::create_directories(f.parent_path());std::ofstream(f)<<"x";}
+std::vector<std::string> modelList;
+int __cdecl fake_precache(const char* s){if(*s=='!')++s;for(std::size_t i=0;i<modelList.size();++i)if(modelList[i]==s)return static_cast<int>(i)+1;modelList.push_back(s);return static_cast<int>(modelList.size());}
+// The game's AddToFullPack, as far as these tests need it: the state it fills in, and its visibility test.
+int packResult=1,packCalls=0;bool packForced=false;
+int __cdecl fake_pack(void* state,int,Edict* e,Edict*,int,int,unsigned char* set){
+ ++packCalls;packForced=!set;if(!packResult&&set)return 0;auto v=ev(e);
+ store<int>(state,StateModel,load<int>(v,0xb4));store<int>(state,StateSequence,load<int>(v,0x12c));store<float>(state,0x30,load<float>(v,0x134));store<short>(state,StateSolid,static_cast<short>(load<int>(v,0x10c)));store<unsigned>(state,0x3c,load<unsigned>(v,0x118));
+ store<int>(state,StateMoveType,8);store<float>(state,StateAnimTime,load<float>(globals,0));store<float>(state,StateFrameRate,1.f);return 1;
+}
+int model_number(const char* s){for(std::size_t i=0;i<modelList.size();++i)if(modelList[i]==s)return static_cast<int>(i)+1;return 0;}
 }
 int main(int argc,char** argv_){
  assert(argc==2);gameDir=argv_[1];
@@ -271,8 +291,127 @@ int main(int argc,char** argv_){
   store(globals,0,t+1.5f);messages.clear();score_sync();assert(frag(2,1)==16&&frag(1,2)==0);packets();score_sync();assert(frag(2,1)==(0x20|16)&&frag(1,2)==0x20);
   // A late joiner whose game has not reported yet, or an older one: the plain spot, his own phone light kept.
   store(pd(e),0x5d0,1u);score(1,1);report(other,"0");messages.clear();score_sync();assert(frag(2,1)==0);store(pd(other),0x5d0,0u);messages.clear();score_sync();assert(frag(2,1)==1);
+  // v0.14.0 sc_flashlight: the game's own flashlight is one more light: a beam for the others, the game's own bit for
+  // himself, beside his phone's light; off again everywhere.
+  report(other,"1");report(e,"1");hostOptions.flashlight=1;coopLights[e]=serial(e);store(pd(e),0x5d0,0u);store(ev(e),0x168,32.f);packets();messages.clear();score(1,32);score_sync();
+  assert(frag(2,1)==0x20&&frag(1,1)==0x20);
+  coopLights.erase(e);store(ev(e),0x168,0.f);messages.clear();score(1,0);score_sync();assert(frag(2,1)==0&&frag(1,1)==0);hostOptions.flashlight=0;
   // The slot's next player starts without the report.
   report(other,"1");assert(beamClients[2]);player_slot_fresh(other);assert(!beamClients[2]);beamClients={};modelReports.clear();store(pd(e),0x5d0,0u);}
+ // v0.13.3: what a teammate sees in a dual wielder's hands (held_state).
+ {const auto oldActive=load<std::uint32_t>(pd(e),0x252c);const auto oldEngine=engine[0];
+  // This game's own answer: nothing built, then the models, then the poses once Simon and every outfit have them.
+  assert(held_files()==0);for(const auto& m:HeldModels){touch(m.withPhone+1);if(m.alone)touch(m.alone);}assert(held_files()==HeldAll-HeldPosesBit);
+  write_player("simon",true);assert(held_files()==HeldAll-HeldPosesBit);for(const auto& o:ModelOutfits)write_player(o.model,true);assert(held_files()==HeldAll&&HeldAll==511);
+  write_player("simon_camo",false);assert(held_files()==HeldAll-HeldPosesBit);write_player("simon_camo",true);
+  // Off the story maps nothing is precached and nothing changes; at world spawn everything is, the built ones as optional.
+  engine[0]=reinterpret_cast<void*>(&fake_precache);store(globals,0x0c,3);held_world_spawned();assert(modelList.empty()&&!heldIndex.empty);store(globals,0x0c,1);
+  std::filesystem::remove(std::filesystem::path(gameDir)/"models/storycoop/p_vp70_phone.mdl");held_world_spawned();touch("models/storycoop/p_vp70_phone.mdl");
+  assert(modelList.size()==1+7+7&&logged("HELD 7 of 8 models with the phone ready")&&heldIndex.withPhone[3]==0&&heldIndex.alone[3]);
+  for(const auto& m:HeldModels)assert(m.withPhone[0]=='!');
+  std::vector<unsigned char> state(0x200);const int none=model_number("models/null.mdl");
+  auto see=[&](Edict* who,Edict* viewer,int sequence){std::fill(state.begin(),state.end(),static_cast<unsigned char>(0));store(state.data(),StateWeaponModel,none);store(state.data(),StateSequence,sequence);return held_state(state.data(),who,viewer);};
+  auto shows=[&]{return load<int>(state.data(),StateWeaponModel);};auto sequence=[&]{return load<int>(state.data(),StateSequence);};
+  auto hands=[&](int a,int b){store(pd(e),0x1e70,a);store(pd(e),0x1e74,b);};
+  auto report=[&](Edict* who,const char* files){argv={"sc_mdl","simon","auto","1","0","0","0","-","-","1",files};assert(model_report_command(who,"sc_mdl"));};
+  allocations.at(e).commands=true;give_dual(e);modelStates[1].want="simon";report(other,"511");assert(heldClients[2]==511&&beamClients[2]);
+  const int glock=model_number("models/storycoop/p_glock_phone.mdl"),knife=model_number("models/storycoop/p_switchblade_phone.mdl");assert(glock&&knife);
+  // Glock and phone, either way round: one model, the phone held out while aiming and shooting.
+  for(const bool swap:{false,true}){hands(swap?2:3,swap?3:2);assert(see(e,other,36)&&shows()==glock&&sequence()==85);assert(see(e,other,37)&&shows()==glock&&sequence()==86);}
+  assert(logged("HELD player=1 is seen by 2 with models/storycoop/p_glock_phone.mdl, the phone held out"));
+  // Another animation (a revive) stays; the knife keeps its own pose; an outfit has the poses too.
+  assert(see(e,other,13)&&sequence()==13);hands(6,2);assert(see(e,other,45)&&shows()==knife&&sequence()==45);
+  hands(3,2);modelStates[1].want="simon_camo";assert(see(e,other,36)&&sequence()==85);
+  // A player model of his own has no such pose: the game's two-handed one, the phone still seen.
+  modelStates[1].want="custom";assert(see(e,other,36)&&shows()==glock&&sequence()==36);modelStates[1].want="simon";
+  // The viewer lacks the poses, that model, or never reported (an older game): never a number his game does not have.
+  report(other,"255");assert(see(e,other,36)&&shows()==glock&&sequence()==36);
+  for(const char* files:{"510","0","","99999","-1"}){report(other,files);assert(see(e,other,36)&&shows()==model_number("police/models/weapons/glock/p_glock.mdl")&&sequence()==36);}
+  // The host lacks the VP70's model: the VP70 alone. Two weapons without the phone: the right-hand one.
+  report(other,"511");hands(19,2);assert(see(e,other,61)&&shows()==model_number("police/models/weapons/vp70/p_vp70.mdl")&&sequence()==61);
+  hands(3,6);assert(see(e,other,45)&&shows()==model_number("police/models/weapons/switchblade/p_switchblade.mdl")&&sequence()==45);
+  // The phone alone; other items as before.
+  store(ev(&entities[3]),0,7);assert(see(e,other,55)&&shows()==model_number("models/storycoop/p_phone.mdl")&&sequence()==55);
+  report(other,"0");assert(!see(e,other,55)&&shows()==none);report(other,"511");store(ev(&entities[3]),0,6);assert(!see(e,other,45)&&shows()==none);store(ev(&entities[3]),0,4);
+  // His own packet, a packet where the game shows a weapon or none, nothing in the hands, other maps: untouched.
+  hands(3,2);assert(!see(e,e,36)&&shows()==none&&sequence()==36);
+  see(e,other,36);store(state.data(),StateSequence,36);store(state.data(),StateWeaponModel,0);assert(!held_state(state.data(),e,other)&&sequence()==36);
+  store(state.data(),StateWeaponModel,glock);assert(!held_state(state.data(),e,other)&&sequence()==36&&!held_state(nullptr,e,other));
+  store(pd(e),0x252c,0u);assert(!see(e,other,36));give_dual(e);store(globals,0x0c,3);assert(!see(e,other,36));store(globals,0x0c,1);assert(see(e,other,36));
+  // The slot's next player starts without the report.
+  player_slot_fresh(other);assert(heldClients[2]==0);allocations.at(other).commands=true;
+  modelStates.clear();modelReports.clear();beamClients={};heldClients={};heldIndex={};engine[0]=oldEngine;store(pd(e),0x252c,oldActive);std::filesystem::remove_all(std::filesystem::path(gameDir)/"models"/"player");}
+ // v0.13.4: a teammate on a ladder is seen climbing (full_pack with climb_packet, climb_state, climb_body_hidden).
+ {const auto oldEngine=engine[0],oldPack=original[39];const auto oldActive=load<std::uint32_t>(pd(e),0x252c);original[39]=reinterpret_cast<void*>(&fake_pack);engine[0]=reinterpret_cast<void*>(&fake_precache);
+  store(pd(e),0x252c,0u);clientViews.clear();modelStates.clear();modelReports.clear();
+  // This game's own answer: only when Simon and every outfit have the climbs; the dual wield bits stay their own.
+  write_player("simon",true,true);for(const auto& o:ModelOutfits)write_player(o.model,true,true);assert((held_files()&ClimbBit)&&(held_files()&HeldPosesBit)&&ClimbBit==512&&held_files()<=1023);
+  write_player("simon_aom",true);assert(!(held_files()&ClimbBit)&&(held_files()&HeldPosesBit));write_player("simon_aom",true,true);
+  // World spawn: Simon and the outfits already chosen become models of their own, optional ones.
+  modelList.clear();modelReports[2].model="simon_camo";modelReports[1].model="gordon";held_world_spawned();
+  assert(climbIndex.size()==2&&climbIndex.at("simon")==model_number("models/player/simon/simon.mdl")&&climbIndex.at("simon_camo")==model_number("models/player/simon_camo/simon_camo.mdl")&&climbIndex.at("simon")!=climbIndex.at("simon_camo"));modelReports.clear();
+  auto report=[&](Edict* who,const char* files){argv={"sc_mdl","simon","auto","1","0","0","0","-","-","1",files};assert(model_report_command(who,"sc_mdl"));};
+  // Player 1 climbs: his camera (one block, the ladder's model) hangs 144 units above the manager, his body at the foot.
+  auto manager=&entities[5],cam=&entities[6],cam2=&entities[7];for(auto x:{manager,cam,cam2}){*x={};store(x,4,60+index(x));}
+  store(ev(manager),0,22);store(ev(manager),0xb8,21);allocate(manager,0x1b4);LadderSeat seat;seat.e=manager;seat.serial=serial(manager);seat.name="nerdclimb1";ladders.push_back({seat,{}});
+  for(auto c:{cam,cam2}){store(ev(c),0,20);store(ev(c),0xb8,21);store(ev(c),0xb4,40);store(ev(c),0x12c,1);store(ev(c),0x134,128.f);store(ev(c),16,144.f);store(ev(c),0x118,0x20u);allocate(c,0x200);}
+  auto on=[&](Edict* who,Edict* c){store(pd(who),PlayerScene,c?reinterpret_cast<std::uint32_t>(pd(c)):0u);};
+  for(auto w:{e,other}){store(ev(w),0x10c,3);store(ev(w),0xb4,30);store(ev(w),0x12c,36);store(ev(w),0x118,0u);allocations.at(w).commands=true;}
+  store(globals,0,400.f);on(e,cam);modelStates[1].want="simon_camo";modelStates[2].want="simon";report(other,"1023");assert(heldClients[2]==1023);
+  std::vector<unsigned char> state(0x200),seen(8);
+  auto pack=[&](Edict* who,Edict* viewer){std::fill(state.begin(),state.end(),static_cast<unsigned char>(0));return full_pack(state.data(),index(who),who,viewer,0,index(who)<=2?1:0,seen.data());};
+  auto st=[&](std::size_t at){return load<int>(state.data(),at);};auto solid=[&]{return load<short>(state.data(),StateSolid);};
+  auto native_look=[&]{return st(StateModel)==40&&st(StateSequence)==1&&st(StateRenderFx)==0&&st(StateMoveType)==8&&load<float>(state.data(),StateFrameRate)==1.f;};
+  lines.clear();
+  // The teammate: the camera is player 1's own model, the same move at the same frame, a still per packet.
+  assert(pack(cam,other)==1&&st(StateRenderFx)==17&&st(StateRenderAmount)==1&&st(StateSequence)==ClimbFirst+1&&load<float>(state.data(),0x30)==128.f&&st(StateModel)==40&&st(StateMoveType)==0&&solid()==0&&(st(0x3c)&0x20));
+  assert(load<float>(state.data(),StateFrameRate)==0.f&&load<float>(state.data(),StateAnimTime)==399.f&&state[StateController]==127&&state[StateController+3]==127&&logged("CLIMB player=1 is seen climbing by 2 (his own model)"));
+  // His body at the foot: sent, not drawn, not solid, no dual wield or outline on it. Off the ladder: as ever.
+  assert(pack(e,other)==1&&(st(0x3c)&0x80)&&solid()==0);on(e,nullptr);assert(pack(e,other)==1&&!(st(0x3c)&0x80));
+  // The climb has just ended: the arms are not sent for the frame until the camera is gone; the climber's own packet stays.
+  assert(pack(cam,other)==0);climbCameras[e]={cam,serial(cam)};assert(pack(cam,e)==1&&native_look());climbCameras.clear();on(e,cam);
+  // The climber himself: everything native, with or without the report.
+  report(e,"1023");for(int k=0;k<2;++k){assert(pack(cam,e)==1&&native_look()&&pack(e,e)==1&&!(st(0x3c)&0x80));climbCameras[e]={cam,serial(cam)};}
+  // Every move of the ladder model, and a number outside it: the hands and the body as before.
+  for(int k=0;k<ClimbCount;++k){store(ev(cam),0x12c,k);assert(pack(cam,other)==1&&st(StateSequence)==ClimbFirst+k&&(pack(e,other),(st(0x3c)&0x80)));}
+  for(int k:{-1,ClimbCount}){store(ev(cam),0x12c,k);assert(pack(cam,other)==1&&st(StateRenderFx)==0&&st(StateSequence)==k&&(pack(e,other),!(st(0x3c)&0x80)));}store(ev(cam),0x12c,1);
+  // An older game (v0.13.3 reports 511) or none yet: the hands and the body as before.
+  for(const char* files:{"511","0",""}){report(other,files);assert(pack(cam,other)==1&&native_look()&&pack(e,other)==1&&!(st(0x3c)&0x80));}report(other,"1023");
+  // Both climb: each sees the other as a model of its own, because his client draws no players then.
+  on(other,cam2);assert(pack(cam,other)==1&&st(StateRenderFx)==0&&st(StateRenderAmount)==0&&st(StateModel)==climbIndex.at("simon_camo")&&st(StateSequence)==ClimbFirst+1&&pack(e,other)==1&&(st(0x3c)&0x80));
+  assert(pack(cam2,e)==1&&st(StateModel)==climbIndex.at("simon")&&pack(other,e)==1&&(st(0x3c)&0x80)&&pack(cam2,other)==1&&native_look());
+  modelStates[1].want="simon_sick";assert(pack(cam,other)==1&&st(StateModel)==climbIndex.at("simon"));   // chosen after this map began: plain Simon
+  {const auto kept=climbIndex;climbIndex.clear();assert(pack(cam,other)==1&&native_look()&&pack(e,other)==1&&!(st(0x3c)&0x80));climbIndex=kept;}   // no model of its own: the hands
+  on(other,nullptr);assert(pack(cam,other)==1&&st(StateRenderFx)==17);   // a watcher on the ground sees any outfit
+  // A keypad's camera holds the viewer: a model of its own too. A player model of his own has no climbs: plain Simon.
+  store(pd(other),PlayerAttachedCamera,cam2);store(pd(other),PlayerAttachedCamera+4,serial(cam2));assert(pack(cam,other)==1&&st(StateRenderFx)==0&&st(StateModel)==climbIndex.at("simon"));store(pd(other),PlayerAttachedCamera,0u);store(pd(other),PlayerAttachedCamera+4,0);
+  modelStates[1].want="gordon";assert(pack(cam,other)==1&&st(StateRenderFx)==0&&st(StateModel)==climbIndex.at("simon"));modelStates[1].want="simon";
+  // The viewer in a scene camera: no player is drawn there, so no climber either.
+  {auto scene=&entities[8];*scene={};store(scene,4,90);store(ev(scene),0,99);view_seen(scene,other);assert(pack(cam,other)==0&&pack(e,other)==1&&(st(0x3c)&0x80));clientViews.clear();store(scene,0,1);}
+  // Out of the viewer's sight by the PVS but near: sent, as his body would be; far away or refused for an old game: not.
+  packResult=0;assert(pack(cam,other)==1&&packForced&&st(StateRenderFx)==17);store(ev(other),8,5000.f);assert(pack(cam,other)==0);store(ev(other),8,0.f);report(other,"511");assert(pack(cam,other)==0);report(other,"1023");packResult=1;
+  // Another camera_model (a cutscene) and other maps: untouched.
+  climbCameras.clear();store(ev(cam),0xb8,23);assert(pack(cam,other)==1&&native_look()&&pack(e,other)==1&&!(st(0x3c)&0x80));store(ev(cam),0xb8,21);
+  store(globals,0x0c,3);assert(pack(cam,other)==1&&native_look());store(globals,0x0c,1);
+  // Second build: his hidden body's packets give the place where the climb will put him, so his teammate does not see him
+  // slide from the end he left. The ladder's bottoment on the way down, its topent on the way up, 37 units above it.
+  {const auto oldFind=engine[14];engine[14]=reinterpret_cast<void*>(&climb_find);auto top=&entities[8],bottom=&entities[9];
+   for(auto x:{top,bottom}){*x={};store(x,4,80+index(x));store(ev(x),0,2);}store(ev(top),8,64.f);store(ev(top),16,500.f);store(ev(top),0x54,90.f);store(ev(bottom),8,32.f);store(ev(bottom),16,100.f);store(ev(bottom),0x54,180.f);
+   store<std::uint32_t>(pd(manager),LadderSlot,reinterpret_cast<std::uint32_t>(pd(e)));ladderKeys[manager]={serial(manager),{{"topent","climbtop"},{"bottoment","climbbottom"}}};
+   auto height=[&]{return load<float>(state.data(),StateOrigin+8);};auto yaw=[&]{return load<float>(state.data(),StateAngles+4);};auto body=[&](float z){store(ev(e),8,32.f);store(ev(e),12,0.f);store(ev(e),16,z);};
+   on(e,cam);body(537.f);store<unsigned char>(pd(manager),LadderDescending,1);playerPackets[{2,1}]=400.f;assert(pack(e,other)==1&&(st(0x3c)&0x80)&&height()==137.f&&yaw()==180.f&&load<float>(state.data(),StateOrigin)==32.f&&!playerPackets.count({2,1}));
+   assert(pack(e,e)==1&&!(st(0x3c)&0x80)&&height()==0.f);   // his own packet is the game's
+   on(e,nullptr);body(137.f);assert(pack(e,other)==1&&!(st(0x3c)&0x80)&&height()==0.f&&!climbBodies.count({other,e}));   // put there by the climb: seen at once
+   store<unsigned char>(pd(manager),LadderDescending,0);on(e,cam);assert(pack(e,other)==1&&height()==537.f&&yaw()==90.f);
+   on(e,nullptr);assert(pack(e,other)==1&&(st(0x3c)&0x80));store(globals,0,400.1f);assert(pack(e,other)==1&&(st(0x3c)&0x80));   // K: he is still at the foot, unseen until the old places are gone
+   store(globals,0,400.13f);assert(pack(e,other)==1&&!(st(0x3c)&0x80)&&!climbBodies.count({other,e}));store(globals,0,400.f);
+   ladderKeys.clear();on(e,cam);assert(pack(e,other)==1&&(st(0x3c)&0x80)&&height()==0.f);climbBodies.clear();   // a ladder without a record: hidden as before
+   on(e,cam);store<std::uint32_t>(pd(manager),LadderSlot,0u);engine[14]=oldFind;body(0.f);store(ev(e),8,0.f);}
+  // Player collision on: nobody bumps into the unseen body at the foot, and it is solid again after the climb.
+  sessionOptions.have=true;sessionOptions.collision=1;collision_pre(other);assert(load<int>(ev(e),0x10c)==0);collision_restore();assert(load<int>(ev(e),0x10c)==3);on(e,nullptr);collision_pre(other);assert(load<int>(ev(e),0x10c)==3);
+  assert(pack(e,other)==1&&solid()==3);sessionOptions=SessionOptions{};
+  ladders.clear();climbCameras.clear();climbIndex.clear();climbLogged.clear();climbBodies.clear();heldIndex={};heldClients={};beamClients={};modelStates.clear();modelReports.clear();modelList.clear();playerPackets.clear();
+  for(auto x:{manager,cam,cam2}){allocations.erase(x);mem.erase(x);*x={};store(x,4,10+index(x));store(ev(x),0,2);}store(pd(e),0x252c,oldActive);engine[0]=oldEngine;original[39]=oldPack;std::filesystem::remove_all(std::filesystem::path(gameDir)/"models"/"player");}
  // Other maps: untouched broadcast.
  messages.clear();store(globals,0x0c,10);score(1,1);assert(messages.size()==5&&messages[0][1]==-1);store(globals,0x0c,1);
  score_reset();scoreInfoMessage=0;
@@ -335,5 +474,5 @@ int main(int argc,char** argv_){
  devdonator_begin(77);assert(devdonator_byte(40)==40&&devdonator_byte(2)==0);   // no such player
  {Edict stray{};store(&stray,4,99);store(ev(&stray),0,2);mp9_open(&stray,true);}   // not a player allocation: nothing written, no crash
  devDonatorMessage=0;devDonatorWire={};donatorReported={};
- std::puts("PASS story runtime: co-op dual wield command (slot guard, dead/other maps refused), weapon-hand pose and attack while dual wielding (no anim lock held, native animations kept), dual-wield save holds the weapon hand, shared ending flags across map changes and saves, per-player story wound/night vision kept once per map, checkpoint schema 4 and schema 3 compatibility; 007: credits spaced per player, rejoin restore and missed fan-out replay, client interpolation tuning; v0.12.6: MP9 open to every player (IsDonator flag and +0x3B4 after CmdStart and ClientPutInServer, developer 4 kept), team-list gold name kept to each player's own report");
+ std::puts("PASS story runtime: a teammate on a ladder seen climbing, by every viewer case (v0.13.4), co-op dual wield command (slot guard, dead/other maps refused), weapon-hand pose and attack while dual wielding (no anim lock held, native animations kept), dual-wield save holds the weapon hand, shared ending flags across map changes and saves, per-player story wound/night vision kept once per map, checkpoint schema 4 and schema 3 compatibility; 007: credits spaced per player, rejoin restore and missed fan-out replay, client interpolation tuning; v0.12.6: MP9 open to every player (IsDonator flag and +0x3B4 after CmdStart and ClientPutInServer, developer 4 kept), team-list gold name kept to each player's own report");
 }

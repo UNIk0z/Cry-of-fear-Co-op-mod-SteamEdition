@@ -504,7 +504,7 @@ void __cdecl model_report_send(){
  // "_sc" and "_sid", and the host keys saves by them (checkpoint-runtime.hpp ids_reported).
  const std::string install=dir.empty()?std::string{}:install_id_local(dir);const auto steam=steam_own_id();
  const std::string text="cmd sc_mdl "+model+" "+hands+" "+std::to_string(language<0||language>7?1:language)+" "+std::to_string(colour<0||colour>8?0:colour)+" "+(noir?"1":"0")+" "+std::to_string(parts)
-  +" "+(install.empty()?std::string("-"):install)+" "+(steam?std::to_string(steam):std::string("-"))+(teammateLights?" 1":" 0")+"\n";if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
+  +" "+(install.empty()?std::string("-"):install)+" "+(steam?std::to_string(steam):std::string("-"))+(teammateLights?" 1 ":" 0 ")+std::to_string(held_files())+"\n";if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
  session_joined_report();
 }
 // --- Up to ten syringes in co-op (v0.6.1) ---------------------------------------------

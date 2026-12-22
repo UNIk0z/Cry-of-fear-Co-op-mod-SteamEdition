@@ -144,6 +144,8 @@ void pickup_unblocking(void* state,Edict* e);   // qol2-runtime.hpp (v0.10.2)
 bool collision_off();   // coop-runtime.hpp (v0.5 host setup)
 bool outline_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.10)
 bool flare_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.12.5)
+bool held_state(void* state,Edict* e,Edict* host);   // story-runtime.hpp (v0.13.3)
+int climb_packet(Edict* e,Edict* host,Edict*& climber);void climb_state(void* state,Edict* climber,Edict* host,int how);bool climb_body_hidden(Edict* e,Edict* host);void climb_body_state(void* state,Edict* e,Edict* host);bool climb_settling(Edict* e,Edict* host);   // story-runtime.hpp (v0.13.4)
 bool climb_camera_for(Edict* e,Edict* host);bool ladder_let_go(Edict* e,const char* why,bool tell);   // ladder-runtime.hpp (v0.12.5, v0.12.7)
 bool player_force_visible(Edict* e,Edict* host);void player_forced_log(Edict* e,Edict* host,bool shown);   // coop-runtime.hpp (v0.6)
 bool downpour_twin_skip(Edict* e,Edict* host);void downpour_difficulty_spawned();   // downpour-runtime.hpp (v0.13)
@@ -156,7 +158,8 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  // v0.2: staged actors are hidden by the maps themselves (coop-runtime.hpp).
  if(!player&&pickup_hidden(number,e,host))return 0;   // v0.8: another player's copy of a pickup
  if(!player&&downpour_twin_skip(e,host))return 0;   // v0.13: the teammate who is not there is sent to one player only
- const bool hide=player&&hide_player_from(e,host);
+ Edict* climber=nullptr;const int climb=player?0:climb_packet(e,host,climber);if(climb<0)return 0;   // v0.13.4: a teammate on a ladder is seen climbing
+ const bool onLadder=player&&climb_body_hidden(e,host),hide=player&&(onLadder||climb_settling(e,host)||hide_player_from(e,host));   // his body waits at the foot
  // v0.1 (user: "the train appears at the bottom left"): the title train waits
  // at the station until multiintro1 starts it (coop-fixes-003 timing, as in
  // the single-player map). Earlier builds forced these brushes past the PVS
@@ -168,6 +171,7 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  int result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,set);
  // v0.6: a nearby partner the PVS test refused is sent anyway (pSet NULL passes the test).
  if(!result&&!player&&climb_camera_for(e,host))result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,nullptr);   // v0.12.5: a climber's own climb camera
+ if(!result&&climb&&player_force_visible(climber,host))result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,nullptr);   // v0.13.4: as his body would be
  if(!result&&player&&!hide&&player_force_visible(e,host)){result=native<int(__cdecl*)(void*,int,Edict*,Edict*,int,int,unsigned char*)>(39)(state,number,e,host,flags,player,nullptr);player_forced_log(e,host,result!=0);}
  if(opening()&&title_vehicle(e)&&live(host)){
   const float elapsed=openingTimeline<0?-1:load<float>(globals,0)-openingTimeline;
@@ -178,10 +182,13 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
   if(vehiclePackets.insert(key).second)vehicle_evidence(e,phase==0?"LOBBY":phase==1?"READY":phase==2?"TITLE_WINDOW":phase==3?"LATER":"RUN",key[2],result);
  }
  if(result&&hide&&state)store(state,0x3c,load<unsigned>(state,0x3c)|0x80u);
- if(result&&player&&state&&collision_off())store<short>(state,0x3a,0);   // v0.5 E2: collision off
+ if(result&&player&&state&&(onLadder||collision_off()))store<short>(state,0x3a,0);   // v0.5 E2: collision off
+ if(result&&climb&&state)climb_state(state,climber,host,climb);
+ if(result&&onLadder&&state)climb_body_state(state,e,host);
  if(result&&player&&!hide)player_packet(e,host);   // v0.12.8: his flashlight shows while he does
  if(result&&player&&state&&!hide)outline_state(state,e,host);   // v0.10: far teammates outlined (sc_outline)
  if(result&&player&&state&&!hide)flare_state(state,e,host);   // v0.12.5: a teammate's hand flare lights for everyone
+ if(result&&player&&state&&!hide)held_state(state,e,host);   // v0.13.3: what a dual wielder holds
  if(result&&!player&&state)pickup_unblocking(state,e);   // v0.10.2: pickup copies block nobody
  return result;
 }
@@ -500,6 +507,7 @@ int __cdecl spawn(Edict* e){
  std::string stateKey;bool dm=false;if(scoped()){if(world)state_map_begin();stateKey=state_identity(e);auto p=vars(e);dm=p&&(load<unsigned>(p,0x1a4)&2048u);}
  int result=native<int(__cdecl*)(Edict*)>(1)(e);if(world)downpour_difficulty_spawned();if(world){checkpoint_world_ready();level_change_release();chapter_world_started();}
  if(world&&scoped()){deathmatch_open();groans_precache();spray_precache();qol2_world_spawned();}   // v0.5 RC-2048 (world-runtime.hpp); v0.9 revive groans
+ if(world)held_world_spawned();   // v0.13.3: the models of a dual wielder's hands
  if(world)downpour_world_spawned();   // DownPour: on or off for this map, its sounds precached
  if(world)relay_world_spawned();   // v0.12.0: the host's friends-only lobby (relay-runtime.hpp)
  if(scoped())world_spawned(e,world,result,stateKey,dm);
@@ -535,15 +543,15 @@ template<> void slot_forget(std::set<std::pair<Edict*,int>>& m,Edict* e){for(aut
 void player_slot_fresh(Edict* e){
  if(!e)return;
  camera_forget(e);clientViews.erase(e);joinViews.erase(e);commandsSeen.erase(e);keypadSeen.erase(e);objectiveSeen.erase(e);quickNotices.erase(e);
- {const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index>0&&index<33)beamClients[index]=false;}
- lightNotified.erase(e);lightSeen.erase(e);lightHudReset.erase(e);quickPresses.erase(e);poses.erase(e);storyApplied.erase(e);capSeen.erase(e);logos.erase(e);climbCameras.erase(e);ladderGuards.erase(e);
+ {const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index>0&&index<33){beamClients[index]=false;heldClients[index]=0;}}
+ lightNotified.erase(e);coopLights.erase(e);lightSeen.erase(e);lightHudReset.erase(e);quickPresses.erase(e);poses.erase(e);storyApplied.erase(e);capSeen.erase(e);logos.erase(e);climbCameras.erase(e);ladderGuards.erase(e);
  carryDone.erase(e);carryNext.erase(e);carryStale.erase(e);equipWants.erase(e);morphineWatch.erase(e);lastPlaces.erase(e);sceneSeen.erase(e);sceneFollowers.erase(e);idleProbes.erase(e);
  fallBacks.erase(e);fallWatch.erase(e);skipJump.erase(e);stripClears.erase(e);staleCards.erase(e);climbFollows.erase(e);boxedPlayers.erase(e);spawnSlotTried.erase(e);lagAttack.erase(e);
  slot_forget(teamCards.known,e);slot_forget(teamCards.roomSince,e);slot_forget(teamCards.dropping,e);slot_forget(arrivalGrace,e);slot_forget(exitsArrivedIn,e);slot_forget(storyLateDone,e);
  slot_forget(pendingArrival.placed,e);slot_forget(bossBarShown,e);slot_forget(bossDownBefore,e);slot_forget(spawnSlotLogged,e);
  qol_disconnect(e);arrivalStuck.erase(e);suicidePrompts.erase(e);dropUsed.erase(e);slot_forget(phoneSeen,e);slot_forget(doorWaitShown,e);
 }
-void __cdecl put(Edict* e){crumb("putinserver",e);player_slot_fresh(e);native<void(__cdecl*)(Edict*)>(18)(e);if(verified)mp9_open(e,false);void* p=nullptr;std::size_t n=0;if(scoped()&&player_memory(e,p,n))puzzle_on_player_initialized(e,p,n);}
+void __cdecl put(Edict* e){crumb("putinserver",e);player_slot_fresh(e);command_tick(e);native<void(__cdecl*)(Edict*)>(18)(e);if(verified)mp9_open(e,false);void* p=nullptr;std::size_t n=0;if(scoped()&&player_memory(e,p,n))puzzle_on_player_initialized(e,p,n);}
 void __cdecl client_command(Edict* e){
  crumb("command",e);
  const char* early=eng<const char*(__cdecl*)(int)>(83)(0);menu_command(early);stuck_command(e,early);if(qol_client_command(e,early)||qol2_client_command(e,early)||friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)||skip_client_command(e,early)||model_report_command(e,early)||climb_keys_command(e,early))return;
@@ -599,12 +607,12 @@ void frame_evidence(){
 }
 void __cdecl command_start(const Edict* actor,const void* command,unsigned int seed){
  native<void(__cdecl*)(const Edict*,const void*,unsigned int)>(43)(actor,command,seed);
- auto e=const_cast<Edict*>(actor);if(verified){mp9_open(e,true);command_seen(e);client_net_evidence(e);net_tune(e);menu_credit_active(e);prologue_skip_command(e,command);}if(!scoped())return;idle_command(e,command);skip_command(e,command);lag_command(e,command);auto it=allocations.find(e);
+ auto e=const_cast<Edict*>(actor);if(verified){command_tick(e);mp9_open(e,true);command_seen(e);client_net_evidence(e);net_tune(e);menu_credit_active(e);prologue_skip_command(e,command);}if(!scoped())return;idle_command(e,command);skip_command(e,command);lag_command(e,command);auto it=allocations.find(e);
  if(it!=allocations.end()&&!it->second.commands){it->second.commands=true;it->second.hudDue=load<float>(globals,0)+1.0f;it->second.delivered={};it->second.sent=0;log("[STORYCOOP_RC4] CLIENT active commands; waiting for native HUD to settle\n");}
 }
 // Ladder reservations are refreshed after each player's think as well as at
 // StartFrame, so a second player's Use later in the same frame sees the lock.
-void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);const int ladderHeld=ladder_keys(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e,ladderHeld);camera_frame(e);camera_join(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);spawn_slot_frame(e);objective_late_frame(e);unstuck_hint_frame(e);arrival_unstuck_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();ladder_guard_frame(e);boat_frame(e);idle_stage(e,2);collision_pre(e);}
+void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);const int ladderHeld=ladder_keys(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e,ladderHeld);camera_frame(e);camera_join(e);ghost_twin_frame(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);spawn_slot_frame(e);objective_late_frame(e);unstuck_hint_frame(e);arrival_unstuck_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();ladder_guard_frame(e);boat_frame(e);idle_stage(e,2);collision_pre(e);}
 // v0.1: the inventory carry reads every player when a level change is asked
 // for (see carry_level_change), then the engine's own ChangeLevel runs.
 // v0.3: the Drowned's victim lookup (see drowned_index in coop-runtime.hpp).

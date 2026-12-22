@@ -125,8 +125,15 @@ int main(int argc,char** argv){
   arrival_save_frame();store(g.data(),0,t0+1.f);arrival_save_frame();assert(!std::filesystem::exists(checkpoint_directory()/"slot6.cofsave"));   // settled, not yet 3 s
   store(g.data(),0,t0+4.5f);arrival_save_frame();
   assert(std::filesystem::exists(checkpoint_directory()/"slot6.cofsave")&&sessionSave.slot==6&&sessionSave.map=="s4_hamn_e0"&&arrivalSave.done&&logged_line({"AUTOSAVE map arrival on s4_hamn_e0","saved"}));
-  store(g.data(),0x0c,mapBefore);
   logged.clear();arrivalSave={};arrival_save_frame();assert(arrivalSave.done&&!logged_line({"AUTOSAVE"}));   // this map has a save now: nothing more
+  // v0.13.4 third build (review): a refused boss-fight save does not count as saved because the arrival's save sits in the same slot; the next try does.
+  playerRestoreFailed=true;logged.clear();assert(!checkpoint_autosave("boss fight")&&sessionSave.slot==6&&sessionSave.map=="s4_hamn_e0"&&logged_line({"AUTOSAVE boss fight","not saved yet"}));
+  playerRestoreFailed=false;assert(checkpoint_autosave("boss fight")&&sessionSave.slot==6&&!sessionSave.old);
+  // v0.13.4 third build (review): the party leaves the map and comes back without a save made in between: the return is saved again.
+  gameOverMap.clear();checkpoint_map_changed();assert(sessionSave.old&&sessionSave.map=="s4_hamn_e0");
+  logged.clear();arrivalSave={};arrival_save_frame();assert(!arrivalSave.done);store(g.data(),0,t0+9.f);arrival_save_frame();
+  assert(arrivalSave.done&&!sessionSave.old&&logged_line({"AUTOSAVE map arrival on s4_hamn_e0","saved"}));
+  store(g.data(),0x0c,mapBefore);
   std::filesystem::remove(checkpoint_directory()/"slot6.cofsave");std::filesystem::remove(checkpoint_directory()/"slot6.cofmap");std::filesystem::remove(checkpoint_directory()/"slot6.cofrun");
   sessionSave=keepSave;carryDone.clear();arrivalSave={};store(g.data(),0,t0);}
  std::filesystem::remove(noFile);std::filesystem::remove(checkpoint_directory()/"slot1.cofmap");std::filesystem::remove(checkpoint_directory()/"slot1.cofsave.bak");played.clear();soundCount=0;printedTo=nullptr;saveWindowEnabled=false;
@@ -255,6 +262,11 @@ int main(int argc,char** argv){
   // v0.12.6 review: that one has left; his body stays with its health (the game's own count leaves him out): a game over.
   store(ev(&edicts[1]),0x264,1.f);checkpoint_game_over_check();assert(gameOverMap=="s4_start_e0");gameOverMap.clear();store(ev(&edicts[1]),0x264,0.f);
   store(ev(&edicts[1]),0x174,2);checkpoint_game_over_check();sessionSave={1,"s4_start"};logged.clear();checkpoint_world_ready();assert(!loadingCheckpoint&&logged_line({"no save of this map"}));
+  // v0.13.4 third build (review): a save from an earlier visit is older than what was done since: a game over on the return does not load it, the restart keeps it so.
+  sessionSave={1,"s4_start_e0"};checkpoint_map_changed();assert(sessionSave.old);checkpoint_game_over_check();checkpoint_map_changed();assert(gameOverMap=="s4_start_e0");
+  logged.clear();checkpoint_world_ready();assert(!loadingCheckpoint&&sessionSave.old&&logged_line({"no save of this map"}));
+  sessionSave={1,"s4_start_e0"};checkpoint_game_over_check();checkpoint_map_changed();assert(!sessionSave.old);   // a save of this visit survives the restart's own map end
+  gameOverMap="s4_apartment1";checkpoint_world_ready();assert(sessionSave.old&&gameOverMap.empty());sessionSave={};   // dead, but another map followed
   store(ev(&edicts[1]),0x174,0);store(ev(&edicts[2]),0x174,0);}
  // v0.12.6 (Katz: "if you die too many times then the door gets closed on retry"): a game-over restart of a map without a
  // save of it gets the story flags the map had on arrival; another map's copy is never used.
@@ -488,6 +500,56 @@ int main(int argc,char** argv){
   checkpoint_map_changed();assert(!playerRestoreFailed&&!loadingCheckpoint&&logged_line({"Saving allowed again"}));
   checkpoint_save(&edicts[1]);assert(std::filesystem::exists(checkpoint_directory()/"slot3.cofsave"));
   std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");std::filesystem::remove(checkpoint_directory()/"slot3.cofmap");checkpointSlot=1;playerBank.clear();}
+ // v0.14.0 (Katz: "if i crash while getting killed and rejoin my player location and items dont restore").
+ {const auto ghost=&edicts[2],back=&edicts[3];const auto oldNative=original[16];const int entitiesUsed=nextEntity;original[16]=reinterpret_cast<void*>(+[](Edict*){});
+  auto start=[&]{nextEntity=20;fresh();store(g.data(),0x0c,2);store(g.data(),0,500.f);carry_reset();rejoin_reset();gameOverMap.clear();fallBacks.clear();playerBank.clear();clientAddresses.clear();commandTicks.clear();knownIdentities.clear();ghostsDropped.clear();serverCommands.clear();logged.clear();
+   installIds={{&edicts[1],"aaaaaaaaaaaa"},{ghost,"bbbbbbbbbbbb"}};reportedIds.clear();authIds.clear();
+   store(ev(ghost),0x1a8,0x200);store(ev(ghost),8,64.f);store(ev(ghost),12,0.f);store(ev(ghost),16,36.f);store(ev(ghost),0x54,90.f);
+   carry_frame(ghost);store(g.data(),0,502.f);carry_frame(ghost);assert(livePoses.count("id:bbbbbbbbbbbb")&&carryBank.at("id:bbbbbbbbbbbb").weapons.size()==1);};
+  auto kill=[&]{store(ev(ghost),0x1a8,0);store(ev(ghost),8,900.f);store(ev(ghost),0x164,0.f);store(ev(ghost),0x174,2);store(g.data(),0,504.f);carry_frame(ghost);};
+  auto placed=[&](const SavedPlayer& s){return s.hasPose&&s.origin==(std::array<float,3>{{64.f,0.f,36.f}})&&s.angles[1]==90.f&&s.weapons.size()==1;};
+  // Killed, then the game is gone: his last living record, with his last safe place; the saves keep him too.
+  start();kill();checkpoint_disconnect(ghost);
+  assert(placed(departedPlayers.at("id:bbbbbbbbbbbb"))&&departedDown.count("id:bbbbbbbbbbbb")&&logged_line({"REJOIN player=2 left while down; kept their level-change record (weapons=1) and their last safe place"}));
+  {const auto it=std::find_if(playerBank.begin(),playerBank.end(),[](const SavedPlayer& s){return s.identity=="id:bbbbbbbbbbbb";});assert(it!=playerBank.end()&&it->weapons.size()==1);}
+  // Back in the same slot: his things, his place, the fresh player's health.
+  release(ghost);player(2,100);{const int before=grants;carry_frame(ghost);checkpoint_player_frame(ghost);rejoin_frame(ghost);SavedPlayer now;
+   assert(grants==before+1&&capture_player(ghost,now)&&now.health==100&&now.weapons.size()==1&&logged_line({"REJOIN player=2 inventory restored (weapons=1), back where they left"})&&departedPlayers.empty()&&departedDown.empty());}
+  // The same on the map a save was loaded on, back in another slot: what he left with, not the save's older record.
+  start();loadingCheckpoint=true;hostConfirmed=true;for(int i:{1,2})restoredPlayers[&edicts[i]]=serial(&edicts[i]);
+  {SavedPlayer old;old.identity="id:bbbbbbbbbbbb";old.health=5;playerBank={old};}
+  kill();checkpoint_disconnect(ghost);assert(placed(departedPlayers.at("id:bbbbbbbbbbbb")));release(ghost);store(ghost,0,1);installIds.erase(ghost);
+  store(g.data(),0x90,3);player(3,100);installIds[back]="bbbbbbbbbbbb";
+  {const int before=grants;checkpoint_player_frame(back);carry_frame(back);rejoin_frame(back);SavedPlayer now;assert(grants==before+1&&capture_player(back,now)&&now.health==100&&now.weapons.size()==1&&!logged_line({"CHECKPOINT restored"}));}
+  loadingCheckpoint=false;restoredPlayers.clear();store(ghost,0,0);release(back);
+  // Back while the old player still stands there: neither has an ID. A game that still sends moves is left alone (two
+  // games of one player, or a slow line); after 5 s of silence it is dropped, once, and his record is not lost.
+  start();kill();player(3,100);installIds[back]="bbbbbbbbbbbb";assert(player_identity(back).empty()&&player_identity(ghost).empty());
+  command_tick(ghost);ghost_twin_frame(back);assert(serverCommands.empty());
+  commandTicks[user_id(ghost)]=GetTickCount64()-GhostSilentMs;ghost_twin_frame(ghost);assert(serverCommands.empty());   // the older one never drops the newer
+  ghost_twin_frame(back);ghost_twin_frame(back);assert(serverCommands==std::vector<std::string>{"kick #12\n"}&&logged_line({"REJOIN player=2 dropped from his old slot"}));
+  checkpoint_disconnect(ghost);assert(placed(departedPlayers.at("id:bbbbbbbbbbbb")));release(ghost);store(ghost,0,1);
+  {const int before=grants;checkpoint_player_frame(back);carry_frame(back);rejoin_frame(back);SavedPlayer now;assert(grants==before+1&&capture_player(back,now)&&now.weapons.size()==1&&departedPlayers.empty());}
+  // The late end of an old connection never takes a record from the player who is back already.
+  store(ghost,0,0);player(2,100);knownIdentities[user_id(ghost)]="id:bbbbbbbbbbbb";checkpoint_disconnect(ghost);assert(departedPlayers.empty());release(back);
+  // Another player's silence is his own affair.
+  start();player(3,100);installIds[back]="cccccccccccc";commandTicks[user_id(ghost)]=1;ghost_twin_frame(back);assert(serverCommands.empty());release(back);store(g.data(),0x90,2);
+  // Respawned, his things not back yet: the empty bag is no record, and leaving now keeps what he had.
+  start();{FallBack b;b.serial=serial(ghost);b.record=carryBank.at("id:bbbbbbbbbbbb");b.have=true;b.down=true;fallBacks[ghost]=b;}
+  store(priv(ghost),0x252c,0u);for(int k=0;k<6;++k){store(priv(ghost),0x2514+k*4,0u);store(priv(ghost),0x2200+k*4,0);}
+  store(g.data(),0,506.f);carry_frame(ghost);assert(carryBank.at("id:bbbbbbbbbbbb").weapons.size()==1&&!carry_departing(ghost));
+  checkpoint_disconnect(ghost);assert(departedPlayers.at("id:bbbbbbbbbbbb").weapons.size()==1&&logged_line({"kept what they had before the respawn"}));
+  // sc_loseitems 1: the respawn is meant to empty him.
+  start();{FallBack b;b.serial=serial(ghost);b.have=true;b.down=true;fallBacks[ghost]=b;}hostOptions.loseitems=1;assert(!respawn_record(ghost));hostOptions.loseitems=0;assert(respawn_record(ghost));fallBacks.clear();
+  // His link through Steam is gone: dropped at once, also from a slot without a player in it (after a level change or a
+  // game-over restart: "Server is full" in a game for two). A linked friend, a direct join and the host stay.
+  start();clientAddresses={{&edicts[1],"loopback"},{ghost,"127.0.0.1:50001"},{back,"127.0.0.1:50002"},{&edicts[4],"192.168.1.5:27005"}};
+  relayRuntime.portsSeen={50001,50002};relayRuntime.ports={{static_cast<unsigned short>(50001),1ull},{static_cast<unsigned short>(50002),2ull}};relay_ghosts();assert(serverCommands.empty());
+  release(ghost);store(ghost,0,1);relayRuntime.ports.erase(50001);relay_ghosts();relay_ghosts();assert(serverCommands==std::vector<std::string>{"kick #12\n"}&&logged_line({"his link through Steam is gone"}));
+  store(ghost,0,0);relayRuntime.ports.clear();relayRuntime.portsSeen.clear();clientAddresses.clear();installIds.clear();
+  // A game over and a loaded save keep nothing of it.
+  start();kill();checkpoint_disconnect(ghost);gameOverMap="s4_start_e0";rejoin_map_changed();gameOverMap.clear();assert(departedPlayers.empty()&&departedDown.empty()&&livePoses.empty());
+  original[16]=oldNative;nextEntity=20;fresh();nextEntity=entitiesUsed;rejoin_reset();carry_reset();installIds.clear();knownIdentities.clear();commandTicks.clear();ghostsDropped.clear();serverCommands.clear();logged.clear();}
  // v0.12.0 (Katz: old saves must find every player): saves key players by the Steam ID again, the key of every save
  // before 0.12. A v0.11 save (host STEAM_0:0:7, guest STEAM_0:1:42) finds both however they join: relay (sv_lan 1:
  // the engine reads STEAM_ID_LAN; the guest's port tells his account; the host's own game set his), direct (the

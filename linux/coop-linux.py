@@ -13,7 +13,7 @@
 #   coop-linux.py check      say what install would do, change nothing
 #   coop-linux.py spray <picture.png|.bmp>   make it your spray logo (tempdecal.wad)
 # Options: --game "<...>/steamapps/common/Cry of Fear/cryoffear"
-import base64, datetime, hashlib, json, os, re, shutil, struct, subprocess, sys, urllib.parse, uuid, zlib
+import base64, datetime, hashlib, json, math, os, re, shutil, struct, subprocess, sys, urllib.parse, uuid, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_ID = '223710'
@@ -440,6 +440,72 @@ def downpour_model(source, faces):
     return bytes(o)
 
 
+def follow_recipe(r, sources, size):
+    # v0.13.3: StoryCoopRecipe.Follow in install-story-package.ps1, step for step (scripts/dual-models.mjs): what a dual
+    # wielder holds, put together from the player's own model files.
+    if size < 244 or size > 16777216:
+        raise ValueError('size')
+    o, p = bytearray(size), 0
+
+    def room(at, n, limit):
+        if at < 0 or n < 0 or at + n > limit:
+            raise ValueError('range')
+
+    while True:
+        step = _r(r, p)
+        p += 4
+        if step == 0:
+            return bytes(o)
+        to = _r(r, p)
+        p += 4
+        if step == 1:
+            source, start, n = struct.unpack_from('<3i', r, p)
+            p += 12
+            if source < 0:
+                raise ValueError('source')
+            s = sources[source]
+            room(start, n, len(s))
+            room(to, n, size)
+            o[to:to + n] = s[start:start + n]
+        elif step == 2:
+            n = _r(r, p)
+            p += 4
+            room(p, n, len(r))
+            room(to, n, size)
+            o[to:to + n] = r[p:p + n]
+            p += (n + 3) & ~3
+        elif step == 3:
+            source, start, count = struct.unpack_from('<3i', r, p)
+            m = struct.unpack_from('<12d', r, p + 12)
+            p += 108
+            if source < 0 or count < 0 or count > 65536:
+                raise ValueError('points')
+            s = sources[source]
+            room(start, count * 12, len(s))
+            room(to, count * 12, size)
+            for i in range(count):
+                x, y, z = struct.unpack_from('<3f', s, start + i * 12)
+                struct.pack_into('<3f', o, to + i * 12, *(((m[a] * x + m[a + 1] * y) + m[a + 2] * z) + m[a + 3] for a in (0, 4, 8)))
+        elif step == 4:   # v0.13.4: a run-length stream of the new file, each number times a factor (scripts/climb-models.mjs)
+            frames, factor = struct.unpack_from('<id', r, p)
+            p += 12
+            if not 0 < factor <= 1:
+                raise ValueError('factor')
+            n, at = 0, to
+            while n < frames:
+                room(at, 2, size)
+                valid, total = o[at], o[at + 1]
+                if not total or valid > total:
+                    raise ValueError('run')
+                room(at + 2, valid * 2, size)
+                values = struct.unpack_from('<%dh' % valid, o, at + 2)
+                struct.pack_into('<%dh' % valid, o, at + 2, *(math.floor(v * factor + .5) for v in values))
+                n += total
+                at += 2 + valid * 2
+        else:
+            raise ValueError('step')
+
+
 def outfit_model(simon, name, parts, textures):
     o = bytearray(simon)
     nt, ti = _r(o, 180), _r(o, 184)
@@ -517,7 +583,7 @@ def install_package(game, catalog, verify_only=False, progress=None):
         target = extra['target']
         if extra.get('replaces'):
             raise Stop('This package replaces a game file; the Linux installer does not support that. Nothing installed.')
-        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
+        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
                 or not re.fullmatch(r'[a-f0-9]{64}', extra['sha256']) or extra['fileBytes'] < 1:
             raise Stop('Invalid extra file catalog.')
         path = find(game, target)
@@ -526,13 +592,13 @@ def install_package(game, catalog, verify_only=False, progress=None):
         if extra.get('mutable') and target == 'sc_setup.scr':
             # v0.9: an older one without the revive options is replaced once, like v0.7's Unlock extras (v0.10.3: the door wait).
             text = read(path).decode('latin-1') if present else ''
-            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text and 'sc_friends' in text and 'Steam friends can join' in text and 'Players collide' in text and 'sc_pursuer' in text   # v0.13: sc_pursuer; v0.12.6: collision off by default
+            keep = present and 'sc_extras' in text and 'sv_coopcprtime' in text and 'sc_hunted' in text and 'sc_doorwait' in text and 'sc_loseitems' in text and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text and 'sc_friends' in text and 'Steam friends can join' in text and 'Players collide' in text and 'sc_pursuer' in text and 'sc_flashlight' in text   # v0.14.0: sc_flashlight; v0.13: sc_pursuer; v0.12.6: collision off by default
             setup_replace = present and not keep
             # v0.10.10: the window writes its copy in the game's root folder and reads that one first; an outdated
             # root copy hid every option added since. It gets the same file, the old one kept as .storycoop-old.
             root_setup = find(os.path.dirname(os.path.normpath(game)), 'sc_setup.scr')
             root_text = read(root_setup).decode('latin-1') if os.path.isfile(root_setup) else None
-            root_stale = root_text is not None and not all(o in root_text for o in ('sc_extras', 'sv_coopcprtime', 'sc_hunted', 'sc_doorwait', 'sc_loseitems', 'sc_downpour', 'sc_noteleports', 'sc_limp', 'sc_friends', 'Steam friends can join', 'Players collide', 'sc_pursuer'))
+            root_stale = root_text is not None and not all(o in root_text for o in ('sc_extras', 'sv_coopcprtime', 'sc_hunted', 'sc_doorwait', 'sc_loseitems', 'sc_downpour', 'sc_noteleports', 'sc_limp', 'sc_friends', 'Steam friends can join', 'Players collide', 'sc_pursuer', 'sc_flashlight'))
             if keep:
                 prepared.append(dict(path=path, exists=True))
                 if root_stale:
@@ -595,6 +661,26 @@ def install_package(game, catalog, verify_only=False, progress=None):
             if data is None or sha(data) != extra['sha256']:
                 say('DownPour model skipped (%s): %s is missing or a different version. That enemy keeps its usual look in DownPour.' % (target, sp_path))
                 continue
+        elif extra.get('build') == 'story-recipe-model':
+            # v0.13.3: a weapon with the phone in the other hand, or the phone alone. Optional, as an outfit.
+            parts = []
+            for source in extra['sources']:
+                if not re.fullmatch(r'police/models/weapons/([a-z0-9]+)/p_\1\.mdl|models/weapons/mobile/w_mobile\.mdl', source['path']) or not re.fullmatch(r'[a-f0-9]{64}', source['sha256']):
+                    raise Stop('Invalid extra file catalog.')
+                sp = find(game, source['path'])
+                if not os.path.isfile(sp) or file_sha(sp) != source['sha256']:
+                    break
+                parts.append(read(sp))
+            if len(parts) == len(extra['sources']):
+                if progress:
+                    progress('Building %s' % os.path.basename(target))
+                try:
+                    data = follow_recipe(base64.b64decode(extra['recipe']), parts, extra['fileBytes'])
+                except Exception:
+                    data = None
+            if data is None or sha(data) != extra['sha256']:
+                say('Teammate weapon model skipped (%s): a weapon model of the game is missing or a different version. Those hands look empty to you when a teammate dual wields.' % target)
+                continue
         elif extra.get('build') == 'simon-outfit-model':
             name = os.path.splitext(os.path.basename(target))[0]
             parts, textures, ok = [], [], simon_built is not None
@@ -631,6 +717,8 @@ def install_package(game, catalog, verify_only=False, progress=None):
                 progress('Building Simon\'s player model')
             try:
                 data = simon_model(read(pp), read(sp), [int(b) for b in extra['boneMap']], xf)
+                if extra.get('recipe'):   # v0.13.3: the dual wield poses
+                    data = follow_recipe(base64.b64decode(extra['recipe']), [data], extra['fileBytes'])
             except Exception:
                 data = None
             if data is None or sha(data) != extra['sha256']:

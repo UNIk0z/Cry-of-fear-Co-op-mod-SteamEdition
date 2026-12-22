@@ -16,23 +16,25 @@ cvar_t doorwaitCvar{const_cast<char*>("sc_doorwait"),const_cast<char*>("1"),0,1.
 cvar_t loseitemsCvar{const_cast<char*>("sc_loseitems"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.10.9
 cvar_t downpourCvar{const_cast<char*>("sc_downpour"),const_cast<char*>("0"),0,0.f,nullptr};   // DownPour (downpour-runtime.hpp), read at each map start
 cvar_t limpCvar{const_cast<char*>("sc_limp"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.12.0: the single-player limp under 25 health (coop-runtime.hpp limp_frame), off
+cvar_t flashlightCvar{const_cast<char*>("sc_flashlight"),const_cast<char*>("0"),0,0.f,nullptr};   // v0.14.0: the game's own co-op flashlight on F (story-runtime.hpp coop_light), off
 // Each player's own game (storycoop_comfort.cfg, SETTINGS in the launcher); sent to the host with sc_mdl.
 cvar_t noirCvar{const_cast<char*>("sc_noir"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t colourCvar{const_cast<char*>("sc_color"),const_cast<char*>("0"),0,0.f,nullptr};
-void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&downpourCvar,&pursuerCvar,&limpCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
+void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&downpourCvar,&pursuerCvar,&limpCvar,&flashlightCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
 float cvar_value(const char* name){return engine[57]?eng<float(__cdecl*)(const char*)>(57)(name):0.f;}
-struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1,loseitems=0,limp=0;float next=-1;} hostOptions;
+struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1,loseitems=0,limp=0,flashlight=0;float next=-1;} hostOptions;
 void host_options_frame(){
  if(!globals)return;const float now=load<float>(globals,0);if(hostOptions.next>=0&&now<hostOptions.next&&hostOptions.next-now<1.f)return;hostOptions.next=now+0.5f;
  hostOptions.hunted=cvar_value("sc_hunted")!=0;hostOptions.scale=cvar_value("sc_scale")!=0;hostOptions.outline=cvar_value("sc_outline")!=0;hostOptions.timer=static_cast<int>(cvar_value("sc_timer"));
  hostOptions.norespawn=cvar_value("sc_norespawn")!=0;hostOptions.nosave=cvar_value("sv_coop_nosave")!=0;hostOptions.nohints=cvar_value("sv_disablehints")!=0;
- hostOptions.noteleports=cvar_value("sc_noteleports")!=0;hostOptions.doorwait=cvar_value("sc_doorwait")!=0;hostOptions.loseitems=cvar_value("sc_loseitems")!=0;hostOptions.limp=cvar_value("sc_limp")!=0;
+ hostOptions.noteleports=cvar_value("sc_noteleports")!=0;hostOptions.doorwait=cvar_value("sc_doorwait")!=0;hostOptions.loseitems=cvar_value("sc_loseitems")!=0;hostOptions.limp=cvar_value("sc_limp")!=0;hostOptions.flashlight=cvar_value("sc_flashlight")!=0;
  if(hostOptions.doorwait!=hostOptions.doorwaitLogged){hostOptions.doorwaitLogged=hostOptions.doorwait;log(hostOptions.doorwait?"[STORYCOOP_RC4] DOORS sc_doorwait 1: a door that changes the map waits for every living player\n":"[STORYCOOP_RC4] DOORS sc_doorwait 0: a door that changes the map opens for any player\n");}
 }
 bool teleports_off(){return hostOptions.noteleports!=0;}
 bool door_wait_on(){return hostOptions.doorwait!=0;}
 bool lose_items_on(){return hostOptions.loseitems!=0;}
 bool limp_on(){return hostOptions.limp!=0;}
+bool coop_flashlight_on(){return hostOptions.flashlight!=0;}
 // sv_disablehints (the game's own "no hints" setting) also turns off the co-op key prompt and objective pop-ups.
 bool hints_off(){return hostOptions.nohints!=0;}
 // Each player's colour and black-and-white choice (sc_mdl words 4 and 5; older games send neither).

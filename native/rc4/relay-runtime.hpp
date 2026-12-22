@@ -103,7 +103,7 @@ std::string wine_version(){
  const char* v=f?f():nullptr;return v?std::string(v).substr(0,32):std::string{};
 }
 
-constexpr const char* CoopVersion="v0.13.2";
+constexpr const char* CoopVersion="v0.14.0";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -233,6 +233,7 @@ private:
 struct RelayRuntime {
  std::mutex lock;SteamClientRelay steam;steamrelay::Relay* core=nullptr;steamrelay::Worker worker;bool closed=false,ready=false,connectSent=false,shownProblem=false;std::string why;
  float nextInfo=0;steamrelay::JoinState lastState=steamrelay::JoinState::Off;
+ std::set<unsigned short> portsSeen;             // v0.14.0: every one this host has had
  std::map<unsigned short,std::uint64_t> ports;   // copied each frame from the core while hosting (relay_peer_for_port)
 };
 RelayRuntime relayRuntime;
@@ -379,6 +380,15 @@ bool friends_box_command(Edict* e,const char* command){
  {std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.connectSent=false;relayRuntime.core->join(row.lobby,CoopVersion);}
  log("[STORYCOOP_RC4] FRIENDS page: joining a friend's game through Steam\n");friends_box_show(true);return true;
 }
+// v0.14.0: a friend whose link is gone (his game crashed or was closed: he left the lobby, or 30 s of silence) can never
+// send from that port again, but the engine kept his player for 60 s without a packet: in a game for two "Server is
+// full" when he came back, in a bigger one a second player with the same ID. His slot is freed at once. By address, not by
+// player: after a level change or a game-over restart his slot is still taken but has no player in it (SV_InactivateClients).
+void relay_ghosts(){
+ auto& r=relayRuntime;if(r.portsSeen.size()==r.ports.size())return;
+ for(const auto& [e,address]:clientAddresses){if(address.rfind("127.0.0.1:",0)!=0)continue;
+  const int port=std::atoi(address.c_str()+10);if(port>0&&port<65536&&r.portsSeen.count(static_cast<unsigned short>(port))&&!r.ports.count(static_cast<unsigned short>(port)))ghost_drop(e,"his link through Steam is gone");}
+}
 // Every frame of this game's own server (the host's game, or the menu map): the log, the lobby's data, the connect.
 // The frame never waits for the relay thread (a Join list scan asks Steam about every friend): busy, next frame.
 void relay_frame(){
@@ -387,9 +397,10 @@ void relay_frame(){
  std::vector<steamrelay::HostRow> rows;const bool page=friendsBox.who&&friendsBox.linking.empty();
  {std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;state=r.core->join_state();if(page)rows=r.core->rows();port=r.core->local_port();problem=r.core->join_problem();
   const float now=load<float>(globals,0);
-  if(r.core->hosting())r.ports=r.core->peer_ports();else r.ports.clear();
+  if(r.core->hosting()){r.ports=r.core->peer_ports();for(const auto& p:r.ports)r.portsSeen.insert(p.first);}else {r.ports.clear();r.portsSeen.clear();}
   if(r.core->hosting()&&(now>=r.nextInfo||now<r.nextInfo-5.f)){r.nextInfo=now+2.f;const char* map=map_name();
    r.core->set_info({{"sc","1"},{"version",CoopVersion},{"map",map?map:""},{"players",std::to_string(connected_players().size())},{"max",std::to_string(load<int>(globals,0x90))}});}}
+ relay_ghosts();
  if(r.steam.releaseBroken&&!r.shownProblem){r.shownProblem=true;log("[STORYCOOP_RC4] RELAY warning: Steam messages are not released (layout differs); leaking instead of crashing\n");}
  if(state!=r.lastState){r.lastState=state;
   if(state==steamrelay::JoinState::Ready&&!r.connectSent&&port){r.connectSent=true;pendingJoin={"127.0.0.1:"+std::to_string(port),GetTickCount64()+300};}

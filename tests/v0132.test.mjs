@@ -20,6 +20,6 @@ test('v0.13.2 package: v0.13.1 is the parent, its own README and start page',()=
  assert.equal(V0131_PARENT,'bcdd7836ed0d1872b404d06507f6e275b78662db3ff7de374facab9a6de15126');
  const pack=read('scripts/package-state-rc4.mjs');
  assert.ok(pack.includes("v0131=args[6]==='v0131'||v0132,")&&pack.includes("id:'v0.13.2',version:'v0.13.2',parentCatalog:V0131_PARENT"));
- assert.equal(pack.split('(v0132?V0131_PARENT:v0131?V013DP_PARENT:').length,3);
+ assert.equal(pack.split('v0132?V0131_PARENT:v0131?V013DP_PARENT:').length,3);
  assert.ok(read('docs/V0132_RELEASE.md').startsWith('# Cry of Fear co-op v0.13.2')&&read('docs/V0132_START.md').includes('"Cry of Fear Co-op v0.13.2.zip"'));
 });

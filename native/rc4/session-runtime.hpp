@@ -30,7 +30,8 @@ void light_notify(Edict* e,unsigned what,const char* text,const char* line){
 // it was switched off and on. After every ResetHUD/InitHUD to a player both are sent again (light_frame).
 std::unordered_map<Edict*,int> lightHudReset;int lightResends=0;
 void light_hud_reset(Edict* e){if(live(e))lightHudReset[e]=serial(e);}
-void light_reset(){lightNotified.clear();lightSeen.clear();lightLines=0;openingLightLogged=false;lightHudReset.clear();lightResends=0;}
+void coop_light_reset();
+void light_reset(){coop_light_reset();lightNotified.clear();lightSeen.clear();lightLines=0;openingLightLogged=false;lightHudReset.clear();lightResends=0;}
 void light_resend(Edict* e,void* p){
  auto it=lightHudReset.find(e);if(it==lightHudReset.end())return;const bool same=it->second==serial(e);lightHudReset.erase(it);if(!same)return;
  store(p,0x5d4,-1);   // FlashFlags (and the frags copy) again at the next UpdateClientData
@@ -38,8 +39,10 @@ void light_resend(Edict* e,void* p){
  if(maglite&&magliteMessage>0&&engine[46]){eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,magliteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(1);eng<void(__cdecl*)()>(47)();}
  if(lightResends<40){++lightResends;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d HUD reset: light state sent again (maglite=%d flags=%x)\n",eng<int(__cdecl*)(Edict*)>(71)(e),maglite?1:0,load<unsigned>(p,0x5d0)&0x7fu);log(line);}
 }
+bool coop_flashlight_on();void coop_light_press(Edict* e);bool coop_light_frame(Edict* e);   // qol2-runtime.hpp, story-runtime.hpp (v0.14.0)
 bool light_command(Edict* e,const char* command){
  if(!scoped()||!command||std::strcmp(command,"flashlight"))return false;
+ if(coop_flashlight_on()){coop_light_press(e);return true;}   // v0.14.0: sc_flashlight
  light_notify(e,4u,"No F flashlight in co-op.\nUse your in-game lights.\n","[STORYCOOP_RC4] LIGHT police flashlight refused (F key); other lights allowed\n");return true;
 }
 void light_frame(Edict* e){
@@ -51,7 +54,7 @@ void light_frame(Edict* e){
  const float frags=load<float>(v,0x168);
  // FlashFlags itself never carries 0x20 natively; clear it too so the forced
  // rewrite happens once, never every frame.
- if(std::isfinite(frags)&&frags>=0&&frags<4096&&(static_cast<int>(frags)&0x20)){store(p,0x5d0,load<unsigned>(p,0x5d0)&~0x20u);store(p,0x5d4,-1);}
+ if(!coop_light_frame(e)&&std::isfinite(frags)&&frags>=0&&frags<4096&&(static_cast<int>(frags)&0x20)){store(p,0x5d0,load<unsigned>(p,0x5d0)&~0x20u);store(p,0x5d4,-1);}
  // Evidence for the P2 phone report: each player's flags and server view.
  const unsigned flags=load<unsigned>(p,0x5d0)&0x3fu;auto& seen=lightSeen[e];const bool first=seen.first!=serial(e);
  if(first||seen.second!=flags){seen={serial(e),flags};if((!first||flags)&&lightLines<200){++lightLines;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d flags=%x phone=%d view=%d\n",eng<int(__cdecl*)(Edict*)>(71)(e),flags,load<int>(p,0x1e98),load<int>(p,0x2038));log(line);}}
@@ -111,7 +114,7 @@ std::map<int,ModelReport> modelReports;
 std::map<int,int> playerLanguage;bool checkpoint_host(Edict* e);
 // v0.10: words 4 and 5 are the player's colour and black-and-white choice; run timer for new games and loads (qol2-runtime.hpp).
 void player_prefs_report(int index,const std::string& colour,const std::string& noir);void run_timer_set(double seconds);double run_timer_saved(int slot);
-bool model_report_command(Edict* e,const char* command);extern std::array<bool,33> beamClients;   // story-runtime.hpp
+bool model_report_command(Edict* e,const char* command);extern std::array<bool,33> beamClients;extern std::array<int,33> heldClients;   // story-runtime.hpp
 // v0.7: Simon's outfits, in the order of the client's clothes state 1..11. Each is a
 // player model built at install (scripts/simon-model.mjs), so every PC has them.
 struct ModelOutfit {const char* model;const char* label;};
@@ -207,6 +210,7 @@ bool model_report_command(Edict* e,const char* command){
  auto arg=[](int i){const char* a=eng<const char*(__cdecl*)(int)>(83)(i);return std::string(a?a:"");};
  const std::string model=arg(1),hands=arg(2);const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index<1||index>32)return true;
  beamClients[index]=arg(9)=="1";   // v0.12.8: his game draws teammates' flashlights (client-menu.hpp teammate_light_patches)
+ {const std::string held=arg(10);const bool number=!held.empty()&&held.size()<5&&std::all_of(held.begin(),held.end(),[](char c){return c>='0'&&c<='9';});heldClients[index]=number?std::atoi(held.c_str()):0;}   // v0.13.3: story-runtime.hpp held_files
  if(!model_name_ok(model)||!(hands=="auto"||hands=="simon"||model_outfit(hands)||(hands_skin_name(hands)&&model_name_ok(hands.substr(3)))))return true;
  const std::string parts=arg(6);const int skins=hands_skin_name(hands)&&parts.size()==1&&parts[0]>='1'&&parts[0]<='7'?parts[0]-'0':0;
  auto& r=modelReports[index];if(r.model!=model||r.hands!=hands||r.skins!=skins){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d reports model %.32s, hands %.40s\n",index,model.c_str(),hands.c_str());log(line);}
@@ -660,7 +664,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.13.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.14.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}

@@ -27,6 +27,6 @@ test('014 adapter source: players are always packed; EF_NODRAW (0x80) at entity_
  const adapter=fs.readFileSync(path.join(repo,'native','rc4','adapter.cpp'),'utf8');
  assert.ok(!adapter.includes('hide_player_from(e,host))return 0;'));
  // v0.1: the same flag also hides Simon cutscene actors outside scene views.
- assert.ok(adapter.includes('const bool hide=player?hide_player_from(e,host):hide_actor_from(e,host);')||adapter.includes('const bool hide=player&&hide_player_from(e,host);'));   // v0.2: only players
+ assert.ok(adapter.includes('const bool hide=player?hide_player_from(e,host):hide_actor_from(e,host);')||adapter.includes('const bool hide=player&&hide_player_from(e,host);')||adapter.includes('hide=player&&(onLadder||climb_settling(e,host)||hide_player_from(e,host));'));   // v0.2: only players
  assert.ok(adapter.includes('if(result&&hide&&state)store(state,0x3c,load<unsigned>(state,0x3c)|0x80u);'));
 });

@@ -179,8 +179,10 @@ bool commit_checkpoint(const std::filesystem::path& d,int slot,const Checkpoint&
  HANDLE h=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_WRITE_THROUGH,nullptr);if(h==INVALID_HANDLE_VALUE)return false;
  DWORD written=0;bool okay=WriteFile(h,b.data(),static_cast<DWORD>(b.size()),&written,nullptr)&&written==b.size()&&FlushFileBuffers(h);CloseHandle(h);
  if(okay){Checkpoint old;const auto attr=GetFileAttributesW(p.c_str());if(attr==INVALID_FILE_ATTRIBUTES)okay=MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
-  else if(ordinary(p,false)&&file_read(p,old)&&(GetFileAttributesW(backup.c_str())==INVALID_FILE_ATTRIBUTES||ordinary(backup,false)))okay=ReplaceFileW(p.c_str(),tmp.c_str(),backup.c_str(),0,nullptr,nullptr)!=0;
-  else okay=false; // A damaged primary is recovered on read, never made the backup.
+  else if(ordinary(p,false)&&!file_read(p,old))   // v0.13.4 third build (review): a damaged primary made every later save of the slot fail; it is set aside (never made the backup) and the .bak stays
+   okay=MoveFileExW(p.c_str(),(p.wstring()+L".damaged").c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)&&MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_WRITE_THROUGH);
+  else if(ordinary(p,false)&&(GetFileAttributesW(backup.c_str())==INVALID_FILE_ATTRIBUTES||ordinary(backup,false)))okay=ReplaceFileW(p.c_str(),tmp.c_str(),backup.c_str(),0,nullptr,nullptr)!=0;
+  else okay=false;
  }DeleteFileW(tmp.c_str());return okay;
 }
 }

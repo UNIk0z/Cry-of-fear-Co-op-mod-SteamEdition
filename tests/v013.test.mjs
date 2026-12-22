@@ -46,7 +46,7 @@ test('v0.12.5 package: the published v0.12.5 is the parent, its own README and s
  assert.ok(read('docs/V013_RELEASE.md').startsWith('# Cry of Fear co-op v0.12.5')&&read('docs/V013_START.md').includes('"Cry of Fear Co-op v0.12.5.zip"'));
  const readme=read('docs/V013_RELEASE.md');
  assert.ok(readme.includes('everyone needs v0.12.5')&&readme.includes('has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.13.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.13.2 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.0 developed by'));
 });
 
 test('phone past the battery: outside the subway maps between the phone dying and its battery, a dead phone is marked as waiting for a battery',()=>{
