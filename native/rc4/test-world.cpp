@@ -665,6 +665,18 @@ int main(int argc,char** argv){
    store(pd(&entities[2]),0x2200+4,intern("inventoryitems/citysewerkey.txt"));t+=1.f;store(globals,0,t);city_bus_door_frame();assert(door_locked(bus)==0&&gone(7));
    city(m);store(pd(sewer),0x190,0);city_bus_door_frame();assert(door_locked(bus)==0&&gone(7));
    city(m);store(pd(bus),0x190,0);city_bus_door_frame();assert(door_locked(bus)==0&&gone(7));}   // open already (the arrival's trigger, or a save): never locked again
-  city("s4_city2_e1");city_bus_door_frame();assert(door_locked(bus)==1&&!gone(7));store(globals,0x0c,map);}
+  city("s4_city2_e1");city_bus_door_frame();assert(door_locked(bus)==1&&!gone(7));
+  // --- v0.13.2 (Katz 2026-12-22): a key door is open once the map behind it was visited. The statue park's gate, his way: from s4_park2.
+  const auto keep=mapStates;const auto keepLocks=lockRecords;
+  const auto gate=[&](const char* name,const char* key,bool visited,const char* beyond){city(name);mapStates.clear();if(visited)mapStates[beyond].map=beyond;lockRecords.clear();
+   store(pd(sewer),0x190,intern(key));lockRecords[sewer]={serial(sewer),"inter_door",key};lockRecords[bus]={serial(bus),"inter_door","bclocky"};passed_doors_frame();return door_locked(sewer);};
+  assert(gate("s4_park_e1","gatekey1",false,"")==0&&door_locked(bus)==1&&logged({"PASSEDDOOR s4_park"}));   // only entered through the gate
+  assert(gate("s4_park_e0","gatekey1",false,"")==1&&lines.empty());                                              // Chapter 3: the puzzle is still to be done
+  assert(gate("s4_park_e0","gatekey1",true,"s4_park2")==0);                                                      // back from the alleys, or a save made there
+  lines.clear();t+=1.f;store(globals,0,t);passed_doors_frame();assert(lines.empty());                           // once
+  assert(gate("s4_city_e1","citysewerkey",false,"")==1&&gate("s4_city_e1","citysewerkey",true,"s4_avlopp")==0&&gate("s4_city_e2","citysewerkey",false,"")==0);
+  assert(gate("s4_park3_e2","entrancekey",false,"")==1&&gate("s4_park3_e1","entrancekey",true,"s4_roofs")==0);  // Chapter 4 starts on e2
+  assert(gate("s4_college1dark_e0","firekey",true,"s4_hamn3")==1);
+  mapStates=keep;lockRecords=keepLocks;store(globals,0x0c,map);}
  std::puts("PASS world/campaign checkpoint fixtures: saves at any RC2/RC4 recorder (BSP-indexed), per-player poses, removed pickups and key-unlocked doors restored after load with authored-target/hidden/story-toggled exclusions, safe TraceHull landings (occupied, wall, water), tape reminder set on restore, boat partner gathered at the dock only, stuck command and nightmare photo regroup. NOT Cry of Fear gameplay verification.");
 }

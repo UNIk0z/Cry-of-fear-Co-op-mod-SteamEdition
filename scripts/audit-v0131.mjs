@@ -38,12 +38,23 @@ export function auditTrips(maps,trips){
   if(!locks(t.to,t.card))wrong.push(t.card+': no lock on '+t.to);}
  return wrong;
 }
+export const passedDoors=source=>[...source.match(/PassedDoors\[\]=\{([\s\S]*?)\};/)[1].matchAll(/\{"([^"]+)","([^"]+)","([^"]+)",(?:"([^"]+)"|nullptr)\}/g)].map(m=>({map:m[1],key:m[2],beyond:m[3],arrival:m[4]}));
+// v0.13.2: each door is on its map with that key, a level change to the map beyond exists there, and the arrival alias is entered from the maps beyond only.
+export function auditPassed(maps,doors){
+ const base=m=>m.replace(/_e\d+$/,''),wrong=[];const to=e=>/changelevel/.test(v(e,'classname')??'')?v(e,'message'):undefined;
+ for(const d of doors){
+  const own=maps.filter(([m])=>base(m)===d.map);
+  if(!own.length||!own.every(([,es])=>es.some(e=>v(e,'classname')==='inter_door'&&v(e,'lockedby')?.toLowerCase()===d.key)))wrong.push(d.key+': no such door on '+d.map);
+  if(!own.some(([,es])=>es.some(e=>to(e)&&base(to(e))===d.beyond)))wrong.push(d.map+': no way to '+d.beyond);
+  if(d.arrival){const from=[...new Set(maps.filter(([,es])=>es.some(e=>to(e)===d.arrival)).map(([m])=>base(m)))];console.log(' ',d.arrival,'is entered from',from.join(', '));if(!from.length||from.includes(d.map))wrong.push(d.arrival+': not entered from behind');}}
+ return wrong;
+}
 export function main(argv=process.argv.slice(2)){
  const [dir,out]=argv;if(!dir)throw new Error('usage: audit-v0131.mjs SERVED_MAPS_DIR [OUTPUT_JSON]');
  const names=fs.readdirSync(dir).filter(n=>n.endsWith('.bsp')).sort();
  const maps=names.map(n=>[n.slice(0,-4),decodeBsp(fs.readFileSync(path.join(dir,n))).entities]),report=auditFlags(maps);
- const trips=keyTrips(fs.readFileSync(new URL('../native/rc4/coop-runtime.hpp',import.meta.url),'utf8')),wrong=auditTrips(maps,trips);
- console.log(`keys used on another map: ${trips.length}, wrong: ${wrong.join('; ')||'none'}`);
+ const coop=fs.readFileSync(new URL('../native/rc4/coop-runtime.hpp',import.meta.url),'utf8'),trips=keyTrips(coop),wrong=[...auditTrips(maps,trips),...auditPassed(maps,passedDoors(coop))];
+ console.log(`keys used on another map: ${trips.length}, doors open once passed: ${passedDoors(coop).length}, wrong: ${wrong.join('; ')||'none'}`);
  const known=storyToggles(fs.readFileSync(new URL('../native/rc4/coop-runtime.hpp',import.meta.url),'utf8'));
  const missing=report.toggled.filter(g=>!known.includes(g)),extra=known.filter(g=>!report.toggled.includes(g));
  console.log(`${names.length} maps, ${Object.keys(report.modes).length} story flags, toggled, never turned off: ${report.toggled.length}`);

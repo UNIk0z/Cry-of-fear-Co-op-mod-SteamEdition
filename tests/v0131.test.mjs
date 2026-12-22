@@ -44,7 +44,7 @@ test('v0.13.1 package: the v0.13 sixth build is the parent, its own README and s
  assert.equal(V013DP_PARENT,'262815b815c72367ee77559ff85a9e0e8c6be8df5aafd106335d5d905be05d2e');
  const pack=read('scripts/package-state-rc4.mjs');
  assert.ok(pack.includes("v013dp=args[6]==='v013dp'||v0131,")&&pack.includes("id:'v0.13.1',version:'v0.13.1',parentCatalog:V013DP_PARENT"));
- assert.equal(pack.split('(v0131?V013DP_PARENT:v013dp?V0128_PARENT:').length,3);
+ assert.equal(pack.split('v0131?V013DP_PARENT:v013dp?V0128_PARENT:').length,3);
  assert.ok(read('docs/V0131_RELEASE.md').startsWith('# Cry of Fear co-op v0.13.1')&&read('docs/V0131_START.md').includes('"Cry of Fear Co-op v0.13.1.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.13.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.13.1 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.13.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.13.2 developed by'));
 });

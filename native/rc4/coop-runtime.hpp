@@ -2275,6 +2275,17 @@ const std::string& card_lock_name(const std::string& card){
 struct KeyTrip {const char *card,*from,*origin,*map;};
 constexpr KeyTrip KeyTrips[]={{"inventoryitems/ladder1.txt","s4_apartment4sick","-143 120 -180","s4_apartment3sick"},{"inventoryitems/backdoorkey.txt","s4_attic","-210 840 288","s4_asylum1day"},
  {"inventoryitems/screwdriver.txt","s4_college1","67 -723 45","s4_college2"},{"inventoryitems/citysewerkey.txt","s4_subway2st1","-1295 1494 -567","s4_city"}};
+// v0.13.2 (Katz 2026-12-22: "after going to get fuse from the metro the first one and i accidentally went to puzzle room and it
+// locked us out ... the flag where the door is open should be unlocked"; his console log: s4_stad -> s4_park2_e0 -> s4_park_e1 ->
+// s4_city2_e0, and there he stopped): the statue park's gate to s4_park2 needs gatekey1, which lies in the shed behind the statue
+// puzzle. In single player it is open for good since Chapter 3. When the park's own state is gone (lost by an older version, or the
+// game began at Chapter 4) it is as on a first visit, and players who come back through it from s4_park2 land inside, behind a
+// locked gate. A door that needs a key is unlocked when the map behind it has been visited: nobody gets there without it.
+// The doors: every key-locked door with a level change behind it (scan of all 194 maps, audit-v0131.mjs). Left out: the
+// s4_college1dark door (firekey), because s4_hamn3 is visited before it, and s4_fsewer1 (fsewerkey), whose lake side is as well.
+// arrival: an alias that is only entered from behind the door. None for s4_park3_e2: Chapter 4 starts there without the roofs.
+struct PassedDoor {const char *map,*key,*beyond,*arrival;};
+constexpr PassedDoor PassedDoors[]={{"s4_park","gatekey1","s4_park2","s4_park_e1"},{"s4_city","citysewerkey","s4_avlopp","s4_city_e2"},{"s4_park3","entrancekey","s4_roofs",nullptr}};
 bool lock_shut(Edict* ent,const LockRecord& r){
   if(serial(ent)!=r.serial)return false;
   // CBaseButton::m_isLocked (+0x180, the pinned hl.dll's save table entry at 102116C0) is cleared by UnlockDoor.

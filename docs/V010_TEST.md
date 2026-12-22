@@ -203,3 +203,4 @@ v0.13.1 (2026-12-22):
 141. Host with Steam friends on, play a minute with a friend, then close the game from the menu, and once with the window's X. No crash and no new `storycoop_logs/crash-*.dmp`. Host log: `RELAY the game's own Steam shutdown stops the relay first (...)` names client.dll and ServerBrowser.dll.
 142. The save where a story key was lost (nobody has it, its lock is shut): load it and wait 10 seconds. Host log: `KEYITEM ... was lost: back at its place on this map`, or `given back`. A key you have already used does not come back.
 143. `host-story-coop.ps1 -ContinueSlot 5` with a save in slot 5: it loads that save.
+144. A game where the statue park (s4_park) was not visited, for example started at Chapter 4: walk from the gardens (s4_park2) through the gate into the park and back. The gate opens. Host log: `PASSEDDOOR s4_park: the door for gatekey1 is unlocked`. In a new Chapter 3 the gate is locked until you have the key from the shed.

@@ -255,6 +255,18 @@ void lost_keys_frame(){
   char origin[80]{},angles[80]{};std::snprintf(origin,sizeof(origin),"%.1f %.1f %.1f",load<float>(v,8),load<float>(v,12),load<float>(v,16));std::snprintf(angles,sizeof(angles),"%.1f %.1f %.1f",load<float>(v,0x50),load<float>(v,0x54),load<float>(v,0x58));
   SpawnRecord r;r.type="item_key";r.keys={{"message",card},{"origin",origin},{"angles",angles},{"spawnflags","4"}};key_back(card,r);}
 }
+// v0.13.2: PassedDoors (coop-runtime.hpp). Twice a second, so it also works in a save made behind the shut door.
+void passed_doors_frame(){
+ if(!scoped()||!globals||!engine[64])return;
+ static float next=0;const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+0.5f;
+ const std::string here=state_source(map_name());
+ for(const auto& d:PassedDoors){
+  if(here!=d.map||!(mapStates.count(d.beyond)||(d.arrival&&!std::strcmp(map_name(),d.arrival))))continue;
+  for(const auto& [e,r]:lockRecords){
+   if(serial(e)!=r.serial||_stricmp(r.key.c_str(),d.key)||!live(e)||door_locked(e)!=1)continue;
+   store<int>(allocations.find(e)->second.memory,0x190,0);
+   char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PASSEDDOOR %s: the door for %s is unlocked, the players have been behind it (%s)\n",d.map,d.key,d.beyond);log(line);}}
+}
 bool state_capture(MapState& out,std::string& why){
  if(!original[7]||!globals||!engine[72]||!engine[67]){why="save callback unavailable";return false;}
  const int clients=load<int>(globals,0x90),maxEntities=load<int>(globals,0x94);
