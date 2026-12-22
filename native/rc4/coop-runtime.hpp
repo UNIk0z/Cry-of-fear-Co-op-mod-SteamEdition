@@ -166,9 +166,10 @@ void equip_frame(Edict* e){
 // stamina rules (decomp player.cpp: slower recharge, longer out-of-breath) apply
 // to everyone, as in single player. Other difficulties leave it alone.
 constexpr std::size_t PlayerNightmare=0x1ee0;
-bool nightmareLogged=false;
+// v0.13: also on every DownPour map (the DownPour difficulty, downpour-runtime.hpp phase 4, runs on difficulty 3).
+bool nightmareLogged=false;bool downpour_on();
 void nightmare_frame(Edict* e){
- void* p=nullptr;std::size_t n=0;if(!scoped()||difficulty_now()!=4||!player_memory(e,p,n)||load<unsigned char>(p,PlayerNightmare))return;
+ void* p=nullptr;std::size_t n=0;if(!scoped()||(difficulty_now()!=4&&!downpour_on())||!player_memory(e,p,n)||load<unsigned char>(p,PlayerNightmare))return;
  store<unsigned char>(p,PlayerNightmare,1);
  if(!nightmareLogged){nightmareLogged=true;log("[STORYCOOP_RC4] NIGHTMARE stamina rules on for every player\n");}
 }
@@ -519,24 +520,21 @@ bool player_ready_for_move(Edict* e){auto v=vars(e);return v&&live(e)&&!std::str
 // before his game got it, still carry the old angles (sv_user.c 939/1050).
 constexpr float NoYaw=1e9f;
 bool move_beside_yaw(Edict* who,Edict* anchor,float yaw){
- auto a=vars(anchor),w=vars(who);if(!a||!w)return false;std::array<float,3> at{};
- if(!find_landing({load<float>(a,8),load<float>(a,12),load<float>(a,16)},who,at))return false;
- return teleport_to(who,at,yaw<NoYaw*0.5f?yaw:load<float>(a,0x54));
+ auto a=vars(anchor),w=vars(who);if(!a||!w)return false;
+ return land_player(who,{load<float>(a,8),load<float>(a,12),load<float>(a,16)},yaw<NoYaw*0.5f?yaw:load<float>(a,0x54));   // v0.13: crouched beside a crouched partner
 }
 // v0.10.2 (tester, more.txt: "make a thing so we can turn off the teleports after cutscenes and map changes"):
 // sc_noteleports 1 (host, storycoop_server.cfg) leaves the partners where they are after a scene or a
 // story teleport, and a player who loads later is not brought to the one the story moved. qol2-runtime.hpp.
 bool move_beside(Edict* who,Edict* anchor){
- auto a=vars(anchor),w=vars(who);if(!a||!w)return false;std::array<float,3> at{};
- if(!find_landing({load<float>(a,8),load<float>(a,12),load<float>(a,16)},who,at))return false;
- return teleport_to(who,at,load<float>(a,0x54));
+ auto a=vars(anchor),w=vars(who);if(!a||!w)return false;
+ return land_player(who,{load<float>(a,8),load<float>(a,12),load<float>(a,16)},load<float>(a,0x54));
 }
 // v0.7 (Playtest 3 clip 17: a partner moved beside the escaped player landed on the
 // falling train): a spot whose floor is the world, never a moving brush.
 bool move_beside_ground(Edict* who,Edict* anchor){
- auto a=vars(anchor),w=vars(who);if(!a||!w)return false;std::array<float,3> at{};
- if(!find_landing({load<float>(a,8),load<float>(a,12),load<float>(a,16)},who,at,true))return false;
- return teleport_to(who,at,load<float>(a,0x54));
+ auto a=vars(anchor),w=vars(who);if(!a||!w)return false;
+ return land_player(who,{load<float>(a,8),load<float>(a,12),load<float>(a,16)},load<float>(a,0x54),true);
 }
 bool stuck_text(const char* s){
  if(!s)return false;while(*s==' '||*s=='"'||*s=='/'||*s=='!')++s;
@@ -587,7 +585,7 @@ bool fall_reveal(Edict* e);   // Playtest 3 section below
 // waiting up to 30 s for one to leave his scene. sc_loseitems 1: nothing is put back.
 bool lose_items_on();   // qol2-runtime.hpp
 Edict* rescue_partner(Edict* e);   // below
-struct FallBack {int serial=-1;SavedPlayer record;bool have=false;Edict* partner=nullptr;int partnerSerial=-1;float due=-1;bool down=false,revived=false,itemsDone=false;};
+struct FallBack {int serial=-1;SavedPlayer record;bool have=false;Edict* partner=nullptr;int partnerSerial=-1;float due=-1;bool down=false,revived=false,itemsDone=false;float fellAt=-1;};
 std::unordered_map<Edict*,FallBack> fallBacks;
 float distance2(Edict* a,Edict* b){auto p=vars(a),q=vars(b);float d=0;if(p&&q)for(int k=0;k<3;++k){const float x=load<float>(p,8+k*4)-load<float>(q,8+k*4);d+=x*x;}return d;}
 void fall_back_frame(Edict* e){
@@ -656,12 +654,15 @@ void fall_frame(Edict* e){
  for(int i=1;i<=load<int>(globals,0x90);++i){auto p=eng<Edict*(__cdecl*)(int)>(72)(i);if(p==e||!player_ready_for_move(p))continue;auto q=vars(p);
   float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-o[k];d+=x*x;}if(!partner||d<best){partner=p;best=d;}}
  if(!partner)return;auto a=vars(partner);std::array<float,3> at{};
- const bool moved=find_landing({load<float>(a,8),load<float>(a,12),load<float>(a,16)},e,at);
+ bool crouched=false;const bool moved=find_landing_crouched({load<float>(a,8),load<float>(a,12),load<float>(a,16)},e,at,crouched);   // v0.13: beside a crouched partner too (a vent)
  if(moved){for(int k=0;k<3;++k)store(v,0x20+k*4,0.f);eng<void(__cdecl*)(Edict*,const float*)>(28)(e,at.data());}
  // v0.6: back in 2 s with what he had (see FallBack).
+ // v0.13 (Katz: a player who fell in the subway tunnels' vent room got no respawn notice): a body that could not be
+ // moved out of the fall zone is not brought back there in 2 s (he died again at once, over and over, and the notice
+ // waits for the fall respawn); he gets the usual respawn and its notice, items kept.
  void* p=nullptr;std::size_t n=0;bool respawn=false;
- if(!bossOver&&!boss_fight()&&player_memory(e,p,n)&&n>PlayerAutoRevive+4){   // v0.10.1: before a boss fight's bar, a fall respawns as anywhere else
-  FallBack b;b.serial=serial(e);b.partner=partner;b.partnerSerial=serial(partner);if(auto r=carry_record(e)){b.record=*r;b.have=true;}
+ if(moved&&!bossOver&&!boss_fight()&&player_memory(e,p,n)&&n>PlayerAutoRevive+4){   // v0.10.1: before a boss fight's bar, a fall respawns as anywhere else
+  FallBack b;b.serial=serial(e);b.partner=partner;b.partnerSerial=serial(partner);b.fellAt=load<float>(globals,0);if(auto r=carry_record(e)){b.record=*r;b.have=true;}
   fallBacks[e]=std::move(b);store(p,PlayerAutoRevive,load<float>(globals,0)+2.f);respawn=true;}
  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FALL player=%d died in a fall zone; body %s player=%d%s\n",eng<int(__cdecl*)(Edict*)>(71)(e),moved?"moved beside":"could not reach",eng<int(__cdecl*)(Edict*)>(71)(partner),respawn?"; respawns there in 2 s":"");log(line);
 }
@@ -985,6 +986,43 @@ void arrival_frame(Edict* e){
  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] ARRIVAL player=%d from %s: %s (landmark %s, %d exit trigger(s) avoided)\n",eng<int(__cdecl*)(Edict*)>(71)(e),p.a->from,moved?"placed as in single player":"no clear spot there, stays at the map start",p.a->landmark,static_cast<int>(p.exits.size()));log(line);
  if(p.placed.size()==1)arrival_fire(spot,e);
 }
+// v0.13 (Katz 2026-12-21: stuck on s4_city_e0 at 1269 -920 174, "a blocked trigger"): the vent under the street ends at
+// the func_wall_toggle walleees (x 1197-1253, y -962 to -897). Only the room's far side opens it (trigger_once *15 at x
+// 1139 -> multiffs, the slower in the corner), so on a map that starts fresh a player who crawls in from the city2 side
+// stands against it. It goes when a player reaches it from the vent; the slower's scene still plays at *15 (its toggle
+// finds no wall). A player who comes the usual way opens it himself first.
+void city_vent_frame(){
+ if(!scoped()||!globals||std::strncmp(map_name(),"s4_city_e",9))return;
+ for(auto e:connected_players()){
+  auto v=vars(e);if(!v||!view_alive(e))continue;const float x=load<float>(v,8),y=load<float>(v,12),z=load<float>(v,16);
+  if(x<1253.f||x>1330.f||y<-970.f||y>-890.f||z<140.f||z>210.f)continue;
+  Edict* wall=find_next(nullptr,"targetname","walleees");auto w=wall&&live(wall)?vars(wall):nullptr;
+  if(!w||std::strcmp(classname(wall),"func_wall_toggle")||load<int>(w,0x10c)==0)return;
+  entity_retire(wall);log("[STORYCOOP_RC4] VENT s4_city: the wall at the end of the vent opened for a player who came from the city2 side\n");return;}
+}
+// v0.13 (Katz 2026-12-22, s4_city_e2 at -447 -1023 305: "a locked door that is unlocked through the other side that was
+// not unlocked when we picked up 1 of the 2 fuses and went back"): bclockeddoor leads to the bus map. Only the arrival
+// from there unlocks it (trigger_once *47 -> cof_interdooronoff untriggerlock, a TOGGLE), so in a city whose state
+// started again after that arrival (his: a save made after the lost map state, v0.13 fifth build) it stays locked, and
+// a second fire would lock it again. In single player it is open from the first arrival on. It is opened here, and its
+// lock switch removed for good, once the players are known to have come that far: s4_city_e1 is only entered from the
+// bus map, s4_city_e2 only from the sewers behind the blue key's door (scan of all maps), the blue key
+// (citysewerkey, s4_subway2st1) is in a bag, or its door is open. The first visit (Chapter 3) keeps the lock.
+void city_bus_door_frame(){
+ if(!scoped()||!globals||std::strncmp(map_name(),"s4_city_e",9))return;
+ static float next=0;const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+0.5f;
+ Edict* door=find_next(nullptr,"targetname","bclockeddoor");const int locked=door&&live(door)?door_locked(door):-1;if(locked<0)return;
+ std::vector<Edict*> switches;Edict* e=nullptr;
+ for(int n=0;n<64;++n){e=find_next(e,"classname","cof_interdooronoff");if(!e)break;auto v=vars(e);const char* to=v&&!(load<unsigned>(v,0x1a8)&FlKillMe)?string_at(load<int>(v,0x1d8)):nullptr;if(to&&!std::strcmp(to,"bclockeddoor"))switches.push_back(e);}
+ if(!locked&&switches.empty())return;
+ bool open=!locked||!std::strcmp(map_name(),"s4_city_e1")||!std::strcmp(map_name(),"s4_city_e2");
+ if(!open)for(auto p:connected_players())if(holds_card(p,"inventoryitems/citysewerkey.txt"))open=true;
+ e=nullptr;if(!open)for(int n=0;n<64;++n){e=find_next(e,"classname","inter_door");if(!e)break;auto v=vars(e);const char* to=v?string_at(load<int>(v,0x1cc)):nullptr;if(to&&!std::strcmp(to,"d2_1_exit1")&&door_locked(e)==0)open=true;}
+ if(!open)return;
+ if(locked)store<int>(allocations.find(door)->second.memory,0x190,0);
+ for(auto s:switches)entity_retire(s);
+ log(locked?"[STORYCOOP_RC4] BUSDOOR s4_city: the door to the bus map unlocked, and stays unlocked\n":"[STORYCOOP_RC4] BUSDOOR s4_city: the door to the bus map is unlocked, and stays unlocked\n");
+}
 // --- A door that locks behind the first player (v0.6) --------------------------------------
 // Playtest 2 clip 14 ("door just gets locked as soon as the other player goes
 // in", s4_hamn_e1 fudoor1). The converted door's gate is a multisource on the
@@ -1017,14 +1055,23 @@ void door_global_keyvalue(Edict* e,const KeyValue* kv){
 // park's first visit, before the roof scene, still finds it absent. Written after ServerActivate's restore, so a kept
 // map state or a save from an older build gets it too. CEnvGlobal (allocation 0xE8): m_globalstate +0xDC, m_triggermode
 // +0xE0 (hl.dll CEnvGlobal::Use 10015FE9, 10015FF6).
+// v0.13.1 (Katz 2026-12-22: "essentially patching the whole game the same way we patched those few bugs"): "stater" is one
+// of 13 story flags the maps write only with a toggle (scan of all 194 maps, scripts/audit-v0131.mjs: every other flag is
+// written with ON or OFF). Each is fired by one event that single player plays once, so each is set ON now: any event that
+// plays again (a map that started fresh, a restart, a button pressed twice) used to turn its flag off, and what waits for
+// it on another map stayed shut: the park cabins behind the planks of the bus map (statewood1/2), snow (statesnow), the
+// power after the college (statepower), the fuse door of the stad and the park (state1brand), rain (staterain), the
+// boiler (stateboiler), the subway door (sub3), the video (state1hej), s4_start's room (astate1), the endings
+// (state1nej, state14).
 constexpr std::size_t EnvGlobalState=0xdc,EnvGlobalMode=0xe0;
-void roof_flag_activate(){
+constexpr const char* StoryToggles[]={"stater","statewood1","statewood2","statesnow","statepower","state1brand","staterain","stateboiler","sub3","state1hej","astate1","state1nej","state14"};
+void story_flags_activate(){
  if(!scoped())return;Edict* e=nullptr;
  for(int n=0;n<1024;++n){
   e=find_next(e,"classname","env_global");if(!e)break;auto p=ladder_memory(e,0xe8,"env_global");if(!p)continue;
-  const int state=load<int>(p,EnvGlobalState);const char* name=state?string_at(state):nullptr;
-  if(!name||std::strcmp(name,"stater")||load<int>(p,EnvGlobalMode)!=3)continue;
-  store<int>(p,EnvGlobalMode,1);log("[STORYCOOP_RC4] ROOF the roof scene sets Sophie's flag (stater) on instead of toggling it\n");
+  const int state=load<int>(p,EnvGlobalState);const char* name=state?string_at(state):nullptr;if(!name||load<int>(p,EnvGlobalMode)!=3)continue;
+  if(std::none_of(std::begin(StoryToggles),std::end(StoryToggles),[&](const char* s){return !std::strcmp(s,name);}))continue;
+  store<int>(p,EnvGlobalMode,1);char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STORYFLAG %s is set on by its event instead of toggled\n",name);log(line);
  }
 }
 // v0.12.6 second build (a save made after a replay on an older build keeps the flag OFF): the global table the map starts
@@ -1034,11 +1081,14 @@ void roof_flag_activate(){
 // present means it ran, and the single-player game never turns it off. It is set ON again the way the map does it: a
 // temporary env_global (globalstate stater, triggermode 1) is spawned, used and removed (helper_use_pairs; CEnvGlobal::Use,
 // decomp buttons.cpp), after the map's ServerActivate, so before anyone can reach the park's trigger.
-void roof_flag_repair(){
- if(!scoped()||!engine[72])return;GlobalSnapshot before;if(!global_capture(before)||checkpoint_global(before,"stater")!=0)return;
- helper_use_pairs("env_global",{{"globalstate","stater"},{"triggermode","1"}},eng<Edict*(__cdecl*)(int)>(72)(0));
- GlobalSnapshot after;const bool on=global_capture(after)&&checkpoint_global(after,"stater")==1;
- log(on?"[STORYCOOP_RC4] ROOF Sophie's flag (stater) was off after a roof scene replay (older save): set on again\n":"[STORYCOOP_RC4] ROOF Sophie's flag (stater) is off after a roof scene replay and could not be set on\n");
+// v0.13.1: the same holds for all of StoryToggles (none has spawnflags 1, nothing writes any of them OFF).
+void story_flags_repair(){
+ if(!scoped()||!engine[72])return;GlobalSnapshot before;if(!global_capture(before))return;
+ for(const char* name:StoryToggles){
+  if(checkpoint_global(before,name)!=0)continue;
+  helper_use_pairs("env_global",{{"globalstate",name},{"triggermode","1"}},eng<Edict*(__cdecl*)(int)>(72)(0));
+  GlobalSnapshot after;const bool on=global_capture(after)&&checkpoint_global(after,name)==1;
+  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STORYFLAG %s was off after its event played twice (older save): %s\n",name,on?"set on again":"could not be set on");log(line);}
 }
 void door_lock_lookup(Edict* start,const char* key,const char*,Edict* found){
  if(start||!scoped()||!globals||!key||std::strcmp(key,"targetname")||!live(found))return;
@@ -2221,10 +2271,12 @@ const std::string& card_lock_name(const std::string& card){
  if(name.empty()){const auto s=card.find_last_of('/');name=card.substr(s==std::string::npos?0:s+1);const auto d=name.rfind('.');if(d!=std::string::npos)name.resize(d);}
  return cardLockNames[card]=name;
 }
-int card_locks_left(const std::string& card){
- const std::string& name=card_lock_name(card);if(name.empty())return 0;int left=0;
- for(const auto& [ent,r]:lockRecords){
-  if(serial(ent)!=r.serial||_stricmp(r.key.c_str(),name.c_str()))continue;
+// v0.13.1: a story key and the other map that has its only locks (state-runtime.hpp lost_keys_frame; checked by scripts/audit-v0131.mjs).
+struct KeyTrip {const char *card,*from,*origin,*map;};
+constexpr KeyTrip KeyTrips[]={{"inventoryitems/ladder1.txt","s4_apartment4sick","-143 120 -180","s4_apartment3sick"},{"inventoryitems/backdoorkey.txt","s4_attic","-210 840 288","s4_asylum1day"},
+ {"inventoryitems/screwdriver.txt","s4_college1","67 -723 45","s4_college2"},{"inventoryitems/citysewerkey.txt","s4_subway2st1","-1295 1494 -567","s4_city"}};
+bool lock_shut(Edict* ent,const LockRecord& r){
+  if(serial(ent)!=r.serial)return false;
   // CBaseButton::m_isLocked (+0x180, the pinned hl.dll's save table entry at 102116C0) is cleared by UnlockDoor.
   // v0.10.5 (review): a door or valve stays in lockRecords after its key opened it (the records come from the
   // map's keys), so before this every door counted as a lock left forever and the others kept every key that
@@ -2234,8 +2286,12 @@ int card_locks_left(const std::string& card){
   // kind still counts while it exists, as before.
   std::size_t lockAt=0;bool byte=false;
   if(r.type=="func_button"||r.type=="func_rot_button"){lockAt=0x180;byte=true;}else if(r.type=="inter_door")lockAt=0x190;else if(r.type=="inter_door_coop")lockAt=0x114;else if(r.type=="func_valve")lockAt=0x180;
-  if(lockAt){void* p=engine[64]?eng<void*(__cdecl*)(Edict*)>(64)(ent):nullptr;if(!p||!(byte?load<unsigned char>(p,lockAt)!=0:load<int>(p,lockAt)!=0))continue;}
-  ++left;}
+  if(lockAt){void* p=engine[64]?eng<void*(__cdecl*)(Edict*)>(64)(ent):nullptr;if(!p||!(byte?load<unsigned char>(p,lockAt)!=0:load<int>(p,lockAt)!=0))return false;}
+ return true;
+}
+int card_locks_left(const std::string& card){
+ const std::string& name=card_lock_name(card);if(name.empty())return 0;int left=0;
+ for(const auto& [ent,r]:lockRecords)if(!_stricmp(r.key.c_str(),name.c_str())&&lock_shut(ent,r))++left;
  return left;
 }
 bool team_settled(Edict* e){return client_ready(e)&&carry_settled(e)&&view_alive(e)&&!departedPlayers.count(player_identity(e))&&!(bagLoss.active&&!bagLoss.wiped.count({e,serial(e)}));}
@@ -2685,7 +2741,7 @@ void player_overlap_frame(){
   const int ia=eng<int(__cdecl*)(Edict*)>(71)(a),ib=eng<int(__cdecl*)(Edict*)>(71)(b);const std::pair<int,int> key{(std::min)(ia,ib),(std::max)(ia,ib)};seen.insert(key);
   auto it=overlapSince.find(key);if(it==overlapSince.end()||now<it->second){overlapSince[key]=now;continue;}if(now-it->second<0.5f)continue;
   Edict* move=ia>ib?a:b;Edict* stay=move==a?b:a;auto mv=vars(move);std::array<float,3> at{};
-  const bool moved=find_landing({load<float>(mv,8),load<float>(mv,12),load<float>(mv,16)},move,at)&&teleport_to(move,at,load<float>(mv,0x54));
+  const bool moved=land_player(move,{load<float>(mv,8),load<float>(mv,12),load<float>(mv,16)},load<float>(mv,0x54));(void)at;   // v0.13: crouched where only that fits (two players in a vent)
   overlapSince[key]=now+1.f;   // one try a second at most
   if(overlapLines<40){++overlapLines;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] COLLISION player=%d was inside player=%d: %s\n",eng<int(__cdecl*)(Edict*)>(71)(move),eng<int(__cdecl*)(Edict*)>(71)(stay),moved?"moved to a clear spot beside":"no clear spot found (K: unstuck)");log(line);}
  }

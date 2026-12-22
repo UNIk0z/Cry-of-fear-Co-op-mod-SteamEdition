@@ -32,18 +32,21 @@ Edict* find_(Edict* start,const char* key,const char* value){
 }
 void set_origin(Edict* e,const float* o){store(ev(e),8,o[0]);store(ev(e),12,o[1]);store(ev(e),16,o[2]);}
 std::array<float,3> origin(Edict* e){return {load<float>(ev(e),8),load<float>(ev(e),12),load<float>(ev(e),16)};}
-// World: floor plane z=0 (a standing origin is z>=36), a wall at x>1000 and
-// a lake (water) at y>5000. Live players are 32x32x72 boxes.
-bool solid(const float* p,bool monsters,Edict* skip){
- if(p[0]>1000||p[2]<36)return true;
+// World: floor plane z=0 (a standing origin is z>=36, a crouched one z>=18), a wall at x>1000, a lake (water)
+// at y>5000 and a vent (v0.13) at -3000<y<-2600: roof at z=60, room for a crouched player only. Live players
+// are 32x32x72 boxes.
+bool solid(const float* p,bool monsters,Edict* skip,int hullNumber=1){
+ const float half=hullNumber==3?18.f:36.f;
+ if(p[0]>1000||p[2]<half)return true;
+ if(p[1]>-3000&&p[1]<-2600&&p[2]+half>60)return true;
  if(monsters)for(int i=1;i<=2;++i){auto e=&entities[i];if(e==skip||load<int>(e,0))continue;const auto o=origin(e);if(std::fabs(o[0]-p[0])<32&&std::fabs(o[1]-p[1])<32&&std::fabs(o[2]-p[2])<72)return true;}
  return false;
 }
 void hull(const float* a,const float* b,int noMonsters,int hullNumber,Edict* skip,Trace* t){
- assert(hullNumber==1);*t={};
- if(solid(a,!noMonsters,skip)){t->startSolid=1;t->allSolid=solid(b,!noMonsters,skip);return;}
+ assert(hullNumber==1||hullNumber==3);*t={};const float half=hullNumber==3?18.f:36.f;
+ if(solid(a,!noMonsters,skip,hullNumber)){t->startSolid=1;t->allSolid=solid(b,!noMonsters,skip,hullNumber);return;}
  t->fraction=1;
- if(b[2]<a[2]){if(b[2]<36){t->fraction=(a[2]-36)/(a[2]-b[2]);}return;}
+ if(b[2]<a[2]){if(b[2]<half){t->fraction=(a[2]-half)/(a[2]-b[2]);}return;}
  if((a[0]<=1000)!=(b[0]<=1000))t->fraction=0.5f;
 }
 int contents(const float* p){return p[1]>5000?-3:-1;}
@@ -161,6 +164,14 @@ int main(int argc,char** argv){
  assert(find_landing({990,0,36},&entities[1],at)&&at[0]<=1000);
  assert(find_landing({0,4990,36},&entities[1],at)&&at[1]<=5000);
  assert(!find_landing({2000,0,36},&entities[1],at));
+ // v0.13, the subway tunnels' vent: no standing spot; a crouched one at the saved spot, placed crouched.
+ {bool crouched=false;assert(!find_landing({0,-2800,24},&entities[1],at));
+  assert(find_landing_crouched({0,-2800,24},&entities[1],at,crouched)&&crouched&&at[0]==0&&at[1]==-2800&&at[2]>=18&&at[2]<=42);
+  static std::array<float,6> sized{};engine[5]=reinterpret_cast<void*>(+[](Edict*,const float* lo,const float* hi){for(int k=0;k<3;++k){sized[k]=lo[k];sized[3+k]=hi[k];}});
+  place(&entities[1],500,0,36);store(ev(&entities[1]),0x1a8,0u);assert(place_crouched(&entities[1],at,90.f));
+  assert((load<unsigned>(ev(&entities[1]),0x1a8)&0x4000u)&&load<float>(ev(&entities[1]),0x180)==12.f&&sized[2]==-18.f&&sized[5]==18.f&&origin(&entities[1])==at&&load<float>(ev(&entities[1]),0x54)==90.f&&load<int>(ev(&entities[1]),0xa0)==1);
+  assert(find_landing_crouched({0,0,36},&entities[1],at,crouched)&&!crouched);   // open floor: standing (entity 2 at 0 0 36: a ring)
+  engine[5]=nullptr;store(ev(&entities[1]),0x1a8,0u);place(&entities[1],0,0,36);}
  // --- Boat: the rower docks; the partner far away joins beside them.
  spawn_map();place(&entities[2],-3000,0,36);place(&entities[1],0,0,36);lines.clear();
  auto p1=pd(&entities[1]);store(p1,0x2500,8);store(p1,0x380,reinterpret_cast<std::uint32_t>(&entities[10]));store(p1,0x384,serial(&entities[10]));
@@ -515,6 +526,36 @@ int main(int argc,char** argv){
   storyAnchor={};storyLateDone.clear();fired.clear();place(&entities[2],-497,1135,-1064);make(15,"trigger_once","multigrejer",913);story_late_frame(&entities[2]);assert(fired.empty());   // the trigger is still there: it does it itself (the fixture finds "target" by name)
   loadingCheckpoint=loadingBefore;arrivalGrace.clear();assert(!arrival_touch_blocked(&entities[12],&entities[12]));
   for(int i=12;i<=15;++i){entities[i]={};store(&entities[i],0,1);}carryDone.clear();storyLateDone.clear();storyAnchor={};fired.clear();store(globals,0x0c,mapBefore);}
+ // --- v0.13.1: a story key the team has lost comes back, one that was used does not.
+ {const int mapBefore=load<int>(globals,0x0c);const float t0=load<float>(globals,0);const auto keep=mapStates;mapStates.clear();store(globals,0x0c,intern("s4_apartment5_e1"));
+  const std::string rope="inventoryitems/rope.txt",blue="inventoryitems/citysewerkey.txt",cls="inventoryitems/classkey.txt";
+  auto lock=[&](int i,const char* name,int id){make(i,"func_button","",id);mem[&entities[i]]=std::vector<unsigned char>(0x200);store(pd(&entities[i]),4,ev(&entities[i]));store<unsigned char>(pd(&entities[i]),0x180,1);lockRecords[&entities[i]]={id,"func_button",name};};
+  auto start=[&](bool old){player(1);player(2);nextFree=20;for(int i=1;i<=2;++i){for(int k=0;k<6;++k)store(pd(&entities[i]),0x2200+k*4,0);carryDone[&entities[i]]=serial(&entities[i]);}teamCards={};departedPlayers.clear();loadWait={};lines.clear();
+   for(int i=3;i<32;++i){release(&entities[i]);entities[i]={};store(&entities[i],0,1);}lockRecords.clear();world_spawned(&entities[0],true,0);lostKeys={};lostKeys.pending=true;lostKeys.old=old;};
+  auto ropeKey=[&](bool taken){make(3,"item_key","ropeheh",851);store(ev(&entities[3]),0x1d8,intern(rope.c_str()));store(ev(&entities[3]),0x10c,1);for(auto [k,v]:{std::pair<const char*,const char*>{"message",rope.c_str()},{"origin","191 240 425"}}){KeyValue kv{const_cast<char*>("item_key"),const_cast<char*>(k),const_cast<char*>(v),0};pickup_keyvalue(&entities[3],&kv);}world_spawned(&entities[3],false,0,"item_key|ropeheh||191 240 425#0");if(taken)store(&entities[3],0,1);};
+  auto run=[&]{for(int k=0;k<=8;++k){store(globals,0,t0+k);lost_keys_frame();}store(globals,0,t0);};
+  auto put=[&](int e,const std::string& c){store(pd(&entities[e]),0x2200,intern(c.c_str()));};
+  // Taken, nobody holds it, its lock is shut: back at its place. Once.
+  start(false);ropeKey(true);lock(4,"rope",852);run();assert(logged({"rope.txt was lost: back at its place"})&&nextFree==21&&helpers[&entities[20]]["origin"]=="191 240 425"&&helpers[&entities[20]]["message"]==rope&&!lostKeys.pending);
+  start(false);ropeKey(false);lock(4,"rope",852);run();assert(nextFree==20&&lines.empty());                       // not taken yet
+  start(false);ropeKey(true);lock(4,"rope",852);put(2,rope);run();assert(nextFree==20);                                // the partner holds it
+  start(false);ropeKey(true);lock(4,"rope",852);store<unsigned char>(pd(&entities[4]),0x180,0);run();assert(nextFree==20);   // used
+  start(false);ropeKey(true);lock(4,"rope",852);lock(5,"rope",853);store(&entities[5],0,1);store(&entities[5],4,1);run();assert(nextFree==20);   // one of its locks is gone: used there
+  start(false);ropeKey(true);run();assert(nextFree==20);                                                                // no lock on this map
+  start(false);ropeKey(true);lock(4,"rope",852);make(6,"item_key","",854);store(ev(&entities[6]),0x1d8,intern(rope.c_str()));store(ev(&entities[6]),0x10c,1);run();assert(nextFree==20);   // on the floor here
+  start(false);ropeKey(true);lock(4,"rope",852);mapStates["s4_apartment4"].entities.push_back({1,"new:item_key|d|"+rope,"item_key",0,4});run();assert(nextFree==20);mapStates.clear();   // on the floor of another map
+  start(false);ropeKey(true);lock(4,"rope",852);carryDone.erase(&entities[2]);run();assert(nextFree==20&&lostKeys.pending);   // a player without his inventory yet: wait
+  // The blue key of the subway, for the city's door: given back when the city asks for it and the team took it there.
+  store(globals,0x0c,intern("s4_city_e0"));start(false);lock(4,"citysewerkey",852);run();assert(!holds_card(&entities[1],blue));   // never found: nothing
+  mapStates["s4_subway2st1"].removed={"item_key|ap1_key1|models/items/nyckel5.mdl|-1295 1494 -567#0"};
+  start(false);lock(4,"citysewerkey",852);run();assert(holds_card(&entities[1],blue)&&holds_card(&entities[2],blue)&&card_count(team_cards_of(&entities[1]),blue)==1&&logged({"citysewerkey.txt from s4_subway2st1 was lost"}));
+  start(false);lock(4,"citysewerkey",852);store<unsigned char>(pd(&entities[4]),0x180,0);run();assert(!holds_card(&entities[1],blue));mapStates.clear();
+  // A key a monster left, only from a save that does not know what became of it.
+  store(globals,0x0c,intern("s4_hamn3_e1"));auto maker=[&](int left){make(7,"monstermaker","spdarkkey",855);place(&entities[7],59,233,-19);mem[&entities[7]]=std::vector<unsigned char>(0x400);store(pd(&entities[7]),4,ev(&entities[7]));store(pd(&entities[7]),0x36c,left);store(pd(&entities[7]),0x380,intern(cls.c_str()));};
+  start(true);maker(0);run();assert(nextFree==21&&helpers[&entities[20]]["message"]==cls&&helpers[&entities[20]]["origin"]=="59.0 233.0 -19.0");
+  start(true);maker(1);run();assert(nextFree==20);start(false);maker(0);run();assert(nextFree==20);                    // the monster still lives; a new save
+  start(false);for(int i=3;i<32;++i){release(&entities[i]);entities[i]={};store(&entities[i],0,1);}for(int i:{1,2})for(int k=0;k<6;++k)store(pd(&entities[i]),0x2200+k*4,0);
+  lockRecords.clear();lostKeys={};teamCards={};carryDone.clear();mapStates=keep;lines.clear();nextFree=20;store(globals,0x0c,mapBefore);store(globals,0,t0);}
  // --- v0.8: key items go to the whole team, and go away when used.
   player(1);player(2);nextFree=20;teamCards={};teamCards.declined.clear();carryDone[&entities[1]]=serial(&entities[1]);carryDone[&entities[2]]=serial(&entities[2]);departedPlayers.clear();
   const auto fuse=std::string("inventoryitems/fuse.txt");
@@ -610,5 +651,20 @@ int main(int argc,char** argv){
   // v0.12.6 (Katz: "make player collision off by default"): a game without the host's options has it off as well.
   setup();sessionOptions=SessionOptions{};lines.clear();store(globals,0,330.f);player_overlap_frame();store(globals,0,331.f);player_overlap_frame();assert(load<float>(ev(&entities[2]),8)==6.f&&!logged({"COLLISION"})&&collision_off());
   sessionOptions=SessionOptions{};overlapSince.clear();}
+ // --- v0.13 (Katz 2026-12-22): the s4_city door to the bus map is open once the players came that far, and its toggle is gone.
+ {const int map=load<int>(globals,0x0c);float t=400.f;Edict* bus=&entities[5];Edict* sewer=&entities[6];
+  const auto city=[&](const char* name){for(int i=3;i<20;++i){entities[i]={};store(&entities[i],0,1);}player(1);player(2);store(globals,0x0c,intern(name));t+=10.f;store(globals,0,t);lines.clear();
+   make(5,"inter_door","bclockeddoor",33);allocate(bus,0x1b0);store(pd(bus),0x190,intern("bclocky"));
+   make(6,"inter_door","",34);allocate(sewer,0x1b0);store(pd(sewer),0x190,intern("citysewerkey"));store(ev(sewer),0x1cc,intern("d2_1_exit1"));
+   make(7,"cof_interdooronoff","untriggerlock",35);store(ev(&entities[7]),0x1d8,intern("bclockeddoor"));
+   make(8,"cof_interdooronoff","other",36);store(ev(&entities[8]),0x1d8,intern("door_b"));};
+  const auto gone=[&](int i){return (load<unsigned>(ev(&entities[i]),0x1a8)&FlKillMe)!=0;};
+  for(const char* m:{"s4_city_e1","s4_city_e2"}){city(m);city_bus_door_frame();assert(door_locked(bus)==0&&door_locked(sewer)==1&&gone(7)&&!gone(8)&&logged({"BUSDOOR","unlocked"}));}
+  // The first visit (from the sewers of Chapter 3, or city2) keeps the lock and the switch, until the blue key or its door says otherwise.
+  for(const char* m:{"s4_city_e3","s4_city_e0"}){city(m);city_bus_door_frame();assert(door_locked(bus)==1&&!gone(7)&&!logged({"BUSDOOR"}));
+   store(pd(&entities[2]),0x2200+4,intern("inventoryitems/citysewerkey.txt"));t+=1.f;store(globals,0,t);city_bus_door_frame();assert(door_locked(bus)==0&&gone(7));
+   city(m);store(pd(sewer),0x190,0);city_bus_door_frame();assert(door_locked(bus)==0&&gone(7));
+   city(m);store(pd(bus),0x190,0);city_bus_door_frame();assert(door_locked(bus)==0&&gone(7));}   // open already (the arrival's trigger, or a save): never locked again
+  city("s4_city2_e1");city_bus_door_frame();assert(door_locked(bus)==1&&!gone(7));store(globals,0x0c,map);}
  std::puts("PASS world/campaign checkpoint fixtures: saves at any RC2/RC4 recorder (BSP-indexed), per-player poses, removed pickups and key-unlocked doors restored after load with authored-target/hidden/story-toggled exclusions, safe TraceHull landings (occupied, wall, water), tape reminder set on restore, boat partner gathered at the dock only, stuck command and nightmare photo regroup. NOT Cry of Fear gameplay verification.");
 }

@@ -149,7 +149,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.12.8 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.13.1 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.
@@ -367,8 +367,22 @@ int main(int argc,char** argv_){
   lines.clear();assert(crash_filter(&x)==EXCEPTION_CONTINUE_SEARCH&&lines.empty());   // one report per process
   // v0.4: the first-chance (vectored) report; C++ throws and breakpoints are ignored.
   crashWritten=false;EXCEPTION_RECORD cpp{};cpp.ExceptionCode=0xE06D7363;EXCEPTION_POINTERS y{&cpp,&c};assert(crash_vectored(&y)==EXCEPTION_CONTINUE_SEARCH&&!crashWritten&&lines.empty());
+  // v0.13: a fault in a module outside the game's folder (a graphics driver) is not reported at the first chance.
+  {EXCEPTION_RECORD d=r;d.ExceptionAddress=reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"Sleep"));EXCEPTION_POINTERS z{&d,&c};
+   assert(crash_vectored(&z)==EXCEPTION_CONTINUE_SEARCH&&!crashWritten&&lines.empty());
+   d.ExceptionAddress=reinterpret_cast<void*>(0x1000);assert(crash_first_chance_ours(0x1000));}   // no module: code already unloaded
   assert(crash_vectored(&x)==EXCEPTION_CONTINUE_SEARCH&&crashWritten&&logged("CRASH code=C0000005")&&logged("first chance"));
   crash_install();crash_install();assert(crashVectored);crash_uninstall();assert(!crashVectored);{auto f=SetUnhandledExceptionFilter(nullptr);assert(f!=&crash_filter);SetUnhandledExceptionFilter(f);}   // v0.4: gone before the DLL unloads
   bool dump=false;std::error_code error;for(const auto& item:std::filesystem::directory_iterator(std::filesystem::path(gameDir)/"storycoop_logs",error))if(item.path().extension()==".dmp"&&item.file_size()>0)dump=true;assert(dump);}
+ // v0.13: the game's own Steam shutdown (client.dll's SteamAPI_Shutdown import) stops the relay first, then runs Steam's.
+ {HMODULE k=GetModuleHandleW(L"kernel32.dll");const auto sleep=reinterpret_cast<std::uintptr_t>(GetProcAddress(k,"Sleep"));
+  assert(import_slot(GetModuleHandleW(nullptr),"kernel32.dll",sleep)!=nullptr&&import_slot(GetModuleHandleW(nullptr),"steam_api.dll",sleep)==nullptr);
+  relay_steam_shutdown_hook();assert(steamShutdownHook.slots.empty());   // no Steam here: nothing changed
+  // v0.13.1: every loaded module that imports the function is found (ntdll's NtClose, written back as it is; not this program's own table), and goes back at unload.
+  {const auto close=reinterpret_cast<std::uintptr_t>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtClose"));const int n=import_hook_all("ntdll.dll",close,close);assert(n>1&&static_cast<int>(steamShutdownHook.slots.size())==n&&import_hook_all("steam_api.dll",close,close)==0);steamShutdownHook={};}
+  static bool steamDown=false,cDown=false;steamShutdownHook.original[0]=reinterpret_cast<std::uintptr_t>(static_cast<void(__cdecl*)()>([]{steamDown=true;}));steamShutdownHook.original[1]=reinterpret_cast<std::uintptr_t>(static_cast<void(__cdecl*)()>([]{cDown=true;}));
+  relayRuntime.closed=false;relay_steam_shutdown<0>();assert(steamDown&&!cDown&&relayRuntime.closed&&!relayRuntime.ready);relay_steam_shutdown<1>();assert(cDown);relayRuntime.closed=false;
+  auto slot=import_slot(GetModuleHandleW(nullptr),"kernel32.dll",sleep);steamShutdownHook.slots.push_back({GetModuleHandleW(nullptr),slot,sleep});
+  assert(import_write(slot,reinterpret_cast<std::uintptr_t>(&relay_steam_shutdown<0>)));relay_steam_shutdown_unhook();assert(*slot==sleep&&steamShutdownHook.slots.empty()&&!steamShutdownHook.original[0]);}
  std::puts("PASS session runtime: per-session adapter log, police flashlight (F) only light policy and frags resync, cutscene ScoreInfo resync, Simon model through the world player-model fields (one userinfo set per map), pause attribution (host/partner/self, rate limit), main-menu new game, newest-slot (older entry) and Load Slot 1..3 host commands, empty slot back to the menu, v0.1 credit, Steam/launcher display names, in-memory co-op menu (base-relative, idempotent, older install completed, foreign bytes refused)");
 }

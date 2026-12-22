@@ -173,16 +173,17 @@ void keypad_load(const Checkpoint& value){keypadShared={value.haveKeypad,value.k
 // --- Safe landings ------------------------------------------------------------
 struct Trace {int allSolid=0,startSolid=0,inOpen=0,inWater=0;float fraction=0;float end[3]{};float planeDist=0;float normal[3]{};Edict* hit=nullptr;int hitgroup=0;};
 static_assert(sizeof(Trace)==56,"SDK TraceResult ABI");
-Trace hull_trace(const std::array<float,3>& a,const std::array<float,3>& b,bool monsters,Edict* skip){Trace t{};eng<void(__cdecl*)(const float*,const float*,int,int,Edict*,Trace*)>(34)(a.data(),b.data(),monsters?0:1,1,skip,&t);return t;}
+Trace hull_trace(const std::array<float,3>& a,const std::array<float,3>& b,bool monsters,Edict* skip,int hull=1){Trace t{};eng<void(__cdecl*)(const float*,const float*,int,int,Edict*,Trace*)>(34)(a.data(),b.data(),monsters?0:1,hull,skip,&t);return t;}
 // A standing player hull fits at `at`, in open air (not water/solid), with a
 // floor below and a straight walkable line from the anchor (never through a
 // wall into the next room).
-bool landing_clear(const std::array<float,3>& anchor,const std::array<float,3>& at,Edict* skip,bool worldFloor=false){
+// hull 3 (v0.13): a crouched player (32 x 32 x 36, origin 18 over the floor).
+bool landing_clear(const std::array<float,3>& anchor,const std::array<float,3>& at,Edict* skip,bool worldFloor=false,int hull=1){
  if(!engine[34]||!engine[45])return false;
- const auto here=hull_trace(at,at,true,skip);if(here.allSolid||here.startSolid)return false;
+ const auto here=hull_trace(at,at,true,skip,hull);if(here.allSolid||here.startSolid)return false;
  if(eng<int(__cdecl*)(const float*)>(45)(at.data())!=-1)return false;
- const auto floor=hull_trace(at,{at[0],at[1],at[2]-160},false,skip);if(floor.allSolid||floor.fraction>=1.0f)return false;if(worldFloor&&floor.hit&&eng<int(__cdecl*)(Edict*)>(71)(floor.hit)!=0)return false;
- if(at!=anchor){const auto path=hull_trace({anchor[0],anchor[1],at[2]},at,false,skip);if(path.allSolid||path.startSolid||path.fraction<1.0f)return false;}
+ const auto floor=hull_trace(at,{at[0],at[1],at[2]-160},false,skip,hull);if(floor.allSolid||floor.fraction>=1.0f)return false;if(worldFloor&&floor.hit&&eng<int(__cdecl*)(Edict*)>(71)(floor.hit)!=0)return false;
+ if(at!=anchor){const auto path=hull_trace({anchor[0],anchor[1],at[2]},at,false,skip,hull);if(path.allSolid||path.startSolid||path.fraction<1.0f)return false;}
  return true;
 }
 bool find_landing(const std::array<float,3>& anchor,Edict* skip,std::array<float,3>& out,bool worldFloor=false){
@@ -199,6 +200,50 @@ bool find_landing(const std::array<float,3>& anchor,Edict* skip,std::array<float
   }
  }
  return false;
+}
+// v0.13 (Katz 2026-12-21: two players saved crouched at the recorder in a vent of the subway tunnels; on the load
+// "inventory doesnt load and the location ... is not restored", and a player who fell there got no respawn
+// notice): every landing needed room for a standing player, and a vent has none. Now each ring tries a standing
+// player first, then a crouched one (lifts 0 and 18), so a spot only a crouched player fits is used crouched
+// (place_crouched) instead of a standing spot far away, or none at all. A crouch-only spot near the saved
+// recorders, by a static map check (scripts/audit-v013-saves.mjs): s4_subtunnel1, s4_subtunnel2, s4_apartment1,
+// s4_apartment2/4/4sick.
+bool find_landing_crouched(const std::array<float,3>& anchor,Edict* skip,std::array<float,3>& out,bool& crouched,bool worldFloor=false){
+ for(float radius:{0.f,48.f,96.f,144.f,192.f,240.f}){
+  const int steps=radius==0?1:radius<=96.f?8:16;
+  for(int k=0;k<steps;++k){
+   const float angle=static_cast<float>(k)*6.2831853f/static_cast<float>(steps);
+   for(float lift:{0.f,18.f,36.f}){
+    const std::array<float,3> at{anchor[0]+radius*std::cos(angle),anchor[1]+radius*std::sin(angle),anchor[2]+lift};
+    if(landing_clear(anchor,at,skip,worldFloor)){out=at;crouched=false;return true;}
+   }
+   for(float lift:{0.f,18.f}){
+    const std::array<float,3> at{anchor[0]+radius*std::cos(angle),anchor[1]+radius*std::sin(angle),anchor[2]+lift};
+    if(landing_clear(anchor,at,skip,worldFloor,3)){out=at;crouched=true;return true;}
+   }
+  }
+ }
+ return false;
+}
+// A crouched player at `at` (his origin, the small hull's centre), as the game's own movement leaves one under a
+// low roof (pm_shared.c PM_Duck/PM_UnDuck: FL_DUCKING, the small hull, view 12): he stays crouched until there is
+// room to stand. cof_teleport cannot do it (it lands a standing player 37 units over its target).
+bool place_crouched(Edict* e,const std::array<float,3>& at,float yaw){
+ auto v=vars(e);if(!v||!engine[5]||!engine[28])return false;
+ ladder_let_go(e,"moved",true);
+ store(v,0x1a8,load<unsigned>(v,0x1a8)|0x4000u);   // FL_DUCKING
+ const float mins[3]={-16.f,-16.f,-18.f},maxs[3]={16.f,16.f,18.f};eng<void(__cdecl*)(Edict*,const float*,const float*)>(5)(e,mins,maxs);
+ store(v,0x178,0.f);store(v,0x17c,0.f);store(v,0x180,12.f);   // view_ofs: VEC_DUCK_VIEW
+ for(int k=0;k<3;++k)store(v,0x20+k*4,0.f);
+ eng<void(__cdecl*)(Edict*,const float*)>(28)(e,at.data());
+ store(v,0x50,0.f);store(v,0x54,yaw);store(v,0x58,0.f);store(v,0x74,0.f);store(v,0x78,yaw);store(v,0x7c,0.f);store<int>(v,0xa0,1);   // fixangle: his game gets the view
+ return true;
+}
+bool teleport_to(Edict* e,const std::array<float,3>& at,float yaw);   // below
+// Beside `anchor`, standing where a standing player fits, crouched where only a crouched one does.
+bool land_player(Edict* e,const std::array<float,3>& anchor,float yaw,bool worldFloor=false,bool* crouchedOut=nullptr){
+ std::array<float,3> at{};bool crouched=false;if(!find_landing_crouched(anchor,e,at,crouched,worldFloor))return false;
+ if(crouchedOut)*crouchedOut=crouched;return crouched?place_crouched(e,at,yaw):teleport_to(e,at,yaw);
 }
 // Native cof_teleport (100A7990) puts the player origin at target+mins.z+1,
 // i.e. 37 units above the target, zeroes velocity and copies the angles.

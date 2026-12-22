@@ -6,6 +6,7 @@
 // --- Options -------------------------------------------------------------------------
 // Host (registered in every game; the Create Server window or storycoop_server.cfg sets them):
 cvar_t huntedCvar{const_cast<char*>("sc_hunted"),const_cast<char*>("0"),0,0.f,nullptr};
+cvar_t pursuerCvar{const_cast<char*>("sc_pursuer"),const_cast<char*>("1"),0,1.f,nullptr};   // v0.13: the Pursuer on every DownPour map (on by default)
 cvar_t scaleCvar{const_cast<char*>("sc_scale"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t outlineCvar{const_cast<char*>("sc_outline"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t timerCvar{const_cast<char*>("sc_timer"),const_cast<char*>("0"),0,0.f,nullptr};
@@ -18,7 +19,7 @@ cvar_t limpCvar{const_cast<char*>("sc_limp"),const_cast<char*>("0"),0,0.f,nullpt
 // Each player's own game (storycoop_comfort.cfg, SETTINGS in the launcher); sent to the host with sc_mdl.
 cvar_t noirCvar{const_cast<char*>("sc_noir"),const_cast<char*>("0"),0,0.f,nullptr};
 cvar_t colourCvar{const_cast<char*>("sc_color"),const_cast<char*>("0"),0,0.f,nullptr};
-void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&downpourCvar,&limpCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
+void __cdecl qol2_register(){if(!engine[56])return;for(cvar_t* c:{&huntedCvar,&scaleCvar,&outlineCvar,&timerCvar,&norespawnCvar,&noteleportsCvar,&doorwaitCvar,&loseitemsCvar,&downpourCvar,&pursuerCvar,&limpCvar,&noirCvar,&colourCvar})eng<void(__cdecl*)(cvar_t*)>(56)(c);}
 float cvar_value(const char* name){return engine[57]?eng<float(__cdecl*)(const char*)>(57)(name):0.f;}
 struct HostOptions {int hunted=0,scale=0,outline=0,timer=0,norespawn=0,nosave=0,nohints=0,noteleports=0,doorwait=1,doorwaitLogged=-1,loseitems=0,limp=0;float next=-1;} hostOptions;
 void host_options_frame(){
@@ -92,7 +93,10 @@ void respawn_unlock_frame(Edict* e){
  if(!scoped()||!globals)return;auto v=vars(e);void* p=nullptr;std::size_t n=0;if(!v||!player_memory(e,p,n)||n<=PlayerAutoRevive+4)return;
  const float now=load<float>(globals,0);const bool dead=load<int>(v,0x174)!=0||load<float>(v,0x164)<=0;
  auto& d=downs[e];if(d.serial!=serial(e))d=Down{serial(e)};
- auto fb=fallBacks.find(e);const bool falling=fb!=fallBacks.end()&&fb->second.serial==serial(e)&&!fb->second.down;
+ auto fb=fallBacks.find(e);bool falling=fb!=fallBacks.end()&&fb->second.serial==serial(e)&&!fb->second.down;
+ // v0.13: a fall respawn that has not come 6 s after the fall becomes the usual respawn (notice, items kept).
+ if(falling&&dead&&fb->second.fellAt>=0&&now-fb->second.fellAt>6.f){fb->second.down=true;falling=false;
+  if(downLines<60){++downLines;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FALL player=%d: no fall respawn after 6 s, the usual respawn instead\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);}}
  if(!dead){
   if(d.since>=0){down_text(e,"");if(downLines<60){++downLines;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWN player=%d up again (%s): notice cleared\n",eng<int(__cdecl*)(Edict*)>(71)(e),d.getup?"revived":"respawned");log(line);}}
   d.since=-1;d.getup=false;return;}
@@ -130,7 +134,8 @@ float scale_factor(int players){return 1.f+0.35f*static_cast<float>((players<1?1
 bool downpour_on();   // downpour-runtime.hpp: DownPour is on for this map
 // v0.12.0: x1.1 for all but bosses, in DownPour only (Katz: "make enemies stronger by 10% (not the bosses obv)", then
 // "DownPour only").
-constexpr float EnemyHealth=1.1f;
+// v0.13: 1 (the DownPour difficulty, downpour-runtime.hpp phase 4, gives monsters Nightmare's health whatever the host chose).
+constexpr float EnemyHealth=1.f;
 float downpour_enemy_health(){return downpour_on()?EnemyHealth:1.f;}
 float monster_health_factor(int players){return downpour_enemy_health()*(hostOptions.scale?scale_factor(players):1.f);}
 // Review 2026-11-06: a map state or a save brings monsters back with the health they had (scaled once
@@ -314,10 +319,28 @@ bool flare_state(void* state,Edict* e,Edict* host){
 // through at least 45 s before, 900+ units from everyone and out of sight, with 60 health. He goes when
 // any player is held by a scene, after 3 min without coming within 700 units, and with the map.
 // Never on the opening maps, during the load wait, with a boss alive or while a boss game over runs.
-struct Hunt {bool bossMap=false;Edict* who=nullptr;int serial=-1;float bornAt=-1,lastNear=-1,next=-1,nextCrumb=0;std::vector<std::pair<float,std::array<float,3>>> crumbs;bool precached=false;int spawned=0;} hunt;
+// v0.13, the Pursuer (Katz 2026-12-21, docs/DOWNPOUR_DESIGN.md phase 5): on every DownPour map while sc_pursuer is on
+// (pursuer_mode below); without DownPour, or with it off, sc_hunted keeps the rules above. His pace is one clock of play for the whole run (paused
+// in scenes, the load wait and boss game overs), not a timer per map: the campaign has about 90 maps, from 1-3 min
+// corridors to 15-30 min hubs, so a fixed start per map never reached short maps and repeated on hubs. First visit after
+// 10-15 min of play, then every 15-25 min; 30 min after a kill. Only in the director's build-up (tension 0.4 and up) or
+// peak, never while it eases off; one visit per map, a second only after 10 min on it. The next lightning flash shows him
+// where the slower would stand (downpour_shape), and he comes 20-40 s later. He spawns near the loneliest player's trail.
+// Health 120 x party size (sc_scale's steps) x1.25 per kill so far (up to x2). A kill drops a syringe and a box of the
+// nearest player's ammo. If he was close to the team (700 units within the last 30 s) when they left the map, he follows:
+// 30-60 s into the next map, behind them, "Something came through after you." Not on the nightmare or the train ride.
+struct Hunt {bool bossMap=false;Edict* who=nullptr;int serial=-1;float bornAt=-1,lastNear=-1,next=-1,nextCrumb=0,mapStart=-1;std::vector<std::pair<float,std::array<float,3>>> crumbs;bool precached=false;int spawned=0;} hunt;
+struct Pursuer {float clock=0,due=-1,tick=-1,warnAt=-1,followDelay=0;int kills=0,visits=0;bool warned=false,follows=false;std::array<float,3> lastAt{};} pursuer;   // across maps
+bool downpour_wanted();Edict* downpour_most_afraid();bool downpour_pursuer_moment();void downpour_pursuer_warn();void downpour_reward(const std::array<float,3>& at);   // downpour-runtime.hpp
+// v0.13 (Katz 2026-12-21, "3 when downpour is also on": the Pursuer whenever DownPour is on, with its own switch): host
+// option sc_pursuer (Create Server window "DownPour: the Pursuer", storycoop_server.cfg), on by default. Off, sc_hunted on a
+// DownPour map is the old hunted mode.
+bool pursuer_mode(){return cvar_value("sc_pursuer")!=0&&downpour_wanted();}
+bool pursuer_map(){const char* m=map_name();return m&&!std::strstr(m,"nightmare")&&!std::strstr(m,"trainride");}
+float pursuer_gap(float low,float high){return engine[90]?static_cast<float>(eng<std::int32_t(__cdecl*)(std::int32_t,std::int32_t)>(90)(static_cast<std::int32_t>(low),static_cast<std::int32_t>(high))):low;}
 const char* const HuntSounds[]={"weapons/sledgehammer/sledgehammer_hitbody.wav","weapons/flare/flare_burn.wav","weapons/flare/flare_ignite.wav"};
 void hunt_precache(){
- hunt.precached=false;if(!hostOptions.hunted&&cvar_value("sc_hunted")==0)return;const auto dir=game_dir_path();std::error_code error;
+ hunt.precached=false;if(!hostOptions.hunted&&cvar_value("sc_hunted")==0&&!pursuer_mode())return;const auto dir=game_dir_path();std::error_code error;
  if(!engine[0]||!engine[1]||dir.empty()||!std::filesystem::is_regular_file(dir/L"models"/L"booksimon.mdl",error)){log("[STORYCOOP_RC4] HUNTED off on this map: models/booksimon.mdl is missing\n");return;}
  eng<int(__cdecl*)(const char*)>(0)("models/booksimon.mdl");
  for(const char* s:HuntSounds){std::error_code e2;if(std::filesystem::is_regular_file(dir/L"sound"/std::filesystem::path(s),e2))eng<int(__cdecl*)(const char*)>(1)(s);}
@@ -331,6 +354,7 @@ void hunt_remove(const char* why){
  Edict* host=globals&&engine[72]?eng<Edict*(__cdecl*)(int)>(72)(1):nullptr;
  if(hunt.who&&serial(hunt.who)==hunt.serial&&live(hunt.who)&&!std::strcmp(targetname(hunt.who),"sc10_hunter")&&live(host))helper_use_pairs("trigger_relay",{{"killtarget","sc10_hunter"},{"triggerstate","2"}},host);
  hunt.who=nullptr;hunt.serial=-1;if(globals)hunt.next=load<float>(globals,0)+240.f;
+ if(pursuer_mode())pursuer.due=pursuer.clock+pursuer_gap(900.f,1500.f);
  char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUNTED Book Simon gone (%s)\n",why);log(line);
 }
 bool hunt_visible(const std::array<float,3>& at,const std::vector<Edict*>& players){
@@ -338,42 +362,80 @@ bool hunt_visible(const std::array<float,3>& at,const std::vector<Edict*>& playe
   eng<void(__cdecl*)(const float*,const float*,int,Edict*,Trace*)>(31)(eye.data(),head.data(),1,e,&t);if(t.fraction>=1.f)return true;}
  return false;
 }
-bool hunt_spawn(const std::array<float,3>& at,const std::vector<Edict*>& players){
- if(!engine[23]||!engine[67]||!original[1]||!original[6])return false;
+bool hunt_spawn(const std::array<float,3>& at,const std::vector<Edict*>& players,int health=60){
+ if(!engine[23]||!engine[67]||!original[1]||!original[6])return false;char healthText[16]{};std::snprintf(healthText,sizeof(healthText),"%d",health);
  Edict* m=eng<Edict*(__cdecl*)(int)>(23)(eng<int(__cdecl*)(const char*)>(67)("monster_booksimonsledgehammer"));if(!live(m))return false;
  auto v0=vars(players.front());const float dx=load<float>(v0,8)-at[0],dy=load<float>(v0,12)-at[1];
  char origin[96]{},angles[48]{};std::snprintf(origin,sizeof(origin),"%.1f %.1f %.1f",at[0],at[1],at[2]-35.f);std::snprintf(angles,sizeof(angles),"0 %.1f 0",std::atan2(dy,dx)*57.29578f);
- for(const auto& [key,value]:std::vector<std::pair<const char*,const char*>>{{"targetname","sc10_hunter"},{"origin",origin},{"angles",angles},{"health","60"}}){KeyValue data{const_cast<char*>("monster_booksimonsledgehammer"),const_cast<char*>(key),const_cast<char*>(value),0};native<void(__cdecl*)(Edict*,KeyValue*)>(6)(m,&data);}
+ for(const auto& [key,value]:std::vector<std::pair<const char*,const char*>>{{"targetname","sc10_hunter"},{"origin",origin},{"angles",angles},{"health",healthText}}){KeyValue data{const_cast<char*>("monster_booksimonsledgehammer"),const_cast<char*>(key),const_cast<char*>(value),0};native<void(__cdecl*)(Edict*,KeyValue*)>(6)(m,&data);}
  if(native<int(__cdecl*)(Edict*)>(1)(m)!=0||!live(m)){if(live(m)){assist_unlink(m);eng<void(__cdecl*)(Edict*)>(22)(m);}return false;}
  hunt.who=m;hunt.serial=serial(m);return true;
 }
 void hunt_frame(){
  if(!globals)return;const float now=load<float>(globals,0);
- if(!hostOptions.hunted||!scoped()||!hunt.precached){if(hunt.who)hunt_remove("hunted mode off");return;}
+ const bool dp=downpour_on()&&pursuer_mode();
+ if((!hostOptions.hunted&&!dp)||!scoped()||!hunt.precached){if(hunt.who)hunt_remove("hunted mode off");return;}
  const auto all=connected_players();std::vector<Edict*> players;bool scene=false;for(auto e:all){if(in_scene(e))scene=true;if(client_ready(e)&&view_alive(e))players.push_back(e);}
+ if(dp){const float dt=pursuer.tick<0?0.f:std::clamp(now-pursuer.tick,0.f,0.5f);pursuer.tick=now;if(!scene&&!loadWait.armed&&!bossOver&&!players.empty())pursuer.clock+=dt;}
  if(now>=hunt.nextCrumb&&!players.empty()){hunt.nextCrumb=now+5.f;for(auto e:players){auto v=vars(e);if(load<unsigned>(v,0x1a8)&0x200u)hunt.crumbs.push_back({now,{load<float>(v,8),load<float>(v,12),load<float>(v,16)}});}   // FL_ONGROUND
   if(hunt.crumbs.size()>240)hunt.crumbs.erase(hunt.crumbs.begin(),hunt.crumbs.begin()+static_cast<std::ptrdiff_t>(hunt.crumbs.size()-240));}
  if(hunt.who){
-  if(!hunt_alive()){hunt.who=nullptr;hunt.serial=-1;hunt.next=now+240.f;log("[STORYCOOP_RC4] HUNTED Book Simon is down; he comes back later\n");return;}
+  if(!hunt_alive()){hunt.who=nullptr;hunt.serial=-1;hunt.next=now+240.f;
+   if(dp){++pursuer.kills;pursuer.due=pursuer.clock+1800.f;pursuer.follows=false;downpour_reward(pursuer.lastAt);char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PURSUER put down (%d so far); he comes back in 30 min of play, tougher\n",pursuer.kills);log(line);}
+   else log("[STORYCOOP_RC4] HUNTED Book Simon is down; he comes back later\n");return;}
   if(scene||loadWait.armed||bossOver){hunt_remove(scene?"a scene started":"the map is busy");return;}
-  auto v=vars(hunt.who);for(auto e:players){auto q=vars(e);float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-load<float>(v,8+k*4);d+=x*x;}if(d<700.f*700.f)hunt.lastNear=now;}
+  auto v=vars(hunt.who);pursuer.lastAt={load<float>(v,8),load<float>(v,12),load<float>(v,16)};for(auto e:players){auto q=vars(e);float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-load<float>(v,8+k*4);d+=x*x;}if(d<700.f*700.f)hunt.lastNear=now;}
   if(now-hunt.lastNear>180.f)hunt_remove("he never caught up");
   return;
  }
  // v0.10.1 boss review: never on a map with a boss fight (a bar), whether its boss is up yet or hidden (ending 4's Book Simons).
- if(hunt.next<0){hunt.next=now+150.f;hunt.bossMap=find_next(nullptr,"classname","cof_bosshealthbar")!=nullptr;if(hunt.bossMap)log("[STORYCOOP_RC4] HUNTED off on this map: a boss fight is here\n");}
+ if(hunt.next<0){hunt.next=now+150.f;hunt.mapStart=now;hunt.bossMap=find_next(nullptr,"classname","cof_bosshealthbar")!=nullptr;if(hunt.bossMap)log("[STORYCOOP_RC4] HUNTED off on this map: a boss fight is here\n");}
  if(hunt.bossMap)return;
- if(now<hunt.next||players.empty()||scene||loadWait.armed||bossOver||boss_alive())return;
+ if(players.empty()||scene||loadWait.armed||bossOver||boss_alive())return;
+ bool follow=false;float minAge=45.f,minAway=900.f;int health=60;
+ if(dp){
+  if(!pursuer_map())return;
+  if(pursuer.due<0)pursuer.due=pursuer.clock+pursuer_gap(600.f,900.f);
+  follow=pursuer.follows;
+  if(follow){if(now-hunt.mapStart<pursuer.followDelay)return;minAge=15.f;minAway=600.f;}
+  else{
+   if(pursuer.clock<pursuer.due||now<hunt.next-120.f)return;   // hunt.next-120: not in a map's first 30 s
+   if(hunt.spawned>=2||(hunt.spawned==1&&now-hunt.mapStart<600.f))return;
+   if(!pursuer.warned){if(!downpour_pursuer_moment())return;pursuer.warned=true;pursuer.warnAt=now+pursuer_gap(20.f,40.f);downpour_pursuer_warn();
+    log("[STORYCOOP_RC4] PURSUER due: the next flash shows him, he comes in 20-40 s\n");return;}
+   if(now<pursuer.warnAt)return;
+  }
+  const int party=static_cast<int>(players.size());health=static_cast<int>(120.f*scale_factor(party)*(std::min)(2.f,1.f+0.25f*static_cast<float>(pursuer.kills)));
+ }else if(now<hunt.next)return;
  hunt.next=now+30.f;   // try again soon if no spot fits
+ // DownPour: the loneliest player (farthest from his nearest teammate) is the one he is sent after.
+ const std::array<float,3>* target=nullptr;std::array<float,3> lonely{};
+ if(dp)if(Edict* afraid=downpour_most_afraid()){auto q=vars(afraid);lonely={load<float>(q,8),load<float>(q,12),load<float>(q,16)};target=&lonely;}   // the most frightened first
+ if(dp&&!target){float worst=-1;for(auto e:players){auto q=vars(e);float nearest=1e12f;for(auto o:players){if(o==e)continue;auto r=vars(o);float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-load<float>(r,8+k*4);d+=x*x;}nearest=(std::min)(nearest,d);}
+   if(nearest>worst){worst=nearest;lonely={load<float>(q,8),load<float>(q,12),load<float>(q,16)};target=&lonely;}}}
+ const std::array<float,3>* best=nullptr;float bestDistance=1e12f;
  for(auto it=hunt.crumbs.rbegin();it!=hunt.crumbs.rend();++it){
-  if(now-it->first<45.f)continue;const auto& at=it->second;bool away=true;
-  for(auto e:players){auto q=vars(e);float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-at[k];d+=x*x;}if(d<900.f*900.f)away=false;}
+  if(now-it->first<minAge)continue;const auto& at=it->second;bool away=true;
+  for(auto e:players){auto q=vars(e);float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-at[k];d+=x*x;}if(d<minAway*minAway)away=false;}
   if(!away||!landing_clear(at,at,nullptr)||hunt_visible(at,players))continue;
-  if(!hunt_spawn(at,players))return;
-  hunt.bornAt=hunt.lastNear=now;++hunt.spawned;
-  if(proFontMessage>0)for(auto e:players){eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,proFontMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(1);eng<void(__cdecl*)(const char*)>(54)("Something is following you.");eng<void(__cdecl*)()>(47)();}
-  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUNTED Book Simon appears at %.0f %.0f %.0f (%d this map)\n",at[0],at[1],at[2],hunt.spawned);log(line);return;
+  if(!target){best=&at;break;}
+  float d=0;for(int k=0;k<3;++k){const float x=(*target)[k]-at[k];d+=x*x;}if(d<bestDistance){bestDistance=d;best=&at;}
  }
+ if(!best)return;const auto at=*best;
+ if(!hunt_spawn(at,players,health))return;
+ hunt.bornAt=hunt.lastNear=now;++hunt.spawned;
+ const char* text=follow?"Something came through after you.":"Something is following you.";
+ if(proFontMessage>0)for(auto e:players){eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,proFontMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(1);eng<void(__cdecl*)(const char*)>(54)(text);eng<void(__cdecl*)()>(47)();}
+ char line[200]{};
+ if(dp){pursuer.warned=false;pursuer.follows=false;++pursuer.visits;std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PURSUER appears at %.0f %.0f %.0f with %d health (visit %d, %.0f min of play%s)\n",at[0],at[1],at[2],health,pursuer.visits,pursuer.clock/60.f,follow?", followed the team":"");}
+ else std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUNTED Book Simon appears at %.0f %.0f %.0f (%d this map)\n",at[0],at[1],at[2],hunt.spawned);
+ log(line);
+}
+// At ServerDeactivate (qol2_map_changed), before the hunt is reset: a Pursuer close to the team follows them to the next map.
+void pursuer_map_changed(){
+ if(!globals||!hunt.who||!hunt_alive()||!pursuer_mode()||!gameOverMap.empty())return;const float now=load<float>(globals,0);
+ if(now-hunt.lastNear>30.f)return;pursuer.follows=true;pursuer.followDelay=pursuer_gap(30.f,60.f);
+ log("[STORYCOOP_RC4] PURSUER was close when the team left: he follows them to the next map\n");
 }
 
 // --- v0.10.2: playtest of 2026-11-06 (docs/V0102_RELEASE.md) -------------------------------------
@@ -662,7 +724,7 @@ void suicide_prompt_frame(Edict* e){
  if(suicideLines<60){++suicideLines;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SUICIDE player=%d %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),now?"struggles: resist prompt shown":"free again: resist prompt cleared");log(line);}
 }
 void qol2_player_frame(Edict* e){if(!live(e)||std::strcmp(classname(e),"player"))return;respawn_unlock_frame(e);suicide_prompt_frame(e);norespawn_frame(e);if(!scoped())return;battery_frame(e);dodge_frame(e);catch_up_frame(e);noir_frame(e);}
-void qol2_map_changed(){downs.clear();downLines=0;suicidePrompts.clear();pingSprite=0;scaledMonsters.clear();scaleBarTargets.clear();scaleBarsRead=false;scaleNext=0;scaleLogged=-1;dodgeApplied.clear();noirSent.clear();pingUsed.clear();hunt=Hunt{};hostOptions.next=-1;runTimer.last=-1;runTimer.splitDue=-1;runTimer.next=0;
+void qol2_map_changed(){downs.clear();downLines=0;suicidePrompts.clear();pingSprite=0;scaledMonsters.clear();scaleBarTargets.clear();scaleBarsRead=false;scaleNext=0;scaleLogged=-1;dodgeApplied.clear();noirSent.clear();pingUsed.clear();pursuer_map_changed();hunt=Hunt{};hostOptions.next=-1;runTimer.last=-1;runTimer.splitDue=-1;runTimer.next=0;
  doorWaitLogged=false;dropUsed.clear();dropLines=0;doorsOut.clear();doorWaitShown.clear();doorWaitLines=0;phoneSeen.clear();phoneNext=0;batteryWatch.clear();batteryLines=0;cardLockNames.clear();rs_guard(true);}
 // v0.10.1 (review): what is kept per player slot goes with the player. netTuned (story-runtime.hpp) asks each
 // slot once per map for its tuning and sc_report: a player who rejoined the same slot on the same map (the
@@ -670,4 +732,4 @@ void qol2_map_changed(){downs.clear();downLines=0;suicidePrompts.clear();pingSpr
 // and the slot's last player's model and language stood in for his.
 void qol2_disconnect(Edict* e){downs.erase(e);dodgeApplied.erase(e);batteryWatch.erase(e);noirSent.erase(e);pingUsed.erase(e);
  if(!live(e))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);playerPrefs.erase(index);netTuned.erase(index);modelReports.erase(index);playerLanguage.erase(index);modelStates.erase(index);commandIds.erase(user_id(e));}
-void qol2_new_game(){caughtUp.clear();}
+void qol2_new_game(){caughtUp.clear();pursuer=Pursuer{};}   // v0.13: a new game or a load starts the Pursuer's clock again

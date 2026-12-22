@@ -117,6 +117,7 @@ int main(int argc,char** argv_){
  // --- Options: registered in every game, read twice a second, all off by default.
  qol2_register();for(const char* c:{"sc_hunted","sc_scale","sc_outline","sc_timer","sc_norespawn","sc_noteleports","sc_noir","sc_color"})assert(cvars.count(c)&&cvars[c]==0.f);
  assert(cvars.count("sc_doorwait")&&cvars["sc_doorwait"]==1.f&&door_wait_on());   // v0.10.3: the one host option on by default
+ assert(cvars.count("sc_pursuer")&&cvars["sc_pursuer"]==1.f);   // v0.13: and the Pursuer (only on DownPour maps)
  host_options_frame();assert(!hostOptions.hunted&&!hostOptions.scale&&!hostOptions.outline&&!hostOptions.timer&&!hostOptions.norespawn&&!hints_off());
  cvars["sv_disablehints"]=1;now(5.6f);host_options_frame();assert(hints_off());cvars["sv_disablehints"]=0;now(6.2f);host_options_frame();
 
@@ -145,12 +146,13 @@ int main(int argc,char** argv_){
  // bosses, once each, sc_scale without DownPour.
  auto z0=monster(12,"monster_zombie",100.f);auto boss=monster(11,"monster_bosschainsaw",1000.f);
  scale_frame();assert(load<float>(ev(z0),0x164)==100.f&&!logged("SCALE monster health"));   // no DownPour, no sc_scale: the game's own health
- downpour.on=true;now(8.f);scale_frame();assert(std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health for all but bosses: x1.10 DownPour, sc_scale off"));
- cvars["sc_scale"]=1;now(8.6f);host_options_frame();store(p2,0,1);auto z1=monster(13,"monster_zombie",100.f);scale_frame();assert(std::fabs(load<float>(ev(z1),0x164)-110.f)<0.01f);   // alone: x1.1
+ // v0.13: no DownPour buff any more (the DownPour difficulty carries the monsters' health).
+ downpour.on=true;now(8.f);scale_frame();assert(load<float>(ev(z0),0x164)==100.f&&load<float>(ev(boss),0x164)==1000.f&&!logged("SCALE monster health"));
+ cvars["sc_scale"]=1;now(8.6f);host_options_frame();store(p2,0,1);auto z1=monster(13,"monster_zombie",100.f);scale_frame();assert(load<float>(ev(z1),0x164)==100.f);   // alone: x1
  store(p2,0,0);auto z=monster(10,"monster_zombie",100.f);now(9.2f);scale_frame();
- assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z),0x1b4)-148.5f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health for all but bosses: x1.35 for 2 players, x1.10 DownPour"));
- now(9.8f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f&&std::fabs(load<float>(ev(z0),0x164)-110.f)<0.01f);   // once
- qol2_map_changed();host_options_frame();scale_restored(z);now(10.1f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-148.5f)<0.01f);   // a revisit or a load restores it scaled: not again
+ assert(std::fabs(load<float>(ev(z),0x164)-135.f)<0.01f&&std::fabs(load<float>(ev(z),0x1b4)-135.f)<0.01f&&load<float>(ev(boss),0x164)==1000.f&&logged("SCALE monster health for all but bosses: x1.35 for 2 players, x1.00 DownPour"));
+ now(9.8f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-135.f)<0.01f&&std::fabs(load<float>(ev(z0),0x164)-135.f)<0.01f);   // once (z0 was never scaled at x1, so now)
+ qol2_map_changed();host_options_frame();scale_restored(z);now(10.1f);scale_frame();assert(std::fabs(load<float>(ev(z),0x164)-135.f)<0.01f);   // a revisit or a load restores it scaled: not again
  downpour.on=false;{auto plain=monster(14,"monster_zombie",100.f);now(10.7f);scale_frame();assert(std::fabs(load<float>(ev(plain),0x164)-135.f)<0.01f&&logged("SCALE monster health for all but bosses: x1.35 for 2 players, x1.00 DownPour"));store(plain,0,1);}   // sc_scale without DownPour: no x1.1
  store(z0,0,1);store(z1,0,1);
  assert(std::fabs(scale_factor(4)-2.05f)<0.001f&&scale_factor(9)==scale_factor(4));
@@ -217,6 +219,26 @@ int main(int argc,char** argv_){
  // Never seen near: he goes after 3 min.
  now(775.f);hunt_frame();assert(hunt.who);now(960.f);hunt_frame();assert(!hunt.who&&logged("he never caught up"));
  cvars["sc_hunted"]=0;
+
+ // v0.13: the Pursuer on DownPour maps: one clock of play across maps, the director's moment, a warning flash first,
+ // the loneliest player's trail, following the team through a level change, a reward when put down.
+ {const int mapBefore=load<int>(globals,0x0c);store(globals,0x0c,intern("s4_apartment1_e0"));cvars["sc_downpour"]=1;hostOptions.next=-1;host_options_frame();assert(pursuer_mode());   // v0.13: DownPour alone brings him
+  cvars["sc_pursuer"]=0;cvars["sc_hunted"]=1;assert(!pursuer_mode());cvars["sc_pursuer"]=1;cvars["sc_hunted"]=0;hostOptions.next=-1;host_options_frame();   // his own switch; sc_hunted alone is the old hunted mode
+  gameOverMap.clear();qol2_new_game();qol2_map_changed();downpour.on=true;qol2_world_spawned();assert(hunt.precached&&pursuer_mode());
+  hunt.crumbs={{10.f,{1200.f,0.f,36.f}}};now(1000.f);hunt_frame();assert(!hunt.who&&pursuer.due>=600.f&&pursuer.due<=900.f);   // not before 10-15 min of play
+  now(1001.f);hunt_frame();assert(pursuer.clock>0.f&&pursuer.clock<=0.5f);   // the clock runs with the play
+  pursuer.clock=pursuer.due+1.f;downpour.phase=2;now(1100.f);hunt_frame();assert(!hunt.who&&!pursuer.warned);   // the director rests: not now
+  downpour.phase=1;now(1101.f);lines.clear();hunt_frame();assert(!hunt.who&&pursuer.warned&&downpourPursuerWarn&&logged("PURSUER due"));
+  now(1105.f);hunt_frame();assert(!hunt.who);   // 20-40 s after the warning
+  now(1150.f);hunt_frame();assert(hunt.who&&logged("PURSUER appears at 1200 0 36")&&logged("visit 1"));
+  {const Sent* t=last_type(77);assert(t&&t->texts==std::vector<std::string>{"Something is following you."});}
+  lines.clear();qol2_map_changed();assert(pursuer.follows&&logged("he follows them to the next map")&&!hunt.who);
+  downpour.on=true;qol2_world_spawned();hunt.crumbs={{1950.f,{1200.f,0.f,36.f}}};now(2000.f);hunt_frame();assert(!hunt.who);   // 30-60 s into the next map
+  now(2070.f);hunt_frame();assert(hunt.who&&logged("followed the team")&&!pursuer.follows);
+  {const Sent* t=last_type(77);assert(t&&t->texts==std::vector<std::string>{"Something came through after you."});}
+  const float clock=pursuer.clock;store(ev(hunt.who),0x164,0.f);lines.clear();now(2071.f);hunt_frame();
+  assert(!hunt.who&&pursuer.kills==1&&pursuer.due>=clock+1799.f&&logged("PURSUER put down (1 so far)")&&logged("PURSUER reward"));
+  cvars["sc_downpour"]=0;assert(!pursuer_mode());cvars["sc_hunted"]=0;hostOptions.next=-1;host_options_frame();downpour.on=false;store(globals,0x0c,mapBefore);qol2_map_changed();pursuer=Pursuer{};downpourPursuerWarn=false;}
 
  // v0.10.1: a player who leaves takes his slot's records along, so the next one in that slot is asked again (sc_report).
  netTuned.insert(2);modelReports[2]={"simon_camo","auto"};playerLanguage[2]=3;playerPrefs[2].colour=5;qol2_disconnect(p2);
@@ -937,14 +959,14 @@ int main(int argc,char** argv_){
    // First look: health x1.25 (two players, no sc_scale) and render effect 31; a boss (chief), a corpse and a monster with
    // its own render effect (tinted) keep theirs; one a map state brought back is dark but not given the health again.
    lines.clear();now(3000.f);downpour_frame();
-   assert(load<float>(ev(a),0x164)==125.f&&load<float>(ev(a),0x1b4)==125.f&&load<int>(ev(a),0x160)==31);
+   assert(load<float>(ev(a),0x164)==100.f&&load<float>(ev(a),0x1b4)==100.f&&load<int>(ev(a),0x160)==31);   // v0.13: x1 (x1.25 before)
    assert(load<float>(ev(chief),0x164)==1000.f&&load<int>(ev(chief),0x160)==0);
-   assert(load<float>(ev(tinted),0x164)==125.f&&load<int>(ev(tinted),0x160)==70);
+   assert(load<float>(ev(tinted),0x164)==100.f&&load<int>(ev(tinted),0x160)==70);
    assert(load<int>(ev(corpse),0x160)==0&&load<float>(ev(back),0x164)==80.f&&load<int>(ev(back),0x160)==31);
-   assert(logged("DOWNPOUR monsters: health x1.25, darker (render effect 31), faster while hunting"));
-   now(3000.3f);downpour_frame();assert(load<float>(ev(a),0x164)==125.f);   // once
+   assert(logged("DOWNPOUR monsters: health x1.00, darker (render effect 31), faster while hunting"));
+   now(3000.3f);downpour_frame();assert(load<float>(ev(a),0x164)==100.f);   // once
    {auto staged=monster(11,"monster_slower",100.f);store(ev(staged),0x10c,2);store(ev(staged),0x170,0.f);downpour.nextMonsters=0;now(3000.4f);downpour_frame();assert(load<float>(ev(staged),0x164)==100.f&&load<int>(ev(staged),0x160)==0);   // staged: no damage taken yet
-    store(ev(staged),0x170,1.f);downpour.nextMonsters=0;now(3000.5f);downpour_frame();assert(load<float>(ev(staged),0x164)==125.f&&load<int>(ev(staged),0x160)==31);store(staged,0,1);downpour.nextMonsters=0;}   // in play: buffed then
+    store(ev(staged),0x170,1.f);downpour.nextMonsters=0;now(3000.5f);downpour_frame();assert(load<float>(ev(staged),0x164)==100.f&&load<int>(ev(staged),0x160)==31);store(staged,0,1);downpour.nextMonsters=0;}   // in play: buffed then
    hostOptions.scale=1;{const float s=scale_factor(4);assert(s*(std::min)(1.25f,2.3f/s)<=2.3f+0.001f&&downpour_health_factor()*monster_health_factor(party_size())<=2.3f+0.001f);}hostOptions.scale=0;   // with sc_scale: x2.3 at most
    // Hunting player 1: framerate 1.1 (again after a new sequence sets 1.0); not hunting: 1.0.
    alloc(a,0x200);store(pd(a),0x184,p1);store(pd(a),0x188,serial(p1));store(ev(a),0x13c,1.f);
@@ -999,6 +1021,56 @@ int main(int argc,char** argv_){
   client.has={"SteamUser020","SteamUser021"};client.asked.clear();assert(steam_user_interface(&client,1,1)&&client.asked.back()=="SteamUser021");                             // Proton 7
   client.has={"SteamUser020"};assert(!steam_user_interface(&client,1,1));assert(wine_version().empty());}
 
+ // v0.13 (Katz 2026-12-21): the DownPour difficulty. Before a DownPour map's worldspawn: difficulty 3 whatever the host
+ // chose, Hard's column holds Nightmare's monster health and hits; at the first map without DownPour all goes back.
+ {static std::map<std::string,float>* sets=&cvars;engine[59]=reinterpret_cast<void*>(static_cast<void(__cdecl*)(const char*,float)>([](const char* n,float v){(*sets)[n]=v;}));
+  store(globals,0x0c,intern("s4_apartment1_e0"));cvars["sc_downpour"]=1;cvars["difficulty"]=4;
+  cvars["sk_zombie_dmg_one_slash3"]=13;cvars["sk_zombie_dmg_one_slash4"]=25;cvars["sk_zombie_health3"]=70;cvars["sk_zombie_health4"]=110;cvars["sk_taller_dmg_punch3"]=40;cvars["sk_taller_dmg_punch4"]=60;
+  lines.clear();downpour_difficulty_world();
+  assert(cvars["difficulty"]==3&&cvars["sk_zombie_dmg_one_slash3"]==25&&cvars["sk_taller_dmg_punch3"]==60&&cvars["sk_zombie_health3"]==110&&logged("DOWNPOUR difficulty: Nightmare's monsters (54 values)")&&logged("the host chose 4"));
+  downpour_difficulty_spawned();assert(cvars["difficulty"]==3);downpour_difficulty_deactivate();assert(cvars["difficulty"]==4);   // review: a Nightmare host keeps 3 for the map (no tape cost), his 4 back at its end (config.cfg)
+  lines.clear();downpour_difficulty_world();assert(cvars["difficulty"]==3&&cvars["sk_zombie_dmg_one_slash3"]==25&&!logged("DOWNPOUR difficulty"));   // the next map: once
+  cvars["difficulty"]=2;downpour_difficulty_world();assert(cvars["difficulty"]==3);   // a load or the menu page chose Normal since: kept for later
+  downpour_difficulty_spawned();assert(cvars["difficulty"]==2);downpour_difficulty_deactivate();assert(cvars["difficulty"]==2);   // review: after worldspawn the cvar is his again (the skill level is read)
+  downpour_difficulty_world();assert(cvars["difficulty"]==3);
+  cvars["sc_downpour"]=0;lines.clear();downpour_difficulty_world();
+  assert(cvars["difficulty"]==2&&cvars["sk_zombie_dmg_one_slash3"]==13&&cvars["sk_zombie_health3"]==70&&cvars["sk_taller_dmg_punch3"]==40&&logged("DOWNPOUR difficulty off: the host's difficulty 2"));
+  lines.clear();downpour_difficulty_world();assert(lines.empty());
+  // Nightmare stamina on a DownPour map at difficulty 3.
+  {downpour.on=true;cvars["difficulty"]=3;void* p=nullptr;std::size_t n=0;if(player_memory(p1,p,n)){store<unsigned char>(p,PlayerNightmare,0);nightmare_frame(p1);assert(load<unsigned char>(p,PlayerNightmare)==1);}downpour.on=false;}
+  // Bonus health: 150 with two players (a respawn's 100 raised, a hurt player keeps his wound), never above the maximum.
+  {auto v=ev(p1);const float h0=load<float>(v,0x164),m0=load<float>(v,0x1b4);downpour.on=true;
+   if(client_ready(p1)&&view_alive(p1)&&party_size()>1){store(v,0x164,100.f);store(v,0x1b4,100.f);lines.clear();downpour_bonus_health(p1);
+    assert(load<float>(v,0x164)==150.f&&load<float>(v,0x1b4)==150.f&&logged("DOWNPOUR bonus health: player 1 up to 150"));
+    store(v,0x164,60.f);downpour_bonus_health(p1);assert(load<float>(v,0x164)==60.f);
+    store(v,0x164,40.f);store(v,0x1b4,100.f);downpour_bonus_health(p1);assert(load<float>(v,0x164)==90.f&&load<float>(v,0x1b4)==150.f);
+    store(v,0x164,170.f);store(v,0x1b4,100.f);downpour_bonus_health(p1);assert(load<float>(v,0x164)==150.f);}
+   else std::puts("note: bonus health skipped (player 1 not ready here)");
+   store(v,0x164,h0);store(v,0x1b4,m0);downpour.on=false;downpour.players.clear();}
+  // MAPTIME at every level change of a campaign map.
+  checkpointMapTime=load<float>(globals,0)-150.f;lines.clear();downpour_map_time();assert(logged("MAPTIME s4_apartment1_e0 2.5 min"));
+  // Phase 5: fear. Alone (teammate 1000 units away) with the light off for 10 s: +0.3; a hit: +0.1; a teammate close with
+  // the light on: it falls. The most frightened player gets the haunting and a deeper grey; the teammate who is not there
+  // is sent to him only.
+  if(client_ready(p1)&&view_alive(p1)&&client_ready(p2)&&view_alive(p2)){
+   downpour.on=true;downpour.phase=0;auto v1=ev(p1),v2=ev(p2);const std::array<float,6> before{load<float>(v1,8),load<float>(v1,12),load<float>(v1,16),load<float>(v2,8),load<float>(v2,12),load<float>(v2,16)};
+   const float h1=load<float>(v1,0x164),m1=load<float>(v1,0x1b4);store(v1,0x164,100.f);store(v1,0x1b4,150.f);
+   store(v1,8,0.f);store(v1,12,0.f);store(v1,16,0.f);store(v2,8,1000.f);store(v2,12,0.f);store(v2,16,0.f);
+   void* m=nullptr;std::size_t n=0;const bool haveMem=player_memory(p1,m,n);int light=0;if(haveMem){light=load<int>(m,0x1ea8);store<int>(m,0x1ea8,0);}
+   auto& s=downpour.players[p1];s=DownpourPlayer{};s.serial=serial(p1);const std::vector<Edict*> both{p1,p2};
+   downpour_fear(p1,s,10.f,both,false);assert(!haveMem||std::fabs(s.fear-0.3f)<0.01f);
+   store(v1,0x164,90.f);downpour_fear(p1,s,0.f,both,false);assert(!haveMem||std::fabs(s.fear-0.4f)<0.01f);
+   s.fear=0.8f;assert(downpour_most_afraid()==p1&&downpour_grey(p1)==172);
+   lines.clear();downpour_fear(p1,s,0.f,both,false);assert(logged("DOWNPOUR player 1 is alone in the dark"));
+   store(v2,8,200.f);if(haveMem)store<int>(m,0x1ea8,1);downpour_fear(p1,s,4.f,both,false);assert(std::fabs(s.fear-0.6f)<0.01f);   // close: -0.05/s
+   downpour_fear(p1,s,100.f,both,true);assert(s.fear==0.f&&!downpour_most_afraid());   // the calm
+   downpourTwin.e=&entities[30];downpourTwin.serial=serial(&entities[30]);downpourTwin.viewer=p1;
+   assert(downpour_twin_skip(&entities[30],p2)&&!downpour_twin_skip(&entities[30],p1)&&!downpour_twin_skip(&entities[31],p2));downpourTwin={};
+   if(haveMem)store<int>(m,0x1ea8,light);store(v1,0x164,h1);store(v1,0x1b4,m1);for(int k=0;k<3;++k){store(v1,8+k*4,before[k]);store(v2,8+k*4,before[3+k]);}
+   downpour.players.clear();downpour.on=false;}
+  else std::puts("note: fear skipped (players not ready here)");
+  engine[59]=nullptr;cvars.erase("difficulty");}
+
  std::puts("PASS v0.10 fixture: options, hardcore, scaling, dodge, ping, scare removed (v0.10.8), run timer, black and white, outline, hunted, bosses");
  std::puts("PASS v0.10.2 fixture: co-op doors without the wait (sc_doorwait 0), ownerless touches, unblocking pickup copies, key inside a door, fuse sockets, phone for everyone, story facing, no teleports, arrival loop");
  std::puts("PASS v0.10.3 fixture: doors that change the map wait for every living player (co-op zones and plain doors, the ending door), sc_doorwait 0 as v0.10.2");
@@ -1008,6 +1080,6 @@ int main(int argc,char** argv_){
  std::puts("PASS v0.10.8 fixture: respawn unlocks 30 s after going down (countdown, the native lose-weapons notice held off, hardcore unchanged, cleared once up); monster abs boxes cover their sequence box and hitboxes grow once per model");
  std::puts("PASS v0.10.9 fixture: sc_loseitems (off: 30 s and items kept; on: 60 s and lost); a respawned player goes beside a free partner, a revived one stays; a player in a used spawn room goes beside a free partner or through the room teleport; a player whose slot has no co-op spawn on the map goes beside spawn 1-3 once his game is in");
  std::puts("PASS v0.10.10 fixture: monster lag compensation (while a player attacked in the last 1.5 s his PostThink sees each living monster where his game drew it, by his ping; put back after, fields the PostThink changed kept; sv_unlag, sv_maxunlag, cl_lc; teleports not slid)");
- std::puts("PASS DownPour fixture: sc_downpour off by default and read at the map start; every map precaches the storm sounds and six monster calls; no birds or crickets; grey (BlackWhite 100, the game's own off held at it); dark copies of the day endings answer to their maps' names, drop the 3D sky marker and are routed to while DownPour is on; maps with sky make four flash lights and send each player rain from the sky over him or over the column by his window (deeper past a tall hall, none where it would fall indoors; a sky drawn by faces textured sky, black on s4_forest5, outdoors under a grate), black fog and a rain bed (indoors quieter); strikes flicker the light above each player (by the window for one indoors) with a screen flash, none over a fade of the game's own; calm while busy; a player newly down or hurt sends the director to rest once (one who stays hurt does not hold it there), each peak lifts the rest, the storm carries on to the next map (not after a game over, a new game or a load), the rain bed grows with it; a game over caps the next try; every enemy and boss gets its own DownPour model when installed (precached with the game's, the roof boss's head too, not non-monsters); own fog, own working rain and own rain loops kept, rain (never snow) on snow maps and over the game's own snow; no sky: thunder and the rain on the roof only; phase 2: footsteps, a slowed monster call with a lower echo and a phone behind a player (none with a monster near or hunting, none in the rest), a shape in a close flash, the Maglite flicker (kept off if switched off, restored at a map change), a shake outdoors; phase 3: monsters slightly darker (render effect 31) and x1.25 health once (not bosses, corpses, own effects, restored ones; staged ones once in play; none while eased; x2.3 with sc_scale), faster while hunting a player, an ammo box of the nearest player's gun at a kill, a syringe first while eased");
+ std::puts("PASS DownPour fixture: sc_downpour off by default and read at the map start; every map precaches the storm sounds and six monster calls; no birds or crickets; grey (BlackWhite 100, the game's own off held at it); dark copies of the day endings answer to their maps' names, drop the 3D sky marker and are routed to while DownPour is on; maps with sky make four flash lights and send each player rain from the sky over him or over the column by his window (deeper past a tall hall, none where it would fall indoors; a sky drawn by faces textured sky, black on s4_forest5, outdoors under a grate), black fog and a rain bed (indoors quieter); strikes flicker the light above each player (by the window for one indoors) with a screen flash, none over a fade of the game's own; calm while busy; a player newly down or hurt sends the director to rest once (one who stays hurt does not hold it there), each peak lifts the rest, the storm carries on to the next map (not after a game over, a new game or a load), the rain bed grows with it; a game over caps the next try; every enemy and boss gets its own DownPour model when installed (precached with the game's, the roof boss's head too, not non-monsters); own fog, own working rain and own rain loops kept, rain (never snow) on snow maps and over the game's own snow; no sky: thunder and the rain on the roof only; phase 2: footsteps, a slowed monster call with a lower echo and a phone behind a player (none with a monster near or hunting, none in the rest), a shape in a close flash, the Maglite flicker (kept off if switched off, restored at a map change), a shake outdoors; phase 3: monsters slightly darker (render effect 31), health x1 since v0.13 (the DownPour difficulty; not bosses, corpses, own effects, restored ones; staged ones once in play; x2.3 with sc_scale), faster while hunting a player, an ammo box of the nearest player's gun at a kill, a syringe first while eased; phase 4 (v0.13): difficulty 3 with Nightmare's hits in Hard's column whatever the host chose, put back without DownPour, Nightmare stamina, bonus health 150, MAPTIME");
  return 0;
 }

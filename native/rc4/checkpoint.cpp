@@ -168,7 +168,7 @@ bool decode_checkpoint(const std::vector<unsigned char>& b,Checkpoint& out){
    if(v.difficulty<0||v.difficulty>4||v.options.maxPlayers<1||v.options.maxPlayers>4||(v.options.collision!=0&&v.options.collision!=1)||(v.options.friendlyFire!=0&&v.options.friendlyFire!=1))return false;
    for(auto& p:v.players){p.dualA=r.str();p.dualB=r.str();}v.doctorWeapon=r.get<int>();if(v.doctorWeapon<0||v.doctorWeapon>2)return false;v.objective=r.str();v.objectiveFile=r.str();}
   if(version>=9)for(auto& p:v.players){flag=r.get<int>();if(flag!=0&&flag!=1)return false;p.taclight=flag!=0;}
-  if(r.at!=b.size()||!valid(v))return false;out=std::move(v);return true;
+  if(r.at!=b.size()||!valid(v))return false;std::memcpy(&v.fileCrc,b.data()+16,4);out=std::move(v);return true;
  }catch(const std::exception&){return false;}
 }
 bool read_checkpoint(const std::filesystem::path& d,int slot,Checkpoint& v,bool& backup){backup=false;if(slot<1||slot>6||!ordinary(d,true))return false;auto p=slot_path(d,slot);if(file_read(p,v))return true;backup=true;return file_read(p.wstring()+L".bak",v);}

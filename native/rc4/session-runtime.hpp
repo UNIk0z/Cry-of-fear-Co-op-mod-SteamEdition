@@ -660,7 +660,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.12.8 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.13.1 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}
@@ -782,8 +782,19 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* x){
 // the first chance, for faults the game never raises in normal play (a whole
 // debugger-watched load of s4_start_e0 had none), and lets the search go on.
 bool crash_fatal_code(DWORD code){return code==EXCEPTION_ACCESS_VIOLATION||code==EXCEPTION_ILLEGAL_INSTRUCTION||code==EXCEPTION_PRIV_INSTRUCTION||code==EXCEPTION_INT_DIVIDE_BY_ZERO||code==EXCEPTION_ARRAY_BOUNDS_EXCEEDED;}
+// v0.13 (Katz's host log 2026-12-20 16:46: "CRASH ... at ? (write 0x000015AC) ... stack=[nvgpucomp32.dll ... igc32.dll ...]"
+// while the game closed normally, "Server module shutdown" after it): graphics drivers raise and handle faults of their
+// own. The first-chance report is kept for faults in no module (code already unloaded) or in a module of the game's folder
+// (cof.exe, hw.dll, client.dll, hl.dll, this DLL); any other module's fault is reported only if nothing handles it
+// (crash_filter). Before, the driver's report also used up the one report per process.
+bool crash_first_chance_ours(std::uintptr_t address){
+ HMODULE m=nullptr;if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(address),&m)||!m)return true;
+ wchar_t exe[MAX_PATH]{},path[MAX_PATH]{};if(!GetModuleFileNameW(nullptr,exe,MAX_PATH)||!GetModuleFileNameW(m,path,MAX_PATH))return true;
+ const wchar_t* slash=std::wcsrchr(exe,L'\\');if(!slash)return true;const std::size_t n=static_cast<std::size_t>(slash-exe)+1;
+ return _wcsnicmp(exe,path,n)==0;
+}
 LONG WINAPI crash_vectored(EXCEPTION_POINTERS* x){
- if(!crashWritten&&x&&x->ExceptionRecord&&crash_fatal_code(x->ExceptionRecord->ExceptionCode)){crashWritten=true;char line[1400]{};crash_line(x,line,sizeof(line));const char* note="[STORYCOOP_RC4] CRASH reported at the first chance (before Steam's crash handler)\n";session_log(line);session_log(note);crash_dump(x);if(engine[81]){eng<void(__cdecl*)(const char*)>(81)(line);eng<void(__cdecl*)(const char*)>(81)(note);}}
+ if(!crashWritten&&x&&x->ExceptionRecord&&crash_fatal_code(x->ExceptionRecord->ExceptionCode)&&crash_first_chance_ours(reinterpret_cast<std::uintptr_t>(x->ExceptionRecord->ExceptionAddress))){crashWritten=true;char line[1400]{};crash_line(x,line,sizeof(line));const char* note="[STORYCOOP_RC4] CRASH reported at the first chance (before Steam's crash handler)\n";session_log(line);session_log(note);crash_dump(x);if(engine[81]){eng<void(__cdecl*)(const char*)>(81)(line);eng<void(__cdecl*)(const char*)>(81)(note);}}
  return EXCEPTION_CONTINUE_SEARCH;
 }
 PVOID crashVectored=nullptr;

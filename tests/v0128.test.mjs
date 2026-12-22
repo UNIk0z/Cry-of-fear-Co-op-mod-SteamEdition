@@ -23,10 +23,10 @@ test('ladder check: a jump between two frames, never down; 35 s without a step',
 test('v0.12.8 package: v0.12.7 is the parent, its own README and start page, version and menu credit',()=>{
  assert.equal(V0127_PARENT,'dae23f69a30756213a875bdf809317244439d0291cfeed0c5801e825296908a1');
  const pack=read('scripts/package-state-rc4.mjs');
- assert.ok(pack.includes("v0128=args[6]==='v0128',")&&pack.includes("id:'v0.12.8',version:'v0.12.8',parentCatalog:V0127_PARENT"));
- assert.equal(pack.split('(v0128?V0127_PARENT:v0127?V0126C_PARENT:').length,3);   // the parent check and the known builds
+ assert.ok(pack.includes("v0128=args[6]==='v0128'||v013dp,")&&pack.includes("id:'v0.12.8',version:'v0.12.8',parentCatalog:V0127_PARENT"));
+ assert.equal(pack.split(':v0128?V0127_PARENT:v0127?V0126C_PARENT:').length,3);   // the parent check and the known builds
  assert.ok(pack.includes("v0128&&target==='README.md'?'docs/V0128_RELEASE.md'")&&pack.includes("v0128?'docs/V0128_START.md'"));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.12.8"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.8 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.13.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.13.1 developed by'));
  const readme=read('docs/V0128_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.8')&&read('docs/V0128_START.md').includes('"Cry of Fear Co-op v0.12.8.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.8')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));

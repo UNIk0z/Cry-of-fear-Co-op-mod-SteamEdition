@@ -10,7 +10,7 @@ std::array<Edict,64> edicts{};std::array<unsigned char,0xa0> g{};
 std::unordered_map<Edict*,std::vector<unsigned char>> memory;
 std::vector<std::string> strings{"","player","s4_start_e0","tape_recorder"};
 std::unordered_map<Edict*,std::map<std::string,std::string>> helpers;int itemGrants=0;bool switchStuck=false;std::string lastItem;
-std::array<std::string,3> args{};int nextEntity=3,grants=0,moves=0,menuMessages=0;
+std::array<std::string,3> args{};int nextEntity=3,grants=0,moves=0,menuMessages=0,dropped=0,clears=0;
 GlobalSnapshot state;std::string gameDir;std::vector<std::string> logged;bool badLanding=false;
 bool logged_line(std::initializer_list<const char*> parts){for(const auto& line:logged)if(std::all_of(parts.begin(),parts.end(),[&](const char* s){return line.find(s)!=std::string::npos;}))return true;return false;}
 int idx(Edict* e){return static_cast<int>(e-edicts.data());}
@@ -43,7 +43,12 @@ void give_weapon(Edict* actor,const std::string& name,int clip){auto w=named(int
 void stater_globals(int stater);
 void use_(Edict* h,Edict* actor){const auto type=classname(h);const auto value=helpers[h].count("message")?helpers[h]["message"]:helpers[h]["target"];auto p=priv(actor);
  if(!std::strcmp(type,"cof_giveitems")&&helpers[h]["spawnflags"]=="1"){++itemGrants;lastItem=value;for(int i=0;i<6;++i)if(!load<int>(p,0x2200+i*4)){store(p,0x2200+i*4,intern(value.c_str()));break;}}
- else if(!std::strcmp(type,"cof_giveitems")){assert(value.rfind("inventoryitems/",0)!=0);++grants;give_weapon(actor,value,0);}
+ else if(!std::strcmp(type,"cof_giveitems")){assert(value.rfind("inventoryitems/",0)!=0);++grants;bool room=false;for(int i=0;i<6;++i)if(!load<int>(p,0x2200+i*4))room=true;if(room)give_weapon(actor,value,0);else ++dropped;}   // v0.13: a full bag leaves it on the floor
+ else if(!std::strcmp(type,"cof_clearitems")){++clears;   // v0.13: by weapon (out of the chain, with its card) or by card (the first slot holding it)
+  if(value.rfind("weapon_",0)==0){std::vector<std::pair<Edict*,void*>> list;assert(weapon_list(actor,list));for(const auto& item:list)if(value==classname(item.first)){
+    for(auto link=static_cast<unsigned char*>(p)+0x2514;load<std::uint32_t>(link,0);link=static_cast<unsigned char*>(reinterpret_cast<void*>(load<std::uint32_t>(link,0)))+0x164)if(load<std::uint32_t>(link,0)==reinterpret_cast<std::uint32_t>(item.second)){store(link,0,load<std::uint32_t>(item.second,0x164));break;}
+    if(load<std::uint32_t>(p,0x252c)==reinterpret_cast<std::uint32_t>(item.second))store(p,0x252c,load<std::uint32_t>(p,0x2514));break;}}
+  for(int i=0;i<6;++i)if(load<int>(p,0x2200+i*4)&&value==str_(load<int>(p,0x2200+i*4))){store(p,0x2200+i*4,0);break;}}
  else if(!std::strcmp(type,"cof_weaponswitch")){if(switchStuck)return;std::vector<std::pair<Edict*,void*>> list;assert(weapon_list(actor,list));for(const auto& item:list)if(value==classname(item.first))store(p,0x252c,reinterpret_cast<std::uint32_t>(item.second));}
  else if(!std::strcmp(type,"cof_teleport")){assert(value=="sc4_checkpoint_421_p"+std::to_string(idx(actor)));++moves;store(ev(actor),8,64.0f);store(ev(actor),12,0.0f);store(ev(actor),16,badLanding?500.0f:36.0f);}
  else if(!std::strcmp(type,"env_global")){assert(helpers[h]["globalstate"]=="stater"&&helpers[h]["triggermode"]=="1");stater_globals(1);}
@@ -184,12 +189,39 @@ int main(int argc,char** argv){
  const auto host=std::find_if(playerBank.begin(),playerBank.end(),[](const SavedPlayer& s){return s.identity=="profile:host";});assert(host!=playerBank.end());
  assert(!restore_player(&edicts[3],*host)&&checkpointFailure.find("slot")!=std::string::npos);
  badLanding=true;assert(!restore_player(&edicts[1],*host)&&checkpointFailure.find("landing-readback")!=std::string::npos&&checkpointFailure.find("dz=500.0")!=std::string::npos);badLanding=false;
- // Continue request file: honored only at the exact saved map, then removed.
+ // v0.13 (Katz: a save in the subway tunnels' vent): on a map without landing markers, no spot at all near the saved
+ // pose no longer fails the restore before the inventory: it comes back, the player stays, the log says why.
+ {const int firstSlot=nextEntity;const auto keep=loadedCheckpoint.map;loadedCheckpoint.map="s4_subtunnel2_e0";auto vent=*host;vent.hasPose=true;vent.origin={0.f,0.f,36.f};const int movesBefore3=moves;logged.clear();
+  assert(restore_player(&edicts[1],vent)&&moves==movesBefore3&&logged_line({"RESTORE soft differences player=1","no-landing"}));
+  SavedPlayer back;assert(capture_player(&edicts[1],back)&&back.health==vent.health&&back.weapons.size()==vent.weapons.size());loadedCheckpoint.map=keep;
+  while(nextEntity>firstSlot&&load<int>(&edicts[nextEntity-1],0)==1){edicts[nextEntity-1]={};store(&edicts[nextEntity-1],0,1);--nextEntity;}}   // the fixture has 64 slots: the removed helpers go back
+ // v0.13 (Katz 2026-12-21: a weapon gone now and then on loading a save after the apartments, rifle and spade in a full
+ // bag): a key card the save does not hold no longer takes the slot of a saved weapon; it goes, the rifle comes back.
+ {const int firstSlot=nextEntity;const int dropsBefore=dropped;player(1,100);
+  for(const char* w:{"weapon_mobile","weapon_switchblade","weapon_glock","weapon_shotgun","weapon_rifle"})give_weapon(&edicts[1],w,2);
+  store(priv(&edicts[1]),0x2200+5*4,intern("inventoryitems/spade.txt"));
+  SavedPlayer bag;assert(capture_player(&edicts[1],bag)&&bag.weapons.size()==5&&bag.equipped=="weapon_rifle");
+  player(1,100);give_weapon(&edicts[1],"weapon_mobile",2);give_weapon(&edicts[1],"weapon_switchblade",2);
+  store(priv(&edicts[1]),0x2200+2*4,intern("inventoryitems/card.txt"));store(priv(&edicts[1]),0x2200+3*4,intern("inventoryitems/spade.txt"));
+  logged.clear();assert(restore_player(&edicts[1],bag,false));
+  SavedPlayer back;assert(capture_player(&edicts[1],back)&&back.weapons.size()==5&&dropped==dropsBefore);
+  assert(std::count(back.inventory.begin(),back.inventory.end(),"inventoryitems/spade.txt")==1&&std::count(back.inventory.begin(),back.inventory.end(),"inventoryitems/card.txt")==0);
+  assert(std::any_of(back.weapons.begin(),back.weapons.end(),[](const SavedWeapon& w){return w.name=="weapon_rifle"&&w.clip==2;}));
+  assert(logged_line({"RESTORE soft differences player=1","extra-item-removed:inventoryitems/card.txt"})&&!logged_line({"no-room"}));
+  // Six slots still full (the card cannot be taken): the weapon is given anyway and lies at his feet; the restore holds.
+  player(1,100);for(const char* w:{"weapon_mobile","weapon_switchblade","weapon_glock","weapon_shotgun"})give_weapon(&edicts[1],w,2);
+  store(priv(&edicts[1]),0x2200+4*4,intern("odd_card"));store(priv(&edicts[1]),0x2200+5*4,intern("inventoryitems/spade.txt"));
+  logged.clear();assert(restore_player(&edicts[1],bag,false)&&dropped==dropsBefore+1&&logged_line({"extra-item:odd_card","no-room (at his feet):weapon_rifle"}));
+  // Three slots (after the crash): v0.8's rule, nothing more is given than fits.
+  player(1,100);store<unsigned char>(priv(&edicts[1]),0x1e9c,1);for(const char* w:{"weapon_mobile","weapon_switchblade","weapon_glock"})give_weapon(&edicts[1],w,2);
+  logged.clear();const int grantsBefore=grants;assert(restore_player(&edicts[1],bag,false)&&grants==grantsBefore&&dropped==dropsBefore+1&&logged_line({"no-room:weapon_shotgun","no-room:weapon_rifle"}));
+  assert(nextEntity<58);for(int i=firstSlot;i<nextEntity;++i){edicts[i]={};store(&edicts[i],0,1);helpers.erase(&edicts[i]);}nextEntity=firstSlot;}   // a helper slot taken again starts without the old keys
+ // Continue request file: honored only at the exact saved map, then removed. v0.13.1: slots 1-5 (6 is the hidden autosave).
  const auto request=checkpoint_directory()/"continue.request";
  auto fresh=[&](){allocations.clear();memory.clear();playerBank.clear();profileBindings.clear();restoredPlayers.clear();loadingCheckpoint=false;hostConfirmed=false;checkpointRestoreFailed=false;checkpointWorldStarted=false;checkpointPrepared=false;player(1,100);player(2,100);give_weapon(&edicts[1],"weapon_glock",0);give_weapon(&edicts[2],"weapon_glock",0);};
  auto put=[&](const char* text){std::ofstream(request,std::ios::binary)<<text;};
- fresh();put("COFCONT1 1 s4_start");store(g.data(),0x0c,2);logged.clear();checkpoint_world_ready();assert(!loadingCheckpoint&&!std::filesystem::exists(request)&&logged_line({"CONTINUE request for another map"}));
- fresh();put("COFCONT1 9 s4_start_e0");checkpoint_world_ready();assert(!loadingCheckpoint&&!std::filesystem::exists(request)&&logged_line({"CONTINUE request malformed"}));
+ fresh();put("COFCONT1 5 s4_start");store(g.data(),0x0c,2);logged.clear();checkpoint_world_ready();assert(!loadingCheckpoint&&!std::filesystem::exists(request)&&logged_line({"CONTINUE request for another map"}));
+ fresh();put("COFCONT1 6 s4_start_e0");checkpoint_world_ready();assert(!loadingCheckpoint&&!std::filesystem::exists(request)&&logged_line({"CONTINUE request malformed"}));
  fresh();put("COFCONT1 1 s4_start_e0");store(g.data(),0x0c,intern("c_game_menu1"));checkpoint_world_ready();assert(std::filesystem::exists(request)&&!checkpointWorldStarted);
  store(g.data(),0x0c,2);logged.clear();checkpoint_world_ready();assert(loadingCheckpoint&&!std::filesystem::exists(request)&&logged_line({"PREPARE accepted from Continue request file"}));
  // Exact profile identities take precedence over roles.
@@ -236,12 +268,12 @@ int main(int argc,char** argv){
  // v0.12.6 second build: a save from an older build that replayed the roof scene (old toggle) has "stater" present but
  // OFF; the map's activate sets it ON with a temporary env_global, removed after. Absent (the park's first visit, before
  // the roof scene) and ON are left alone, and no other flag changes.
- {store(g.data(),0x0c,2);const int first=nextEntity;stater_globals(-1);logged.clear();roof_flag_repair();
-  assert(checkpoint_global(state,"stater")==-1&&nextEntity==first&&!logged_line({"ROOF"}));
-  stater_globals(1);roof_flag_repair();assert(checkpoint_global(state,"stater")==1&&nextEntity==first&&!logged_line({"ROOF"}));
-  stater_globals(0);assert(checkpoint_global(state,"stater")==0);roof_flag_repair();
-  assert(checkpoint_global(state,"stater")==1&&checkpoint_global(state,"sc4.event.c_start.wake.done")==1&&nextEntity==first+1&&load<int>(&edicts[first],0)==1&&logged_line({"stater) was off","set on again"}));
-  logged.clear();roof_flag_repair();assert(nextEntity==first+1&&!logged_line({"ROOF"}));fixture_globals();}
+ {store(g.data(),0x0c,2);const int first=nextEntity;stater_globals(-1);logged.clear();story_flags_repair();
+  assert(checkpoint_global(state,"stater")==-1&&nextEntity==first&&!logged_line({"STORYFLAG"}));
+  stater_globals(1);story_flags_repair();assert(checkpoint_global(state,"stater")==1&&nextEntity==first&&!logged_line({"STORYFLAG"}));
+  stater_globals(0);assert(checkpoint_global(state,"stater")==0);story_flags_repair();
+  assert(checkpoint_global(state,"stater")==1&&checkpoint_global(state,"sc4.event.c_start.wake.done")==1&&nextEntity==first+1&&load<int>(&edicts[first],0)==1&&logged_line({"stater was off","set on again"}));
+  logged.clear();story_flags_repair();assert(nextEntity==first+1&&!logged_line({"STORYFLAG"}));fixture_globals();}
  // coop-fixes-013: every player's inventory is carried across a map change.
  // First visit banks it; on the next map each player gets missing weapons,
  // clips, reserve, health and the phone screen back, keeping what the new
@@ -511,5 +543,5 @@ int main(int argc,char** argv){
   store(g.data(),0x0c,intern("c_game_menu1"));menu_reset();
   assert(carryBank.empty()&&mapStates.empty()&&!checkpointRestoreFailed&&gameOverMap.empty()&&checkpointPrepared&&checkpointSlot==2&&loadedCheckpoint.map=="s4_start_e0");
   checkpointPrepared=false;loadedCheckpoint={};store(g.data(),0x0c,2);}
- std::puts("PASS owned checkpoint runtime: card-path inventory restore with soft equipped/teleport always applied, automatic host/guest identities without console binding, v0.12.0 install IDs (unique ones key the player, a copied or bad one falls back to the roles; made once in storycoop_id.txt and set as the private userinfo _sc; a Steam-ID record of an older save moves to the ID), ambiguous-guest refusal, role-matched and exact-profile restores, save blocked while a role-matched guest awaits restore, Continue request file (exact map, menu boot, malformed, stale map), host-only recorder slot list (1/2/3, list again on reuse, timeout, walk away), partner shown 'Only host can save the game' while at a recorder, save sound on every client, native menu/fade interception, SDK reconstruction, readback, no repeated grants, reason-coded diagnostics without identities, inventory/phone carried across map changes with game-over revert, busy-partner saves, story weapons for every player, player models packed but not drawn (EF_NODRAW) in scene cameras, own player always sent, v0.1 carry read at the level change (frozen players included, dead keep their record), story weapons owed to a dead player, Simon actors drawn only in scene views, Sophie's stater flag left OFF by an older save set ON (absent and ON untouched; v0.12.6). NOT Cry of Fear gameplay verification.");
+ std::puts("PASS owned checkpoint runtime: card-path inventory restore with soft equipped/teleport always applied, automatic host/guest identities without console binding, v0.12.0 install IDs (unique ones key the player, a copied or bad one falls back to the roles; made once in storycoop_id.txt and set as the private userinfo _sc; a Steam-ID record of an older save moves to the ID), ambiguous-guest refusal, role-matched and exact-profile restores, save blocked while a role-matched guest awaits restore, Continue request file (exact map, menu boot, malformed, stale map), host-only recorder slot list (1/2/3, list again on reuse, timeout, walk away), partner shown 'Only host can save the game' while at a recorder, save sound on every client, native menu/fade interception, SDK reconstruction, readback, no repeated grants, reason-coded diagnostics without identities, inventory/phone carried across map changes with game-over revert, busy-partner saves, story weapons for every player, player models packed but not drawn (EF_NODRAW) in scene cameras, own player always sent, v0.1 carry read at the level change (frozen players included, dead keep their record), story weapons owed to a dead player, Simon actors drawn only in scene views, Sophie's stater flag left OFF by an older save set ON (absent and ON untouched; v0.12.6), no landing near the saved pose keeps the inventory, a key card the save does not hold gives its slot back to a saved weapon, a full six-slot bag leaves the weapon at his feet (v0.13). NOT Cry of Fear gameplay verification.");
 }

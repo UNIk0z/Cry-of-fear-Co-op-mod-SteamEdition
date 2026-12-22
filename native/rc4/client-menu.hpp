@@ -135,17 +135,25 @@ int patch_apply(const std::vector<ClientPatch>& patches,unsigned char* image,std
  }
  FlushInstructionCache(GetCurrentProcess(),image,imageSize);return 1;
 }
-// v0.12.8: the client's light for another player (10065260, story-runtime.hpp teammate_beam), two faults.
+// v0.12.8: the client's light for another player (10065260, story-runtime.hpp teammate_beam), three faults.
 //  - Light slot: the key is -(player index), and -1 and -2 are the viewer's own phone lights (100AEA10): the host's light
 //    put out his partner's own phone light. The loop's 6-byte nop becomes "sub dword ptr [ebp-0Ch],64h": keys -100 and
 //    down, which nothing else uses (-1, -2, -8, -50, -66, -300).
-//  - Aim: it reads the drawn model's angles (+B54), where the body's blend has set the pitch to 0 (StudioPlayerBlend), so
-//    the beam never went up or down. It now reads the angles the server sent (curstate.angles +2CC); their pitch is the
-//    view's divided by -3 (sv_user.c 1054), so the factor -1.0 becomes the client's own -3.0.
+//  - Aim: it reads the drawn model's angles (+B54), whose pitch StudioDrawPlayer (1008DAD0) sets to 0 for the draw, so the
+//    beam never went up or down. Their pitch is the view's divided by -3 (sv_user.c 1054), so the factor -1.0 becomes the
+//    client's own -3.0.
+//  - v0.13.1 (Katz 2026-12-22: "i can see the other players flashlight ... it is flickering"): v0.12.8 read the pitch from
+//    curstate.angles (+2CC), which holds three values in turn: the engine divides it by -3 once more on every packet (hw.dll
+//    01D29DA5, a third of the real pitch, the wrong way up), the draw sets it to 0 and puts the interpolated pitch back at its
+//    end, and a teammate outside the view stays at 0 (the draw returns early). The beam jumped between them at the packet
+//    rate whenever he did not look level. The draw's "prevstate.angles[0] = 0" (+178, read by nothing in the draw) now keeps
+//    his interpolated pitch in syncbase (+BA0, unused by the engine and the client for entities the server sends), before any
+//    early return, and the beam reads it there. Yaw and roll are the drawn, interpolated ones again (curstate's steps with
+//    each packet).
 std::vector<ClientPatch> teammate_light_patches(){
  return {{0x1006529A,{0x66,0x0f,0x1f,0x44,0x00,0x00},{0x83,0x6d,0xf4,0x64,0x90,0x90},false},
-  {0x1006557B,client_dword(0xB58),client_dword(0x2D0),false},{0x1006558B,client_dword(0xB5C),client_dword(0x2D4),false},
-  {0x10065598,client_dword(0xB54),client_dword(0x2CC),false},{0x100655A0,client_dword(0x1013E428),client_dword(0x1013EFA4),true}};
+  {0x1008DB86,{0xc7,0x80,0x78,0x01,0x00,0x00,0x00,0x00,0x00,0x00},{0xf3,0x0f,0x11,0x80,0xa0,0x0b,0x00,0x00,0x66,0x90},false},
+  {0x10065598,client_dword(0xB54),client_dword(0xBA0),false},{0x100655A0,client_dword(0x1013E428),client_dword(0x1013EFA4),true}};
 }
 bool teammateLights=false;
 bool clientMenuTried=false;unsigned char* clientImage=nullptr;std::size_t clientImageSize=0;

@@ -176,3 +176,30 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 119. DownPour on, s4_start: the trench where the chapter starts, under the grate: rain around you.
 120. s4_start_e0: skip the cash-desk scene after the slower dies (R), then climb the first ladder (press E once, then hold W). If it holds you again, send the host log: it has `LADDER trace` lines. Then try the same ladder without skipping the scene and say if it works.
 121. Every ladder (solo and with two players at once): press E, hold W to climb, S to go back down. Say if one still holds you.
+
+## v0.13: DownPour difficulty, fear, the Pursuer, closing the game
+
+122. Host with DownPour on and Easy picked. Host log `DOWNPOUR difficulty: Nightmare's monsters ... (the host chose 1)`. A zombie takes about six slashes of your health from full; you tire as on Nightmare. Saving at a tape recorder uses no tape.
+123. Next map with DownPour off: the log says `DOWNPOUR difficulty off`, monsters as on the difficulty you picked.
+124. Health shows 150 (175 alone) at a map start and after a respawn.
+125. Two players: one walks far away in the dark with his light off. His fog closes in and his picture goes greyer; the other's does not. Come back together: it fades. Say if it is too strong or too weak. Host log `DOWNPOUR player N is alone in the dark`.
+126. Stay apart a while: the frightened player may see a teammate standing ahead in the fog, facing away (host log `sees a teammate who is not there`). The other player must not see him. Solo: you see yourself.
+127. DownPour on (hunted off), play 10-15 minutes: a lightning flash shows Book Simon (log `PURSUER due`), he comes 20-40 s later. Change the map while he is alive: he follows (`he follows them to the next map`). Kill him: a syringe and an ammo box.
+128. Close the game with the window's X (and Alt+F4) while hosting with Steam friends on: no crash report. Send the log if one appears.
+129. After a long session, send the host log: its MAPTIME lines give each map's play time.
+130. The subway tunnels: two players crouch into the vent after the fan room and save at its recorder. Quit to the menu, load the save: both are back in the vent, crouched, with their inventory (host log: no `RESTORE` failure; a `RESTORE soft differences ... no-landing` line means no spot fitted and the player went beside a teammate). Stand up where there is room.
+131. Same place: one player drops back down to the fan room and dies there. He comes back beside the one in the vent (crouched), or after 6 s gets "You can respawn in ..." and respawns with his items.
+132. Turn "DownPour: the Pursuer" off in the Create Server window with DownPour on: Book Simon never comes (with hunted on, the old hunted mode instead).
+133. After the apartments with the rifle and the spade: fill the bag (six cards), save at a recorder, use or drop a key, pick up another card, then load the save (quit and Continue, or a game over). Every saved weapon comes back with its clip. Host log: `RESTORE soft differences ... extra-item-removed:` names the card that went; `no-room (at his feet)` means a weapon or key lies at the player's feet. Send the host log if a weapon is missing.
+134. Load a save made with v0.12.4 or older after several maps, then go back to an earlier map: its enemies stay dead and its doors as you left them. Host log: `MAPSTATE slotN loaded: ... map(s)`, then `MAPSTATE restored s4_...`; never `has no matching map-state file` for such a save.
+135. s4_city from the s4_city2 side on a run where the city was not visited before: crawl through the vent under the street. The wall at its end opens (`VENT s4_city`) and you come out in the small room.
+136. s4_city_e2 (back from the sewers with a fuse): the door to the bus map, near -315 -1048 240, opens. Host log: `BUSDOOR s4_city: the door to the bus map unlocked, and stays unlocked` once; leave and come back several times, it still opens. A new game in Chapter 3: the same door is locked on the first visit.
+
+v0.13.1 (2026-12-22):
+137. Two players, both lights on: your teammate looks slowly up and down, and walks past while doing so. His beam moves smoothly and does not flicker; it follows where he looks. Repeat with the phone, the Glock light and the Maglite.
+138. Kill the monster that leaves the class key on the harbour map (s4_hamn3), leave the key on the floor, go to another map and come back; then the same with a save and a load. The key lies where it fell. Host log: `MAPSTATE kept ... created-in-play=N` when leaving and `recreated=N` when back.
+139. Drop a weapon on the floor, change map and come back: it is there once, not twice.
+140. The backtracking for the two fuses (s4_city, s4_city2, s4_buscity, sewers): save and load once on every map, and go back once more after each load. No dead enemy returns, no opened door is shut. Host log: `STORYFLAG ...` lines name the story steps that are now only switched on. If something is reset, send the host log and the place (cl_showpos).
+141. Host with Steam friends on, play a minute with a friend, then close the game from the menu, and once with the window's X. No crash and no new `storycoop_logs/crash-*.dmp`. Host log: `RELAY the game's own Steam shutdown stops the relay first (...)` names client.dll and ServerBrowser.dll.
+142. The save where a story key was lost (nobody has it, its lock is shut): load it and wait 10 seconds. Host log: `KEYITEM ... was lost: back at its place on this map`, or `given back`. A key you have already used does not come back.
+143. `host-story-coop.ps1 -ContinueSlot 5` with a save in slot 5: it loads that save.

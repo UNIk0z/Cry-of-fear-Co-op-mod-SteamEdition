@@ -32,7 +32,12 @@ int main(int argc,char** argv){
  // v0.12.8, teammates' flashlights: the function they sit in (the loop's start after the nop, the beam's "mulss"), and the -3.0.
  {auto own=client;const auto at=[&](std::uint32_t va,std::vector<unsigned char> want){return std::equal(want.begin(),want.end(),own.begin()+(va-ClientPreferredBase));};
   if(!at(0x1006528F,{0x89,0x45,0xf4})||!at(0x100652A0,{0x50,0xff,0x15})||!at(0x1006562B-5,{0xff,0x75,0xf4})||!at(0x1006559C,{0xf3,0x0f,0x59,0x05})||!at(0x1013EFA4,{0x00,0x00,0x40,0xc0})){std::puts("FAIL teammate light addresses");return 1;}
-  apply("teammate_light_patches",teammate_light_patches(),own);}
+  // v0.13.1: StudioDrawPlayer loads his interpolated pitch into xmm0 (1008DB5C), keeps the entity in eax for the replaced store
+  // (1008DB83) and reloads it after it (1008DB90); nothing between them writes xmm0. The beam's three reads after the patch:
+  // pitch from syncbase, yaw and roll from the drawn angles.
+  if(!at(0x1008DB5C,{0xf3,0x0f,0x10,0x80,0x54,0x0b,0x00,0x00,0xc7,0x80,0x54,0x0b})||!at(0x1008DB6E,{0x8b,0x43,0x30,0xf3,0x0f,0x11,0x85})||!at(0x1008DB83,{0x8b,0x43,0x30})||!at(0x1008DB90,{0x8b,0x43,0x30})){std::puts("FAIL teammate light pitch store");return 1;}
+  apply("teammate_light_patches",teammate_light_patches(),own);
+  if(!at(0x1008DB86,{0xf3,0x0f,0x11,0x80,0xa0,0x0b,0x00,0x00,0x66,0x90,0x8b,0x43,0x30})||!at(0x10065594,{0xf3,0x0f,0x10,0x83,0xa0,0x0b,0x00,0x00})||!at(0x10065577,{0xf3,0x0f,0x10,0x83,0x58,0x0b,0x00,0x00})||!at(0x10065587,{0xf3,0x0f,0x10,0x83,0x5c,0x0b,0x00,0x00})){std::puts("FAIL teammate light after the patch");return 1;}}
  // In the order the game runs them: the co-op menu first, then each box and the hold on top of it.
  apply("client_patches",client_patches(),client);
  for(const auto& [name,list]:std::vector<std::pair<const char*,std::vector<ClientPatch>>>{{"join_box_patches",join_box_patches()},{"model_box_patches",model_box_patches()},{"menu_hold_patches",menu_hold_patches()}}){apply(name,list,client);apply(name,list,client,true);}

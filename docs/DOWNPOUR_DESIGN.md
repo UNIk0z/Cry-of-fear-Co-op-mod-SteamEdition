@@ -1,4 +1,4 @@
-# DownPour mode (design; phases 1-3 built, fixture only)
+# DownPour mode (design; phases 1-5 built, fixture only)
 
 **TL;DR:** one host option, `sc_downpour`, off by default. On: a storm over every map that has sky, black fog, lightning, a haunting, and darker, meaner enemies. The goal is a more intense playthrough, **not a harder one**. A hidden director keeps it fair.
 
@@ -81,11 +81,27 @@ Enemies and the balance, in the same file (`downpour_monsters`, `downpour_drop`)
 - **Host log:** `DOWNPOUR monsters: health x1.25, darker ...` once per map, `DOWNPOUR ammo_glock dropped by ...`, and `monsters= boxes= syringes=` in the minute line.
 - **Not done:** spotting players sooner and monsters seeing only as far as the fog (the AI's sight fields are not verified in this hl.dll), fuller pickups.
 
+## Phase 4, the DownPour difficulty (v0.13, built, fixture only)
+
+Katz 2026-12-21: DownPour applies its own difficulty whatever the host picks, Nightmare's monsters, Nightmare's stamina, saves as on the normal difficulties, then bonus health. `downpour_difficulty_world` (before each campaign map's worldspawn, adapter.cpp spawn): the difficulty cvar is 3 (Hard) and Hard's skill.cfg column holds Nightmare's values for 54 monster health and damage cvars (`DownpourHits`). Not 4, because Nightmare's tape cost and cassette pickups read difficulty 4 (CoF_TapeRecorder.cpp 172, CoF_KeyItem.cpp 164). Headshots, the players' hit groups, syringe, pills and flares stay Hard's. Nightmare stamina comes from the players' own flag (coop-runtime.hpp nightmare_frame). The host's difficulty and Hard's values go back at the first map without DownPour. Players: 150 health, 175 alone (`downpour_bonus_health`). DownPour's monster health buffs (x1.25, x1.1) are gone. MAPTIME host log lines give each map's play time, DownPour or not.
+
+## Phase 5, fear and the Pursuer (v0.13, built, fixture only)
+
+The storm hunts whoever strays. Each player's fear (0 to 1, `downpour_fear`) rises while no living teammate is within 800 units, with his light off, under 40% health, and by 0.1 per hit; half as fast in the rest. It falls with a teammate within 400 units, with his light on and someone near, and in the calm (scenes, notes, codes, boss fights). His own fog closes in (to 45%, never under 450 units) and his grey deepens (BlackWhite +90 at full fear). The haunting picks the most frightened player (fear 0.3 and up). From 0.7 he sees a teammate who is not there (`downpour_twin`: models/player.mdl, facing away, 350-550 units ahead in sight, 6 s or until 300 units, only his game gets it, one per 2 min per map; never with a monster near, in the calm or the rest).
+
+Solo: there is no teammate to stray from, so fear comes only from darkness, wounds and hits; the figure is his own double; the Pursuer goes after him.
+
+The Pursuer (every DownPour campaign map while host option sc_pursuer is on, the default; with it off sc_hunted is the old hunted mode; `pursuer_mode`, qol2-runtime.hpp hunt_frame): one clock of play time across maps, first visit after 10-15 min, then 15-25 min after he gives up, 30 min after a kill. The director must be building up (tension 0.4+) or at its peak; the next lightning shape is Book Simon, and he spawns 20-40 s later on a breadcrumb out of sight, nearest the most frightened (or loneliest) player. Health 120 x party scale, x1.25 per earlier kill up to x2. He follows the team through a level change. Killed: a syringe and an ammo box (`downpour_reward`). Never on boss maps, nightmare maps or the train ride. Without DownPour sc_hunted works as before. Average story length ~8.5 h (DekuDeals, GG.deals): about 20-30 visits in a full run; MAPTIME logs will tune the gaps.
+
+Proposed, not built: small local achievements (docs: the DownPour review doc of 2026-12-21).
+
 ## Phases
 
 1. Storm, fog, darkness, the director. **Built** (above).
 2. The haunting. **Built** (above).
 3. Enemies (buffs, darker skins) and the balance. **Built** (above).
+4. The DownPour difficulty. **Built** (v0.13).
+5. Fear, the teammate who is not there, the Pursuer. **Built** (v0.13).
 
 Each phase can be its own release.
 

@@ -21,9 +21,10 @@ test('the relay is credited and wired into the adapter',()=>{
 test('the relay thread never outlives the adapter DLL and never stalls the game',()=>{
  // The engine unloads the adapter when it quits: DllMain parks the thread first (native fixture: test-relay-worker.cpp).
  assert.ok(adapter.includes('if(reason==DLL_PROCESS_DETACH){rc4::relay_shutdown(reserved==nullptr);'));
- assert.ok(runtime.replaceAll('\r\n','\n').includes('void relay_shutdown(bool unloading){\n if(unloading&&connectHook.slot){*connectHook.slot=connectHook.original;connectHook={};}\n if(unloading)for(auto& q:quitHooks)if(q.slot){*q.slot=q.original;q={};}\n if(unloading&&relayRuntime.worker.running())relayRuntime.worker.park();\n}'));
+ assert.ok(runtime.replaceAll('\r\n','\n').includes('void relay_shutdown(bool unloading){\n if(unloading&&connectHook.slot){*connectHook.slot=connectHook.original;connectHook={};}\n if(unloading)for(auto& q:quitHooks)if(q.slot){*q.slot=q.original;q={};}\n if(unloading)relay_steam_shutdown_unhook();\n if(unloading&&relayRuntime.worker.running())relayRuntime.worker.park();\n}'));
  assert.ok(!runtime.includes('std::thread')&&!runtime.includes('unique_ptr'));   // no detached thread, no core destructor at process end
- assert.ok(runtime.includes('if(relayRuntime.steam.alive())'));                  // no Steam calls after the game shut Steam down
+ assert.ok(runtime.includes('if(relayRuntime.steam.alive())'));
+ assert.ok(runtime.includes('relay_steam_shutdown_hook();'));   // v0.13: parked before the game's own SteamAPI_Shutdown (closing the window)                  // no Steam calls after the game shut Steam down
  assert.ok(runtime.includes('std::unique_lock<std::mutex> guard(r.lock,std::try_to_lock);if(!guard.owns_lock())return;'));
  // Back at the menu after a relay join: out of the host's lobby.
  assert.ok(runtime.includes('if(relayRuntime.connectSent){relayRuntime.connectSent=false;relayRuntime.core->stop_join();}'));

@@ -171,7 +171,9 @@ int main(){
  // toggling it (a replay turned it off); any other env_global keeps its mode.
  {auto r=make(30,"env_global","globalr","",0xe8,0.f);store(pd(r),EnvGlobalState,intern("stater"));store(pd(r),EnvGlobalMode,3);
   auto d=make(31,"env_global","lofu1","",0xe8,0.f);store(pd(d),EnvGlobalState,intern("sc4.door.c_hamn.149.enabled"));store(pd(d),EnvGlobalMode,3);
-  roof_flag_activate();assert(load<int>(pd(r),EnvGlobalMode)==1&&load<int>(pd(d),EnvGlobalMode)==3&&logged("ROOF the roof scene sets Sophie's flag"));
+  story_flags_activate();assert(load<int>(pd(r),EnvGlobalMode)==1&&load<int>(pd(d),EnvGlobalMode)==3&&logged("STORYFLAG stater is set on"));
+  // v0.13.1: every story flag the maps only toggle; one that switches off (triggermode 0) keeps its mode.
+  for(const char* name:StoryToggles){store(pd(r),EnvGlobalState,intern(name));store(pd(r),EnvGlobalMode,3);store(pd(d),EnvGlobalState,intern(name));store(pd(d),EnvGlobalMode,0);story_flags_activate();assert(load<int>(pd(r),EnvGlobalMode)==1&&load<int>(pd(d),EnvGlobalMode)==0);}
   store(r,0,1);store(d,0,1);release(r);release(d);}
  // v0.12.7 (Katz 2026-12-20: the host locked in the ladder animation, K moved him and the view stayed): the engine frees an
  // entity without telling the adapter, so its record stays, and the heap gives the next climb camera the same memory on

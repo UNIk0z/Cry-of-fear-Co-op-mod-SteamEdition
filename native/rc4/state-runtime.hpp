@@ -15,7 +15,8 @@
 //  - entities other entities create while the map loads (sprites, bodyque):
 //    classname and creation order ("rt:");
 //  - monsters created during play (monstermaker, scripts): recreated by
-//    classname and restored, as the engine does for a saved level ("new:").
+//    classname and restored, as the engine does for a saved level ("new:");
+//    since v0.13.1 also key items, weapons and delayed fires (state_created).
 // Gone at the end of the visit = gone again: taken pickups, dead monsters
 // (DispatchSave skips them, as in single player), fired once-triggers and
 // killtargets are removed with the native killtarget flags. Kept as served,
@@ -44,11 +45,12 @@ unsigned char* state_buffer(){
  return buffer;
 }
 struct StateEntity {int id=0;std::string key,type;int location=0,size=0;};
-struct MapState {std::string map;std::vector<unsigned char> data;std::vector<std::string> tokens;std::vector<StateEntity> entities;std::vector<std::string> removed;std::uint32_t layout=0;std::map<std::string,unsigned> pickups;};
+struct MapState {std::string map;std::vector<unsigned char> data;std::vector<std::string> tokens;std::vector<StateEntity> entities;std::vector<std::string> removed;std::uint32_t layout=0;std::map<std::string,unsigned> pickups;bool made=false;};   // made: v0.13.1 or newer, keys lying on the floor are in it
 std::map<std::string,MapState> mapStates;
 struct RuntimeRecord {Edict* e=nullptr;int serial=-1;std::string key;};
 std::vector<RuntimeRecord> loadRuntime;
 std::map<std::string,int> stateOrdinals;
+std::map<Edict*,std::pair<int,std::string>> deathTargets;   // a monster's TriggerCondition and TriggerTarget, as the map has them
 std::map<Edict*,std::string> moveWithOf;std::set<std::string> moveWithNames,keepKeys;   // a child's "movewith" parent name; every parent name
 bool stateLoaded=false;   // the loaded save had a matching map-state file
 std::uint32_t stateLayout=0;   // CRC of this map's load-time entity names (see state_activate)
@@ -70,9 +72,11 @@ bool state_off(){
 }
 bool state_scope(){return scoped()&&checkpoint_map(map_name());}
 void state_reset(){mapStates.clear();stateLoaded=false;}
-void state_map_begin(){stateOrdinals.clear();moveWithOf.clear();moveWithNames.clear();keepKeys.clear();loadRuntime.clear();}
+void state_map_begin(){stateOrdinals.clear();deathTargets.clear();moveWithOf.clear();moveWithNames.clear();keepKeys.clear();loadRuntime.clear();}
 void state_keyvalue(Edict* e,const KeyValue* kv){
- if(!kv||!kv->key||!kv->value||!*kv->value||std::strcmp(kv->key,"movewith"))return;
+ if(!kv||!kv->key||!kv->value||!*kv->value)return;
+ if(kv->classname&&!std::strncmp(kv->classname,"monster_",8)){if(!std::strcmp(kv->key,"TriggerCondition"))deathTargets[e].first=std::atoi(kv->value);else if(!std::strcmp(kv->key,"TriggerTarget"))deathTargets[e].second=kv->value;}
+ if(std::strcmp(kv->key,"movewith"))return;
  moveWithOf[e]=kv->value;moveWithNames.insert(kv->value);
 }
 // Before the native Spawn: entvars hold exactly the BSP keyvalues.
@@ -123,6 +127,8 @@ bool state_reaches(const std::string& from,const std::string& name,int depth,std
 void state_spent(Edict* e,std::set<std::string>& spent){
  auto v=vars(e);if(!v)return;const char* t=string_at(load<int>(v,0x1cc));if(t&&*t)spent.insert(t);
  if(!std::strcmp(classname(e),"multi_manager"))for(const auto& m:manager_targets(e,0))spent.insert(m);
+ // v0.13.1: s4_sewer3's key button rides a train that Mace's death sends (TriggerCondition 4: death), in a save from before v0.10.6.
+ const auto d=deathTargets.find(e);if(d!=deathTargets.end()&&d->second.first==4&&!d->second.second.empty())spent.insert(d->second.second);
 }
 int state_repair_trains(const MapState& s,const std::set<std::string>& spent){
  if(spent.empty())return 0;
@@ -157,11 +163,103 @@ bool state_doomed(Edict* e){auto p=vars(e);return !p||(load<unsigned>(p,0x1a8)&F
 void state_kill(Edict* e){entity_retire(e);}
 std::string state_label(const std::string& key){const auto a=key.find('|'),b=a==std::string::npos?a:key.find('|',a+1);if(b==std::string::npos)return key.substr(0,40);const std::string name=key.substr(a+1,b-a-1);return name.empty()?key.substr(0,a):name;}
 bool hunt_entity(Edict* e);void scale_restored(Edict* e);   // qol2-runtime.hpp (v0.10 review): hunted Simon, monster scaling
+// v0.13.1 (Katz 2026-12-22: "make sure that backtracking to previous maps doesnt reset any flags and upon loading the
+// save file either"): single player keeps every entity made during play; v0.3-v0.13 kept only monsters here, so these
+// were gone on a return or after a load, for good:
+//  - key items lying on the floor: what a killed monster leaves (monstermaker "keyscript": the class key of s4_hamn3,
+//    the entrance key of s4_park3, a fuse of s4_down), a card given to a full bag (cof_giveitems, decomp effects.cpp
+//    6570) and what a player dropped (player.cpp 12230; his edict stays its owner, so the owner is not looked at);
+//  - weapons dropped by a player or left by a monster. One in a bag is not drawn and not solid; a pickup's copy for one
+//    player is made again from the pickup masks; a thrown flare still burning (renderfx 165) goes out;
+//  - "DelayedUse", what a trigger with a delay leaves behind (subs.cpp SUB_UseTargets): the trigger was gone with the
+//    visit and its target never fired. One that leads to a level change is left out, or the return would leave at once;
+//    so is one a trigger_auto still on the map sent, which sends it again after the restore (a toggle would fire twice).
+bool state_created(Edict* e,const std::string& type){
+ auto p=vars(e);if(!p)return false;
+ if(type.rfind("monster_",0)==0)return !state_client(load<Edict*>(p,0x19c))&&!state_client(load<Edict*>(p,0x198))&&!hunt_entity(e);
+ if(type=="DelayedUse"){
+  const char* target=string_at(load<int>(p,0x1cc));std::set<std::string> seen;if(load<float>(p,0x104)<=0||(target&&*target&&exit_reaches(target,0,seen)))return false;
+  Edict* a=nullptr;for(int n=0;target&&*target&&n<1024;++n){a=find_next(a,"classname","trigger_auto");if(!a)break;const char* t=live(a)&&!state_doomed(a)?string_at(load<int>(vars(a),0x1cc)):nullptr;if(t&&!std::strcmp(t,target))return false;}
+  return true;
+ }
+ if(type!="item_key"&&type.rfind("weapon_",0)!=0)return false;
+ if((load<unsigned>(p,0x118)&0x80u)||load<int>(p,0x10c)==0||(type=="weapon_flare"&&load<int>(p,0x160)==165))return false;
+ for(const auto& [i,c]:pickupCopies)for(int k=0;k<PickupSlots;++k)if(c.e[k]==e&&c.serial[k]==serial(e))return false;
+ return true;
+}
+// v0.13.1: a delayed fire and a running multi_manager name the player who set them off (m_hActivator: DelayedUse +0xE4,
+// hl.dll 10102930; multi_manager +0x184). Players are not in the saved table, so it comes back empty, and a cof_giveitems
+// they reach reads it unchecked (decomp effects.cpp 6547; s4_sewer3's button). The first living player stands in for it,
+// and the fire waits while nobody is in the map yet.
+std::map<Edict*,int> stateOrphans;
+int state_activator_at(Edict* e){const char* c=classname(e);return !std::strcmp(c,"DelayedUse")?0xe4:!std::strcmp(c,"multi_manager")?0x184:0;}
+bool state_activator_hold(Edict* e){   // true: not now
+ if(stateOrphans.empty())return false;auto it=stateOrphans.find(e);if(it==stateOrphans.end())return false;
+ const int at=serial(e)==it->second?state_activator_at(e):0;void* p=at&&engine[64]?eng<void*(__cdecl*)(Edict*)>(64)(e):nullptr;
+ if(!p||load<void*>(p,4)!=vars(e)||load<Edict*>(p,at)){stateOrphans.erase(it);return false;}
+ for(auto player:connected_players())if(view_alive(player)){store(p,at,player);store<int>(p,at+4,serial(player));stateOrphans.erase(it);return false;}
+ store<float>(vars(e),0x104,load<float>(globals,0)+0.25f);return true;
+}
+// --- Story keys the team has lost (v0.13.1) -------------------------------------------------
+// Katz 2026-12-22 ("first try to fix all the open things"): saves from before v0.13.1 lost every key that lay on the floor
+// when the map was left or saved, and a map whose state was lost asks again for a key the team has used. Once per map,
+// when everyone is settled, a story key nobody holds and that lies nowhere comes back:
+//  1. a key of this map that was taken, while every lock for it here is still shut: at its own place;
+//  2. a key from another map (KeyTrips, coop-runtime.hpp: the only locks for it are on this one) that was taken there, with every lock for
+//     it here still shut: given to the players;
+//  3. a key a monstermaker leaves (s4_hamn3 class key, s4_park3 entrance key, s4_down fuse), only from an older save, which
+//     does not say what became of it: at the maker's place. If it was used already, a spare lies there.
+// A lock that was opened or removed means the key was used: nothing comes back (cases 1 and 2).
+struct LostKeys {bool pending=false,old=false;float since=-1,next=0;};LostKeys lostKeys;
+std::string key_card(Edict* e){auto p=vars(e);const char* c=p?string_at(load<int>(p,0x1d8)):nullptr;return c?c:"";}
+bool key_dropped(Edict* e){auto p=vars(e);return p&&load<float>(p,0x1c0)==666.f;}   // CBasePlayer::DropKeyItem: armorvalue 666
+bool key_held(const std::string& card){for(auto e:connected_players())if(card_count(team_cards_of(e),card)>0)return true;return false;}
+bool key_on_floor(const std::string& card){
+ Edict* e=nullptr;for(int n=0;n<512;++n){e=find_next(e,"classname","item_key");if(!e)break;if(!pickup_gone(e,serial(e))&&!_stricmp(key_card(e).c_str(),card.c_str()))return true;}
+ const std::string here=state_source(map_name());
+ for(const auto& [source,s]:mapStates)if(source!=here)for(const auto& x:s.entities)if(x.key.rfind("new:item_key|",0)==0&&x.key.size()>15&&!_stricmp(x.key.c_str()+15,card.c_str()))return true;
+ return false;
+}
+// 0: no lock for this card on the map; 1: all of them still shut; -1: one was opened or is gone.
+int key_locks(const std::string& card){
+ const std::string& name=card_lock_name(card);int found=0;if(name.empty())return 0;
+ for(const auto& [ent,r]:lockRecords)if(!_stricmp(r.key.c_str(),name.c_str())){++found;if(!lock_shut(ent,r))return -1;}
+ return found?1:0;
+}
+void key_back(const std::string& card,const SpawnRecord& r){
+ Edict* e=pickup_spawn(r);char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s was lost: %s\n",card.c_str(),e?"back at its place on this map":"could not be put back");log(line);
+}
+void lost_keys_frame(){
+ if(!lostKeys.pending||!scoped()||!globals||!engine[23]||!engine[64]||!original[1]||!original[6])return;
+ const float now=load<float>(globals,0);if(now<lostKeys.next&&now>=lostKeys.next-2.f)return;lostKeys.next=now+1.f;
+ const auto players=connected_players();
+ if(players.empty()||loadWait.armed||!std::all_of(players.begin(),players.end(),[](Edict* e){return team_settled(e);})){lostKeys.since=-1;return;}
+ if(lostKeys.since<0||now<lostKeys.since){lostKeys.since=now;return;}
+ if(now-lostKeys.since<5.f)return;lostKeys.pending=false;
+ const auto lost=[](const std::string& card){return team_card(card)&&!key_held(card)&&!key_on_floor(card);};
+ for(std::size_t i=1;i<spawnRecords.size();++i){
+  const SpawnRecord r=spawnRecords[i];if(r.type!="item_key"||r.dm||r.keys.empty()||!pickup_gone(r.e,r.serial))continue;
+  std::string card;for(const auto& [k,v]:r.keys)if(!_stricmp(k.c_str(),"message"))card=v;
+  if(lost(card)&&key_locks(card)==1)key_back(card,r);}
+ const std::string here=state_source(map_name());
+ for(const auto& t:KeyTrips){
+  if(here!=t.map)continue;const auto from=mapStates.find(t.from);if(from==mapStates.end())continue;const std::string at=std::string("|")+t.origin+"#";
+  if(std::none_of(from->second.removed.begin(),from->second.removed.end(),[&](const std::string& k){return k.rfind("item_key|",0)==0&&k.find(at)!=std::string::npos;}))continue;
+  if(!lost(t.card)||key_locks(t.card)!=1)continue;
+  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s from %s was lost and its lock here is shut: given back\n",t.card,t.from);log(line);
+  for(auto e:players)team_give(e,t.card,1);}
+ if(!lostKeys.old)return;
+ Edict* maker=nullptr;for(int n=0;n<512;++n){   // CMonsterMaker (pinned hl.dll): m_cNumMonsters +0x36C, keyscript +0x380
+  maker=find_next(maker,"classname","monstermaker");if(!maker)break;void* p=eng<void*(__cdecl*)(Edict*)>(64)(maker);auto v=vars(maker);if(!p||!v||load<void*>(p,4)!=v||load<int>(p,0x36c)!=0)continue;
+  const char* script=string_at(load<int>(p,0x380));const std::string card=script?script:"";if(card.empty()||!lost(card)||key_locks(card)<0)continue;
+  char origin[80]{},angles[80]{};std::snprintf(origin,sizeof(origin),"%.1f %.1f %.1f",load<float>(v,8),load<float>(v,12),load<float>(v,16));std::snprintf(angles,sizeof(angles),"%.1f %.1f %.1f",load<float>(v,0x50),load<float>(v,0x54),load<float>(v,0x58));
+  SpawnRecord r;r.type="item_key";r.keys={{"message",card},{"origin",origin},{"angles",angles},{"spawnflags","4"}};key_back(card,r);}
+}
 bool state_capture(MapState& out,std::string& why){
  if(!original[7]||!globals||!engine[72]||!engine[67]){why="save callback unavailable";return false;}
  const int clients=load<int>(globals,0x90),maxEntities=load<int>(globals,0x94);
  struct Candidate {Edict* e;std::string key,type;bool fixed;};std::vector<Candidate> list;std::set<Edict*> known;
- out={};out.map=map_name();out.layout=stateLayout;pickup_masks(out.pickups);
+ out={};out.map=map_name();out.layout=stateLayout;out.made=!(lostKeys.pending&&lostKeys.old);pickup_masks(out.pickups);
  for(std::size_t i=1;i<spawnRecords.size();++i){
   const auto& r=spawnRecords[i];if(!r.e||r.key.empty()||keepKeys.count(r.key))continue;
   const bool present=serial(r.e)==r.serial&&r.type==classname(r.e);if(present)known.insert(r.e);
@@ -176,9 +274,8 @@ bool state_capture(MapState& out,std::string& why){
  int created=0;
  for(int i=clients+1;i<maxEntities;++i){
   auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!e||!live(e)||known.count(e)||state_doomed(e))continue;
-  const std::string type=classname(e);auto p=vars(e);
-  if(type.rfind("monster_",0)!=0||state_client(load<Edict*>(p,0x19c))||state_client(load<Edict*>(p,0x198))||hunt_entity(e))continue;
-  list.push_back({e,"new:"+type,type,false});++created;
+  const std::string type=classname(e);if(!state_created(e,type))continue;
+  list.push_back({e,type=="item_key"?"new:item_key|"+std::string(key_dropped(e)?"d":"m")+"|"+key_card(e).substr(0,200):"new:"+type,type,false});++created;
  }
  unsigned char* buffer=state_buffer();if(!buffer){why="no memory for the map state";return false;}std::vector<char*> tokens(StateTokens,nullptr);std::vector<SaveTable> table(list.size());
  for(std::size_t i=0;i<list.size();++i){table[i].id=static_cast<int>(i);table[i].pent=list[i].e;table[i].classname=eng<int(__cdecl*)(const char*)>(67)(list[i].type.c_str());}
@@ -198,7 +295,7 @@ bool state_capture(MapState& out,std::string& why){
 }
 void state_log_kept(const char* what,const MapState& s){
  int created=0;for(const auto& x:s.entities)if(x.key.rfind("new:",0)==0)++created;
- char line[260]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MAPSTATE %s %s (%s): saved=%u removed=%u runtime-monsters=%d bytes=%u\n",what,state_source(s.map).c_str(),s.map.c_str(),static_cast<unsigned>(s.entities.size()),static_cast<unsigned>(s.removed.size()),created,static_cast<unsigned>(s.data.size()));log(line);
+ char line[260]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MAPSTATE %s %s (%s): saved=%u removed=%u created-in-play=%d bytes=%u\n",what,state_source(s.map).c_str(),s.map.c_str(),static_cast<unsigned>(s.entities.size()),static_cast<unsigned>(s.removed.size()),created,static_cast<unsigned>(s.data.size()));log(line);
  std::string names;for(const auto& k:s.removed){if(names.size()>600)break;names+=(names.empty()?"":", ")+state_label(k);}
  if(!names.empty()){std::string text="[STORYCOOP_RC4] MAPSTATE gone on "+state_source(s.map)+": "+names+"\n";log(text.c_str());}
 }
@@ -210,7 +307,7 @@ void state_deactivate(){
  if(checkpointRestoreFailed){log("[STORYCOOP_RC4] MAPSTATE not kept: failed restore in this session\n");return;}
  MapState s;std::string why;bool captured=false;
  try{captured=state_capture(s,why);}catch(const std::bad_alloc&){why="out of memory";}   // v0.12.3: never an uncaught throw into the engine
- if(!captured){std::string text="[STORYCOOP_RC4] MAPSTATE NOT kept for "+std::string(map_name())+": "+why+"; the next visit loads the map fresh\n";log(text.c_str());mapStates.erase(state_source(map_name()));return;}
+ if(!captured){std::string text="[STORYCOOP_RC4] MAPSTATE NOT kept for "+std::string(map_name())+": "+why+(mapStates.count(state_source(map_name()))?"; the state of the visit before stays\n":"; the next visit loads the map fresh\n");log(text.c_str());return;}   // v0.13.1: it was erased, and the map started again
  state_log_kept("kept",s);mapStates[state_source(s.map)]=std::move(s);
 }
 // ServerActivate, before the native one: every entity has spawned and
@@ -237,7 +334,7 @@ bool state_light_style(Edict* e){
 void state_activate();
 int state_activate_edicts(int count){stateEdictTop=0;state_activate();return count>stateEdictTop?count:stateEdictTop;}
 void state_activate(){
- loadRuntime.clear();keepKeys.clear();stateChangeTo.clear();
+ loadRuntime.clear();keepKeys.clear();stateChangeTo.clear();stateOrphans.clear();lostKeys={};
  if(!state_scope()||!globals||!engine[72])return;
  const auto exits=state_exit_names();std::set<std::string> keptGroups;
  for(std::size_t i=1;i<spawnRecords.size();++i){const auto& r=spawnRecords[i];if(r.e&&!r.key.empty()&&serial(r.e)==r.serial&&state_keep(r.e,r.type,exits)){keepKeys.insert(r.key);const auto g=state_group(r.e);if(!g.empty())keptGroups.insert(g);}}
@@ -253,7 +350,7 @@ void state_activate(){
  }
  {std::string all;for(const auto& r:loadRuntime)all+=r.key+'\n';stateLayout=state_crc(reinterpret_cast<const unsigned char*>(all.data()),all.size());}
  if(state_off()){log("[STORYCOOP_RC4] MAPSTATE off (storycoop_mapstate.off): map loaded fresh\n");return;}
- const auto found=mapStates.find(state_source(map_name()));
+ const auto found=mapStates.find(state_source(map_name()));lostKeys.pending=true;lostKeys.old=found!=mapStates.end()&&!found->second.made;
  if(found==mapStates.end()){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MAPSTATE first visit of %s in this timeline: map as served\n",state_source(map_name()).c_str());log(line);return;}
  const MapState& s=found->second;if(!original[8]||!engine[23]||!engine[67]){log("[STORYCOOP_RC4] MAPSTATE restore callback unavailable; map as served\n");return;}
  std::unordered_map<std::string,Edict*> fresh;
@@ -299,7 +396,8 @@ void state_activate(){
   const int result=native<int(__cdecl*)(Edict*,SaveData*,int)>(8)(e,&data,0);
   if(result<0||!live(e)){if(live(e))state_kill(e);++deleted;continue;}
   if(auto p=vars(e)){const std::array<float,3> at{load<float>(p,8),load<float>(p,12),load<float>(p,16)};eng<void(__cdecl*)(Edict*,const float*)>(28)(e,at.data());}
-  scale_restored(e);++restored;
+  scale_restored(e);++restored;if(s.entities[j].key.rfind("new:item_key|d|",0)==0)++teamCards.floor[s.entities[j].key.substr(15)];   // picked up again it is the same key, not one more for everybody (team_cards_frame)
+  if(state_activator_at(e)&&load<float>(vars(e),0x104)>0)stateOrphans[e]=serial(e);
   if(state_light_style(e))++lights;
  }
  const int repaired=state_repair_trains(s,spent);
@@ -322,7 +420,7 @@ struct StateReader {
  std::string str(std::size_t max=255){const auto n=u32();if(!ok||n>max||n>b.size()-at){ok=false;at=b.size();return {};}std::string s(reinterpret_cast<const char*>(b.data()+at),n);at+=n;return s;}
 };
 std::vector<unsigned char> state_encode(const std::map<std::string,MapState>& states,std::uint32_t checkpoint){
- StateWriter w;const char magic[8]={'C','O','F','M','A','P','0','1'};w.b.insert(w.b.end(),magic,magic+8);w.u32(3);w.u32(checkpoint);w.u32(0);w.u32(0);
+ StateWriter w;const char magic[8]={'C','O','F','M','A','P','0','1'};w.b.insert(w.b.end(),magic,magic+8);w.u32(4);w.u32(checkpoint);w.u32(0);w.u32(0);
  w.u32(static_cast<std::uint32_t>(states.size()));
  for(const auto& [source,s]:states){
   w.str(source);w.str(s.map);w.u32(static_cast<std::uint32_t>(s.data.size()));w.b.insert(w.b.end(),s.data.begin(),s.data.end());
@@ -331,13 +429,14 @@ std::vector<unsigned char> state_encode(const std::map<std::string,MapState>& st
   w.u32(static_cast<std::uint32_t>(s.entities.size()));for(const auto& x:s.entities){w.u32(static_cast<std::uint32_t>(x.id));w.str(x.key);w.str(x.type);w.u32(static_cast<std::uint32_t>(x.location));w.u32(static_cast<std::uint32_t>(x.size));}
   w.u32(static_cast<std::uint32_t>(s.removed.size()));for(const auto& k:s.removed)w.str(k);w.u32(s.layout);
   w.u32(static_cast<std::uint32_t>(s.pickups.size()));for(const auto& [k,mask]:s.pickups){w.str(k);w.u32(mask);}
+  w.u32(s.made?1u:0u);
  }
  if(w.b.size()>StateFileLimit)return {};
  const auto size=static_cast<std::uint32_t>(w.b.size()),sum=state_crc(w.b.data()+24,w.b.size()-24);std::memcpy(w.b.data()+16,&size,4);std::memcpy(w.b.data()+20,&sum,4);return w.b;
 }
 bool state_decode(const std::vector<unsigned char>& b,std::uint32_t checkpoint,std::map<std::string,MapState>& out){
  if(b.size()<28||b.size()>StateFileLimit||std::memcmp(b.data(),"COFMAP01",8))return false;
- StateReader r{b,8};const auto version=r.u32();if(version<1||version>3||r.u32()!=checkpoint||r.u32()!=b.size()||r.u32()!=state_crc(b.data()+24,b.size()-24))return false;
+ StateReader r{b,8};const auto version=r.u32();if(version<1||version>4||r.u32()!=checkpoint||r.u32()!=b.size()||r.u32()!=state_crc(b.data()+24,b.size()-24))return false;
  std::map<std::string,MapState> states;const auto count=r.u32();if(count>512)return false;
  for(std::uint32_t m=0;m<count&&r.ok;++m){
   MapState s;const auto source=r.str(64);s.map=r.str(64);const auto n=r.u32();if(!r.ok||n>StateBuffer||n>b.size()-r.at)return false;s.data.assign(b.begin()+r.at,b.begin()+r.at+n);r.at+=n;
@@ -349,6 +448,7 @@ bool state_decode(const std::vector<unsigned char>& b,std::uint32_t checkpoint,s
    if(!x.type.empty())s.entities.push_back(std::move(x));}   // classless (written by the first v0.3 builds): kept as served
   const auto removed=r.u32();if(removed>8192)return false;for(std::uint32_t i=0;i<removed&&r.ok;++i)s.removed.push_back(r.str());if(version>=2)s.layout=r.u32();
   if(version>=3){const auto kept=r.u32();if(kept>8192)return false;for(std::uint32_t i=0;i<kept&&r.ok;++i){auto k=r.str();s.pickups[k]=r.u32();}}
+  if(version>=4)s.made=r.u32()==1;
   if(!r.ok||source.empty()||state_source(s.map)!=source||!states.emplace(source,std::move(s)).second)return false;
  }
  if(!r.ok||r.at!=b.size())return false;out=std::move(states);return true;
@@ -386,9 +486,13 @@ bool state_save_slot_inner(const std::filesystem::path& dir,int slot,const Check
  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MAPSTATE slot%d written: %u map(s), %u bytes\n",slot,static_cast<unsigned>(states.size()),static_cast<unsigned>(bytes.size()));log(line);return true;
 }
 // Loading a save replaces the kept timeline: its own file, or nothing.
+// v0.13 (Katz 2026-12-21: after a load "all the flags were not saved", enemies back on s4_city_e0): the map-state file
+// names its save by the CRC the save file has. This compared it with the CRC of the save written again, always in the
+// newest schema, so a save from an older schema (v0.12.4 and before, since v0.12.5 brought schema 9) never matched its
+// own file and every map of its timeline came back as on a first visit. The CRC read from the file is used now.
 void state_load_slot(int slot,const Checkpoint& value){
  mapStates.clear();stateLoaded=false;if(state_off())return;
- auto dir=checkpoint_directory();const auto crc=state_checkpoint_crc(value);std::map<std::string,MapState> states;std::vector<unsigned char> bytes;const char* used=nullptr;
+ auto dir=checkpoint_directory();const auto crc=value.fileCrc?value.fileCrc:state_checkpoint_crc(value);std::map<std::string,MapState> states;std::vector<unsigned char> bytes;const char* used=nullptr;
  if(!dir.empty()){if(state_file(state_path(dir,slot),bytes)&&state_decode(bytes,crc,states))used="";else if(state_file(std::filesystem::path(state_path(dir,slot).wstring()+L".bak"),bytes)&&state_decode(bytes,crc,states))used=" (backup)";}
  char line[200]{};
  if(used){mapStates=std::move(states);stateLoaded=true;std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MAPSTATE slot%d loaded%s: %u map(s) in this save's timeline\n",slot,used,static_cast<unsigned>(mapStates.size()));}

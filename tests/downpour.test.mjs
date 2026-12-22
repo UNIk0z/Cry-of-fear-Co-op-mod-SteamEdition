@@ -21,7 +21,7 @@ test('sc_downpour: a host option, off by default, in the Create Server window, t
  assert.match(read('scripts/menu/storycoop_server.cfg'),/\n\/\/ sc_downpour 0\r?\n/);
  const qol2=read('native/rc4/qol2-runtime.hpp');
  assert.ok(qol2.includes('cvar_t downpourCvar{const_cast<char*>("sc_downpour"),const_cast<char*>("0"),0,0.f,nullptr};')&&qol2.includes('&loseitemsCvar,&downpourCvar,'));
- assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp' -and $setupText -match 'sc_friends' -and $setupText -match 'Steam friends can join' -and $setupText -match 'Players collide';"));   // a kept window file without them is replaced once
+ assert.ok(read('scripts/install-story-package.ps1').includes("-and $setupText -match 'sc_downpour' -and $setupText -match 'sc_noteleports' -and $setupText -match 'sc_limp' -and $setupText -match 'sc_friends' -and $setupText -match 'Steam friends can join' -and $setupText -match 'Players collide' -and $setupText -match 'sc_pursuer';"));   // a kept window file without them is replaced once
  assert.ok(read('linux/coop-linux.py').includes("and 'sc_downpour' in text and 'sc_noteleports' in text and 'sc_limp' in text and 'sc_friends' in text and 'Steam friends can join' in text"));
 });
 
@@ -70,11 +70,11 @@ test('phase 3, enemies and the balance: the game\'s own darkening, the shared ke
  const qol2=read('native/rc4/qol2-runtime.hpp');
  assert.ok(qol2.includes('void scale_restored(Edict* e){if(live(e))scaledMonsters[e]=serial(e);downpour_restored(e);}'));
  assert.ok(qol2.includes('  if(scale_kept(e))continue;'));   // sc_scale and DownPour leave the same monsters alone
- assert.ok(runtime.includes('int darkFx=31;float health=1.25f,healthSolo=1.1f,healthCap=2.3f,speed=1.1f'));
+ assert.ok(runtime.includes('int darkFx=31;float health=1.f,healthSolo=1.f,healthCap=2.3f,speed=1.1f'));   // v0.13: the DownPour difficulty carries the health
  assert.ok(runtime.includes('if(load<int>(v,0x160)==0)store(v,0x160,t.darkFx);'));   // only a monster with no render effect of its own
  assert.ok(runtime.includes('cls="weapon_syringe"')&&runtime.includes('for(const auto& b:AmmoBoxes)'));
  assert.ok(runtime.includes('downpour_haunt(now,calm);downpour_monsters(now,calm);'));
- assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','')));   // v0.12.0: model copies only in the DownPour models table
+ assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','').replaceAll('"models/player.mdl"','').replaceAll('"models/booksimon.mdl"','')));   // v0.12.0: model copies only in the DownPour models table (v0.13: the twin and the Pursuer's warning show the game's own, precached)
 });
 
 test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
@@ -83,7 +83,7 @@ test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the 
  assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
  const pack=read('scripts/package-state-rc4.mjs');
  assert.ok(pack.includes("v0110=args[6]==='v0110'||v0111,v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.8 developed by'));   // v0.11.2 since 2026-12-04
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.13.1 developed by'));   // v0.11.2 since 2026-12-04
 });
 
 test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{

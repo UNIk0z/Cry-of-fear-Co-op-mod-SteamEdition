@@ -231,8 +231,12 @@ struct DownpourTuning {
  float shapeTension=0.5f,shapeGap=60.f,shapeNear=450.f,shapeFar=650.f,shapeDrop=400.f;
  float shakeAmplitude=2.f,shakeFrequency=10.f,shakeDuration=0.8f;
  // Phase 3: monsters looked at five times a second.
- int darkFx=31;float health=1.25f,healthSolo=1.1f,healthCap=2.3f,speed=1.1f,monsterLook=0.2f;
+ // v0.13: health 1 (the DownPour difficulty carries it; x1.25 and x1.1 alone before); bonusHealth: the players' (phase 4).
+ int darkFx=31;float health=1.f,healthSolo=1.f,healthCap=2.3f,speed=1.1f,monsterLook=0.2f,bonusHealth=150.f,bonusHealthSolo=175.f;
  int dropChance=4,dropChanceEased=2,syringeChance=3,dropsPerMap=12,syringesPerMap=3;float dropReach=1500.f,syringeHealth=50.f;
+ // Phase 5 (v0.13): each player's fear, 0 to 1 (downpour_fear); the teammate who is not there from fear 0.7.
+ float fearAlone=800.f,fearNear=400.f,fearRiseAlone=1.f/50.f,fearRiseDark=1.f/100.f,fearRiseHurt=1.f/100.f,fearHit=0.1f,fearFall=1.f/20.f,fearFallLight=1.f/50.f,fearHurt=0.4f,fearFog=0.55f,fearFogMin=450.f,fearHaunt=0.3f;int fearGrey=90,fearGreyStep=15;
+ float twinFear=0.7f,twinGap=120.f,twinNear=350.f,twinFar=550.f,twinShow=6.f,twinClose=300.f;
 };
 const DownpourTuning downpourTuning{};
 const char* const DownpourThunder[4]={"ambience/thunder1.wav","ambience/thunder2.wav","ambience/thunder3.wav","ambience/thunder4.wav"};
@@ -250,7 +254,7 @@ const char* const DownpourHaunts[4]={"","footsteps","an enemy voice","a phone"};
 constexpr std::pair<float,bool> DownpourCuts[4]={{0.f,true},{0.12f,false},{0.2f,true},{0.45f,false}};   // the Maglite at a close strike: off, on, off, on
 struct DownpourPlayer {
  int serial=-1,drips=-1,fogFar=-1,bed=0;bool outdoors=false,hud=false,cut=false,grey=false,scanned=false,scannedOutdoors=false,outside=false;float nextLook=0,skyBottom=0;
- std::array<float,3> scanAt{},outsideAt{};float outsideSky=0,rainHeight=0,rainReach=0,sentHeight=0,sentReach=-1,nextRain=0,bedVolume=0;bool hurt=false;   // rainReach 0: no drops here
+ std::array<float,3> scanAt{},outsideAt{};float outsideSky=0,rainHeight=0,rainReach=0,sentHeight=0,sentReach=-1,nextRain=0,bedVolume=0;bool hurt=false,bonusLogged=false,fearLogged=false;float fear=0,lastHealth=-1;int greySent=-1;   // rainReach 0; fear: phase 5: no drops here
 };
 struct DownpourFlash {float at=0;bool on=false;};
 struct DownpourHaunt {int kind=0,step=0,serial=-1,voice=0,pitch=100;Edict* target=nullptr;float next=-1,dirX=0,dirY=0,distance=0;std::array<float,3> spot{};};   // kind 1 footsteps, 2 an enemy voice, 3 a phone
@@ -265,6 +269,8 @@ struct Downpour {
  std::unordered_map<Edict*,DownpourMonster> monsters;float nextMonsters=0;int buffed=0,drops=0,syringes=0;
 };
 Downpour downpour;
+bool downpourPursuerWarn=false,downpourShapePursuer=false;   // v0.13: the Pursuer's warning (downpour_shape)
+struct DownpourTwin {Edict* e=nullptr;int serial=-1;Edict* viewer=nullptr;float until=-1,next=0;bool made=false;};DownpourTwin downpourTwin;   // v0.13: the teammate who is not there (downpour_twin)
 bool downpour_on(){return downpour.on;}
 bool downpourDark=false;   // this map is a dark copy (set at its world spawn, whatever sc_downpour says)
 std::string downpourEaseMap;int downpourGameOvers=0;   // kept across map changes: a game over eases the next try
@@ -355,12 +361,14 @@ void downpour_fade_short(int value){
 }
 bool downpour_fade_busy(Edict* e,float now){auto it=downpourFadeUntil.find(e);return it!=downpourFadeUntil.end()&&now<it->second;}
 // ServerDeactivate, after checkpoint_game_over_check: a game over on a map eases that map's next try.
+void downpour_map_time();void downpour_difficulty_deactivate();   // below
 void downpour_map_changed(){
+ downpour_map_time();downpour_difficulty_deactivate();
  for(auto& [e,s]:downpour.players)if(s.cut)downpour_cut(e,false);   // no Maglite left dark by a flicker cut short
  if(gameOverMap.empty()){downpourEaseMap.clear();downpourGameOvers=0;}
  else if(downpourEaseMap==gameOverMap)++downpourGameOvers;else{downpourEaseMap=gameOverMap;downpourGameOvers=1;}
  if(!gameOverMap.empty()||downpourCarry.fresh)downpourCarry={};else if(downpour.on)downpourCarry={true,false,downpour.tension,downpour.restFloor,downpour.phase};   // off on this map: the last one's stays
- downpour=Downpour{};downpourFadeUntil.clear();downpourGameFade={};
+ downpour=Downpour{};downpourFadeUntil.clear();downpourGameFade={};downpourPursuerWarn=false;downpourShapePursuer=false;downpourTwin={};
 }
 // The dark DownPour copies of the day endings (Katz: "on the ending maps ... no day maps but rather turn them into
 // rainy thundery and dark maps ... make sure that before the player is changing the level to that particular map then
@@ -390,7 +398,8 @@ bool downpour_quiet_sample(const char* sample){
  for(const char* q:DownpourQuiet){std::size_t i=0;while(q[i]&&sample[i]&&std::tolower(static_cast<unsigned char>(sample[i]))==q[i])++i;if(!q[i]&&!sample[i])return true;}
  return false;
 }
-int downpour_grey(Edict* e){return downpour.on&&!noir_for(e)?downpourTuning.grey:0;}   // qol2_wire_byte: the floor for the game's own BlackWhite
+// qol2_wire_byte: the floor for the game's own BlackWhite. v0.13: higher with the player's fear (phase 5).
+int downpour_grey(Edict* e){if(!downpour.on||noir_for(e))return 0;const auto it=downpour.players.find(e);const float fear=it!=downpour.players.end()&&it->second.serial==serial(e)?it->second.fear:0.f;return downpourTuning.grey+static_cast<int>(fear*static_cast<float>(downpourTuning.fearGrey)+0.5f);}
 void downpour_disconnect(Edict* e){downpour.players.erase(e);downpourFadeUntil.erase(e);}
 void downpour_hud_reset(Edict* e){auto it=downpour.players.find(e);if(it!=downpour.players.end()&&it->second.serial==serial(e))it->second.hud=true;}
 // The flash lights: the game's env_dynlight as its own lightning (s4_start2 horalightning: renderamt 10000, on for
@@ -548,8 +557,9 @@ void downpour_player(Edict* e,float now){
  if(!d.loops){const int bed=d.storm&&s.outdoors?1:2;const float volume=downpour_bed_volume(bed);   // the rain heard on every map, unless the map plays its own
   if(bed!=s.bed){if(s.bed)downpour_bed(e,s.bed,0.f,32);downpour_bed(e,bed,volume,0);s.bed=bed;s.bedVolume=volume;}
   else if(std::fabs(volume-s.bedVolume)>=t.bedChange){downpour_bed(e,bed,volume,1);s.bedVolume=volume;}}
- if(!d.ownFog){const int distance=static_cast<int>(downpour_mix(t.fogFarCalm,t.fogFarPeak)/50.f+0.5f)*50;if(distance!=s.fogFar){s.fogFar=distance;downpour_send_fog(e,distance);}}
- if(!s.grey&&blackWhiteMessage>0&&engine[46]&&downpour_grey(e)>0){s.grey=true;eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(t.grey);eng<void(__cdecl*)()>(47)();}   // once a map: the client clears it at VidInit
+ if(!d.ownFog){const float reach=(std::max)(t.fearFogMin,downpour_mix(t.fogFarCalm,t.fogFarPeak)*(1.f-t.fearFog*s.fear));const int distance=static_cast<int>(reach/50.f+0.5f)*50;if(distance!=s.fogFar){s.fogFar=distance;downpour_send_fog(e,distance);}}   // v0.13: closer with his fear
+ {const int g=downpour_grey(e);   // once a map (the client clears it at VidInit), and again when his fear moves it by 15 (v0.13)
+  if(blackWhiteMessage>0&&engine[46]&&g>0&&(!s.grey||std::abs(g-s.greySent)>=t.fearGreyStep)){s.grey=true;s.greySent=g;eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(g);eng<void(__cdecl*)()>(47)();}}
 }
 void downpour_director(float now,float dt,bool struggle,bool calm){
  auto& d=downpour;const auto& t=downpourTuning;
@@ -631,6 +641,69 @@ void downpour_haunt_step(float now){
  }
  else{downpour_ambient(h.spot,DownpourPhone,t.phoneVolume);if(++h.step>=2)h.kind=0;else h.next=now+t.phoneGap;}
 }
+// Phase 5 (v0.13, Katz 2026-12-21, docs/DOWNPOUR_DESIGN.md: "the storm hunts whoever strays"). Each player has a fear
+// level, 0 to 1. It rises while no living teammate is within 800 units (with a teammate in the game), while his light is
+// off (+0x1EA8, the Maglite, Glock light or phone switched on), while he is under 40% of his health, at half the rate in
+// the director's rest, and at once by 0.1 each time he is hit. It falls with a teammate within 400 units (fast), with
+// his light on and someone near (slowly), and in scenes, notes, codes and boss fights. Only that player gets its
+// effects: his fog closes in (down to 45% of the storm's, never under 450 units) and his grey deepens (BlackWhite +90 at
+// full fear); the haunting picks the most frightened player (0.3 and up); the Pursuer is sent after him
+// (qol2-runtime.hpp hunt_frame); and from 0.7 he sees a teammate who is not there (downpour_twin).
+Edict* downpour_most_afraid(){
+ Edict* best=nullptr;float most=downpourTuning.fearHaunt;
+ for(const auto& [e,s]:downpour.players)if(live(e)&&s.serial==serial(e)&&client_ready(e)&&view_alive(e)&&s.fear>=most){most=s.fear;best=e;}
+ return best;
+}
+void downpour_fear(Edict* e,DownpourPlayer& s,float dt,const std::vector<Edict*>& players,bool calm){
+ const auto& t=downpourTuning;auto v=vars(e);if(!v||!view_alive(e)){s.fear=0;s.lastHealth=-1;return;}
+ const float health=load<float>(v,0x164),max=load<float>(v,0x1b4)>0?load<float>(v,0x1b4):100.f;
+ int others=0;float nearest=1e12f;
+ for(auto o:players){if(o==e||!client_ready(o)||!view_alive(o))continue;auto q=vars(o);if(!q)continue;++others;float d2=0;for(int k=0;k<3;++k){const float x=load<float>(v,8+k*4)-load<float>(q,8+k*4);d2+=x*x;}nearest=(std::min)(nearest,d2);}
+ const bool alone=others>0&&nearest>t.fearAlone*t.fearAlone,close=others>0&&nearest<t.fearNear*t.fearNear;
+ void* p=nullptr;std::size_t n=0;const bool light=player_memory(e,p,n)&&load<int>(p,0x1ea8)!=0;
+ float rise=0,fall=0;
+ if(calm)fall=t.fearFall;
+ else{if(alone)rise+=t.fearRiseAlone;if(!light)rise+=t.fearRiseDark;if(health<t.fearHurt*max)rise+=t.fearRiseHurt;if(downpour.phase==2)rise*=0.5f;
+  if(close)fall+=t.fearFall;else if(light&&!alone)fall+=t.fearFallLight;}
+ s.fear+=(rise-fall)*dt;if(!calm&&s.lastHealth>=0&&health<s.lastHealth-0.5f)s.fear+=t.fearHit;s.lastHealth=health;s.fear=std::clamp(s.fear,0.f,1.f);
+ if(s.fear>=t.twinFear&&!s.fearLogged){s.fearLogged=true;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR player %d is %s (fear %.2f)\n",eng<int(__cdecl*)(Edict*)>(71)(e),alone?"alone in the dark":"frightened",s.fear);downpour_log(line);}
+}
+// The teammate who is not there: one info_target per map with the game's player model (models/player.mdl, precached by
+// ClientPrecache on every map; client.cpp 2734), still, facing away, 350-550 units in front of a player at fear 0.7 or more,
+// in clear sight on the ground (alone in the game: his double, the same model). Only that player's game gets it (adapter.cpp full_pack asks downpour_twin_skip). Gone at the
+// after 6 s, or when he comes within 300 units. Never with a real monster near, in the calm or the rest;
+// one every 2 min per map at most.
+bool downpour_twin_skip(Edict* e,Edict* host){auto& w=downpourTwin;return w.e&&e==w.e&&serial(e)==w.serial&&host!=w.viewer;}
+void downpour_twin_hide(){
+ auto& w=downpourTwin;auto v=w.e&&live(w.e)&&serial(w.e)==w.serial?vars(w.e):nullptr;if(v)store(v,0x118,load<unsigned>(v,0x118)|0x80u);
+ w.viewer=nullptr;w.until=-1;
+}
+void downpour_twin(float now,bool calm,const std::vector<Edict*>& players){
+ auto& d=downpour;auto& w=downpourTwin;const auto& t=downpourTuning;
+ if(w.until>=0){
+  bool gone=now>=w.until||calm||!live(w.viewer)||!view_alive(w.viewer);
+  if(!gone&&w.e&&live(w.e)){auto v=vars(w.viewer),tv=vars(w.e);float d2=0;for(int k=0;k<3;++k){const float x=load<float>(v,8+k*4)-load<float>(tv,8+k*4);d2+=x*x;}if(d2<t.twinClose*t.twinClose)gone=true;}
+  if(gone)downpour_twin_hide();
+  return;
+ }
+ if(calm||d.phase==2||now<w.next||players.empty()||!engine[28]||!engine[31])return;   // alone in the game: he sees himself
+ Edict* viewer=downpour_most_afraid();if(!viewer)return;auto it=d.players.find(viewer);if(it==d.players.end()||it->second.fear<t.twinFear)return;
+ if(!w.made){w.made=true;auto c=eng<Edict*(__cdecl*)(int)>(23)(eng<int(__cdecl*)(const char*)>(67)("info_target"));if(!live(c))return;
+  if(native<int(__cdecl*)(Edict*)>(1)(c)!=0||!vars(c)||!engine[2]){if(live(c)){assist_unlink(c);eng<void(__cdecl*)(Edict*)>(22)(c);}return;}
+  eng<void(__cdecl*)(Edict*,const char*)>(2)(c,"models/player.mdl");auto cv=vars(c);store(cv,0x12c,0);store(cv,0x134,0.f);store(cv,0x13c,0.f);store(cv,0x118,load<unsigned>(cv,0x118)|0x80u);
+  w.e=c;w.serial=serial(c);}
+ auto tv=w.e&&live(w.e)&&serial(w.e)==w.serial?vars(w.e):nullptr;if(!tv)return;
+ using LineFn=void(__cdecl*)(const float*,const float*,int,Edict*,Trace*);auto v=vars(viewer);const auto eye=downpour_eye(v);
+ if(downpour_threat(eye)){w.next=now+10.f;return;}
+ const float yaw=(load<float>(v,0x78)+static_cast<float>(downpour_random(-25,25)))*0.0174533f,distance=static_cast<float>(downpour_random(static_cast<std::int32_t>(t.twinNear),static_cast<std::int32_t>(t.twinFar)));
+ const std::array<float,3> ahead{eye[0]+std::cos(yaw)*distance,eye[1]+std::sin(yaw)*distance,eye[2]},below{ahead[0],ahead[1],ahead[2]-400.f};
+ Trace sight{};eng<LineFn>(31)(eye.data(),ahead.data(),1,viewer,&sight);if(sight.fraction<1.f){w.next=now+5.f;return;}
+ Trace ground{};eng<LineFn>(31)(ahead.data(),below.data(),1,viewer,&ground);if(ground.fraction>=1.f){w.next=now+5.f;return;}
+ const float at[3]={ground.end[0],ground.end[1],ground.end[2]+36.f};eng<void(__cdecl*)(Edict*,const float*)>(28)(w.e,at);
+ store(tv,0x54,std::atan2(at[1]-eye[1],at[0]-eye[0])*57.29578f);store(tv,0x118,load<unsigned>(tv,0x118)&~0x80u);   // facing away from him
+ w.viewer=viewer;w.until=now+t.twinShow;w.next=now+t.twinGap;
+ char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR player %d sees %s, %d units ahead (fear %.2f)\n",eng<int(__cdecl*)(Edict*)>(71)(viewer),players.size()>1?"a teammate who is not there":"himself standing in the fog",static_cast<int>(distance),it->second.fear);downpour_log(line);
+}
 void downpour_haunt(float now,bool calm){
  auto& d=downpour;auto& h=d.haunt;const auto& t=downpourTuning;if(!engine[30]||!engine[31]||d.nextHaunt<0)return;
  const bool quiet=calm||d.struggling||now<d.easeUntil||d.phase==2;
@@ -645,6 +718,7 @@ void downpour_haunt(float now,bool calm){
  std::vector<Edict*> ready;for(auto e:connected_players())if(client_ready(e)&&view_alive(e)&&vars(e))ready.push_back(e);
  if(ready.empty()){d.nextHaunt=now+t.hauntRetry;return;}
  Edict* e=ready[static_cast<std::size_t>(downpour_random(0,static_cast<std::int32_t>(ready.size())-1))%ready.size()];
+ if(Edict* afraid=downpour_most_afraid())e=afraid;   // v0.13: the haunting goes after the most frightened player
  if(downpour_threat(downpour_origin(vars(e)))){d.nextHaunt=now+t.hauntRetry;return;}
  d.nextHaunt=now+downpour_mix(t.hauntGapCalm,t.hauntGapPeak)*static_cast<float>(downpour_random(80,120))/100.f;
  const std::int32_t r=downpour_random(0,99);downpour_haunt_begin(r<45?1:r<75?2:3,e,now);
@@ -652,9 +726,16 @@ void downpour_haunt(float now,bool calm){
 }
 // The shape: in front of an outdoor player (his view +-20 degrees), in clear sight, on the ground; shown until the
 // strike's last flash goes out.
+// v0.13, the Pursuer's warning (qol2-runtime.hpp hunt_frame): the next shape is Book Simon, whatever the tension.
+void downpour_pursuer_warn(){downpourPursuerWarn=true;}
+bool downpour_pursuer_moment(){
+ const auto& d=downpour;if(!d.on||!globals)return false;const float now=load<float>(globals,0);
+ return !d.struggling&&now>=d.easeUntil&&((d.phase==0&&d.tension>=0.4f)||d.phase==1);
+}
 void downpour_shape(float now,float until){
  auto& d=downpour;const auto& t=downpourTuning;auto sv=d.shape&&live(d.shape)&&serial(d.shape)==d.shapeSerial?vars(d.shape):nullptr;
- if(!sv||!engine[28]||!engine[31]||now<d.nextShape||d.tension<t.shapeTension||downpour_random(0,1)!=0)return;
+ const bool warn=downpourPursuerWarn;
+ if(!sv||!engine[28]||!engine[31]||(!warn&&(now<d.nextShape||d.tension<t.shapeTension||downpour_random(0,1)!=0)))return;
  using LineFn=void(__cdecl*)(const float*,const float*,int,Edict*,Trace*);
  for(std::size_t i=0;i<d.light.size();++i){
   Edict* p=eng<Edict*(__cdecl*)(int)>(72)(static_cast<int>(i)+1);auto it=live(p)?d.players.find(p):d.players.end();
@@ -668,11 +749,13 @@ void downpour_shape(float now,float until){
   const float at[3]={ground.end[0],ground.end[1],ground.end[2]};eng<void(__cdecl*)(Edict*,const float*)>(28)(d.shape,at);
   store(sv,0x54,std::atan2(eye[1]-at[1],eye[0]-at[0])*57.29578f);store(sv,0x118,load<unsigned>(sv,0x118)&~0x80u);   // facing the player
   d.shapeUntil=until;d.nextShape=now+t.shapeGap;
-  char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR a shape in the flash, %d units from player %d\n",static_cast<int>(distance),static_cast<int>(i)+1);downpour_log(line);
+  if(warn&&engine[2]){eng<void(__cdecl*)(Edict*,const char*)>(2)(d.shape,"models/booksimon.mdl");downpourPursuerWarn=false;downpourShapePursuer=true;}
+  char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR %s in the flash, %d units from player %d\n",downpourShapePursuer?"the Pursuer":"a shape",static_cast<int>(distance),static_cast<int>(i)+1);downpour_log(line);
   return;
  }
 }
-void downpour_shape_hide(){auto sv=downpour.shape&&live(downpour.shape)&&serial(downpour.shape)==downpour.shapeSerial?vars(downpour.shape):nullptr;if(sv)store(sv,0x118,load<unsigned>(sv,0x118)|0x80u);downpour.shapeUntil=-1;}
+void downpour_shape_hide(){auto sv=downpour.shape&&live(downpour.shape)&&serial(downpour.shape)==downpour.shapeSerial?vars(downpour.shape):nullptr;if(sv)store(sv,0x118,load<unsigned>(sv,0x118)|0x80u);downpour.shapeUntil=-1;
+ if(downpourShapePursuer){downpourShapePursuer=false;if(sv&&engine[2])eng<void(__cdecl*)(Edict*,const char*)>(2)(downpour.shape,DownpourShape);}}
 // A close strike: a small shake for players outdoors; the Maglite flickers for each player with no monster near.
 void downpour_close_strike(float now){
  auto& d=downpour;const auto& t=downpourTuning;int flickers=0;
@@ -711,27 +794,46 @@ float downpour_health_factor(){
  const auto& t=downpourTuning;const int players=party_size();const float f=players>1?t.health:t.healthSolo;
  return (std::min)(f,(std::max)(1.f,t.healthCap/monster_health_factor(players)));   // with the +10% and sc_scale: x2.3 at most together
 }
+// The nearest living player within reach of a point, the ammo box of his held gun, and an item made at a point (never
+// close to the edict limit, as the Q drop).
+Edict* downpour_nearest(const std::array<float,3>& at,float reach){
+ Edict* to=nullptr;float best=reach*reach;
+ for(auto e:connected_players()){auto pv=vars(e);if(!pv||!client_ready(e)||!view_alive(e))continue;float d2=0;for(int k=0;k<3;++k){const float dk=load<float>(pv,8+k*4)-at[k];d2+=dk*dk;}if(d2<best){best=d2;to=e;}}
+ return to;
+}
+const char* downpour_ammo_box(Edict* to){
+ void* p=nullptr;std::size_t n=0;Edict* held=nullptr;void* weapon=nullptr;
+ if(player_memory(to,p,n))if(const auto bits=load<std::uint32_t>(p,0x252c);bits&&item_object(bits,held,weapon))
+  for(const auto& b:AmmoBoxes)if(!std::strcmp(classname(held),b.weapon)&&ammo_box_ready(b))return b.box;
+ return nullptr;
+}
+bool downpour_make_item(const char* cls,const std::array<float,3>& at){
+ if(!cls||!engine[23]||!engine[67]||!original[1]||!original[6])return false;
+ const int maxEdicts=load<int>(globals,0x94);int used=0;for(int i=0;i<maxEdicts;++i)if(live(eng<Edict*(__cdecl*)(int)>(72)(i)))++used;
+ if(used>=maxEdicts-96)return false;
+ Edict* c=eng<Edict*(__cdecl*)(int)>(23)(eng<int(__cdecl*)(const char*)>(67)(cls));if(!live(c))return false;
+ char origin[64]{};std::snprintf(origin,sizeof(origin),"%.1f %.1f %.1f",at[0],at[1],at[2]);
+ KeyValue data{const_cast<char*>(cls),const_cast<char*>("origin"),origin,0};native<void(__cdecl*)(Edict*,KeyValue*)>(6)(c,&data);
+ if(native<int(__cdecl*)(Edict*)>(1)(c)!=0){if(live(c)){assist_unlink(c);eng<void(__cdecl*)(Edict*)>(22)(c);}return false;}
+ return true;
+}
+// v0.13: the Pursuer put down (qol2-runtime.hpp hunt_frame): a syringe and a box of the nearest player's ammo where he fell,
+// outside the map's drop limits.
+void downpour_reward(const std::array<float,3>& where){
+ if(!globals||!engine[71])return;const std::array<float,3> at{where[0],where[1],where[2]+16.f},beside{where[0]+24.f,where[1],where[2]+16.f};
+ Edict* to=downpour_nearest(at,4000.f);const bool syringe=downpour_make_item("weapon_syringe",at);const char* box=to?downpour_ammo_box(to):nullptr;const bool ammo=box&&downpour_make_item(box,beside);
+ char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PURSUER reward: %s%s%s\n",syringe?"a syringe":"",syringe&&ammo?" and ":"",ammo?box:(syringe?"":"nothing (no room)"));log(line);
+}
 // A kill: a syringe or a box of the nearest living player's ammo, where the monster fell.
 void downpour_drop(Edict* monster,const void* v,bool eased){
  auto& d=downpour;const auto& t=downpourTuning;if(!engine[23]||!engine[67]||!engine[71]||!original[1]||!original[6])return;
  const std::array<float,3> at{load<float>(v,8),load<float>(v,12),load<float>(v,16)+16.f};
- Edict* to=nullptr;float best=t.dropReach*t.dropReach;
- for(auto e:connected_players()){auto pv=vars(e);if(!pv||!client_ready(e)||!view_alive(e))continue;float d2=0;for(int k=0;k<3;++k){const float dk=load<float>(pv,8+k*4)-at[k];d2+=dk*dk;}if(d2<best){best=d2;to=e;}}
+ Edict* to=downpour_nearest(at,t.dropReach);
  if(!to)return;
  const char* cls=nullptr;const bool hurt=load<float>(vars(to),0x164)<t.syringeHealth;
  if(d.syringes<t.syringesPerMap&&(eased||hurt)&&downpour_random(0,t.syringeChance-1)==0){cls="weapon_syringe";}
- else if(d.drops<t.dropsPerMap&&downpour_random(0,(eased?t.dropChanceEased:t.dropChance)-1)==0){
-  void* p=nullptr;std::size_t n=0;Edict* held=nullptr;void* weapon=nullptr;
-  if(player_memory(to,p,n))if(const auto bits=load<std::uint32_t>(p,0x252c);bits&&item_object(bits,held,weapon))
-   for(const auto& b:AmmoBoxes)if(!std::strcmp(classname(held),b.weapon)&&ammo_box_ready(b))cls=b.box;
- }
- if(!cls)return;
- const int maxEdicts=load<int>(globals,0x94);int used=0;for(int i=0;i<maxEdicts;++i)if(live(eng<Edict*(__cdecl*)(int)>(72)(i)))++used;
- if(used>=maxEdicts-96)return;   // never close to the edict limit (as the Q drop)
- Edict* c=eng<Edict*(__cdecl*)(int)>(23)(eng<int(__cdecl*)(const char*)>(67)(cls));if(!live(c))return;
- char origin[64]{};std::snprintf(origin,sizeof(origin),"%.1f %.1f %.1f",at[0],at[1],at[2]);
- KeyValue data{const_cast<char*>(cls),const_cast<char*>("origin"),origin,0};native<void(__cdecl*)(Edict*,KeyValue*)>(6)(c,&data);
- if(native<int(__cdecl*)(Edict*)>(1)(c)!=0){if(live(c)){assist_unlink(c);eng<void(__cdecl*)(Edict*)>(22)(c);}return;}
+ else if(d.drops<t.dropsPerMap&&downpour_random(0,(eased?t.dropChanceEased:t.dropChance)-1)==0)cls=downpour_ammo_box(to);
+ if(!cls||!downpour_make_item(cls,at))return;
  if(!std::strcmp(cls,"weapon_syringe"))++d.syringes;else ++d.drops;
  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR %s dropped by %s for player %d%s\n",cls,classname(monster),eng<int(__cdecl*)(Edict*)>(71)(to),eased?" (eased)":"");downpour_log(line);
 }
@@ -758,6 +860,72 @@ void downpour_monsters(float now,bool calm){
   else if(!hunting&&m.fast){if(rate==t.speed)store(v,0x13c,1.f);m.fast=false;}
  }
 }
+// Phase 4, the DownPour difficulty (v0.13, Katz 2026-12-21: "apply our own downpour related difficulty setting (auto on
+// nightmare) and then add the bonus health ... the difficulty option set by host" broke it; "keep the saving mechanic
+// normal as in normal difficulties"). The game reads each monster's health and damage from skill.cfg, one column per
+// difficulty (dlls/skill.cpp GetSkillCvar: "<name><difficulty>"), when a map's game rules are made (gamerules.cpp
+// RefreshSkillData, during worldspawn's Precache); skill.cfg itself runs once, at GameInit. While DownPour is on, before
+// each campaign map's worldspawn: the difficulty is Hard (3) whatever the menu chose, and Hard's column holds Nightmare's
+// monster health and hits (the list below; Katz 2026-12-21: "keep it nightmares one"). Headshots (x3, x1 on Nightmare),
+// the players' hit groups, the syringe, pills and flares stay Hard's.
+// Not 4: Nightmare's tape cost per save and its cassette pickups read difficulty 4 (CoF_TapeRecorder.cpp 172,
+// CoF_KeyItem.cpp 164), so saves stay free. Nightmare's stamina comes from the players' own flag (coop-runtime
+// nightmare_frame). The host's difficulty and Hard's values go back at the first map without DownPour (the menu too).
+// Review 2026-12-21: "difficulty" is archived (game.cpp 41, FCVAR_ARCHIVE) and the game reads the skill level once, at
+// worldspawn (g_iSkillLevel, gSkillData); afterwards only the tape cost, the Nightmare-only key items and the run stats
+// read the cvar. So right after worldspawn the cvar goes back to the host's choice, unless that is Nightmare (4), which
+// would cost tapes: then it stays 3 for the map and goes back at its end (ServerDeactivate, before quit writes config.cfg).
+// DownPour's own health buffs (x1.25, x1.1 alone, the x1.1 for all) are gone: the table carries the difficulty now.
+constexpr const char* DownpourHits[54]={"sk_baby_health","sk_faster_health","sk_krypande_health","sk_chainsawboss_health","sk_sewmo_health","sk_zombie_health",
+ "sk_child_health","sk_slower3_health","sk_flygare_health","sk_rcrazy_health","sk_stranger_health","sk_suicider_health","sk_roofboss_health","sk_faceless_health",
+ "sk_doctor_health","sk_taller_health","sk_spitter_health","sk_twitcher_health","sk_twitcher2_health","sk_twitcher3_health","sk_twitcher4_health",
+ "sk_baby_damage","sk_faster_dmg_one_slash","sk_faster_dmg_both_slash","sk_krypande_dmg_one_slash",
+ "sk_sewmo_dmg_one_slash","sk_sewmo_dmg_both_slash","sk_zombie_dmg_one_slash","sk_zombie_dmg_both_slash","sk_child_dmg_one_slash","sk_child_dmg_both_slash",
+ "sk_slower3_dmg_one_slash","sk_slower3_dmg_both_slash","sk_flygare_acid","sk_flygare_melee","sk_rcrazy_dmg_one_slash","sk_rcrazy_dmg_both_slash",
+ "sk_stranger_damage","sk_suicider_bullet","sk_suicider_suicide","sk_roofboss_headhit","sk_faceless_dmg_one_slash","sk_faceless_dmg_both_slash",
+ "sk_doctor_p345","sk_doctor_revolver","sk_taller_dmg_punch","sk_twitcher_dmg_one_slash","sk_twitcher_dmg_both_slash","sk_twitcher2_dmg_one_slash",
+ "sk_twitcher2_dmg_both_slash","sk_twitcher3_dmg_one_slash","sk_twitcher3_dmg_both_slash","sk_twitcher4_dmg_one_slash","sk_twitcher4_dmg_both_slash"};
+struct DownpourSkill {bool applied=false;float difficulty=0;std::array<float,54> hard{};};DownpourSkill downpourSkill;
+bool downpour_wanted(){const char* map=globals?map_name():nullptr;return scoped()&&campaign_map()&&map&&std::strcmp(map,"cof_campaign_story4")&&cvar_value("sc_downpour")!=0;}
+void downpour_difficulty_world(){
+ if(!engine[57]||!engine[59])return;auto get=eng<float(__cdecl*)(const char*)>(57);auto set=eng<void(__cdecl*)(const char*,float)>(59);
+ auto& s=downpourSkill;const bool want=downpour_wanted();char name[48]{};
+ if(want){
+  const float now=get("difficulty");if(!s.applied||now!=3.f)s.difficulty=now;   // a load or the menu page may have set another since
+  for(std::size_t i=0;i<std::size(DownpourHits);++i){std::snprintf(name,sizeof(name),"%s3",DownpourHits[i]);if(!s.applied)s.hard[i]=get(name);
+   char nightmare[48]{};std::snprintf(nightmare,sizeof(nightmare),"%s4",DownpourHits[i]);set(name,get(nightmare));}
+  set("difficulty",3.f);
+  if(!s.applied){s.applied=true;char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR difficulty: Nightmare's monsters (%u values), headshots and the syringe as on Hard, Nightmare stamina, saves as on Hard (the host chose %d)\n",static_cast<unsigned>(std::size(DownpourHits)),static_cast<int>(s.difficulty));log(line);}
+ }else if(s.applied){
+  for(std::size_t i=0;i<std::size(DownpourHits);++i){std::snprintf(name,sizeof(name),"%s3",DownpourHits[i]);set(name,s.hard[i]);}
+  if(s.difficulty>=1.f&&s.difficulty<=4.f)set("difficulty",s.difficulty);s.applied=false;
+  char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR difficulty off: the host's difficulty %d and Hard's values back\n",static_cast<int>(s.difficulty));log(line);
+ }
+}
+void downpour_difficulty_spawned(){
+ auto& s=downpourSkill;if(!s.applied||!engine[59]||s.difficulty<1.f||s.difficulty>3.f)return;
+ eng<void(__cdecl*)(const char*,float)>(59)("difficulty",s.difficulty);
+}
+void downpour_difficulty_deactivate(){
+ auto& s=downpourSkill;if(!s.applied||!engine[59]||s.difficulty<1.f||s.difficulty>4.f)return;
+ eng<void(__cdecl*)(const char*,float)>(59)("difficulty",s.difficulty);
+}
+// Bonus health: 150 (175 alone) instead of 100, so Nightmare's hits take about six slashes of a zombie from full (seven
+// alone; four on Nightmare, eight on Hard). The game sets 100 at every spawn and respawn; a revive gives half the
+// maximum (combat.cpp 777). A player whose maximum is not DownPour's gets the difference; a smaller party lowers it
+// without taking health below the new maximum.
+void downpour_bonus_health(Edict* e){
+ auto v=vars(e);if(!v||!client_ready(e)||!view_alive(e))return;const auto& t=downpourTuning;
+ const float target=party_size()>1?t.bonusHealth:t.bonusHealthSolo,max=load<float>(v,0x1b4),health=load<float>(v,0x164);if(max==target)return;
+ store(v,0x164,target>max?(std::min)(target,health+(target-max)):(std::min)(health,target));store(v,0x1b4,target);
+ auto& s=downpour.players[e];if(!s.bonusLogged){s.bonusLogged=true;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR bonus health: player %d up to %.0f\n",eng<int(__cdecl*)(Edict*)>(71)(e),target);downpour_log(line);}
+}
+// v0.13: how long each campaign map was played, for tuning the Pursuer's pace (docs/DOWNPOUR_DESIGN.md), at every
+// ServerDeactivate, DownPour or not.
+void downpour_map_time(){
+ if(!globals||!scoped()||!campaign_map())return;const char* map=map_name();if(!map)return;const float played=load<float>(globals,0)-checkpointMapTime;if(played<1.f)return;
+ char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MAPTIME %s %.1f min %d player(s)%s\n",map,played/60.f,party_size(),downpour.on?" DownPour":"");log(line);
+}
 void downpour_frame(){
  if(!downpour.on||!globals||!engine[72])return;const float now=load<float>(globals,0);
  if(downpour.last<0)downpour_first_frame(now);
@@ -765,8 +933,9 @@ void downpour_frame(){
  const auto players=connected_players();bool struggle=false,calm=boss_fight();
  for(auto e:players){auto v=vars(e);if(!v||!client_ready(e))continue;auto& s=downpour.players[e];if(s.serial!=serial(e)){s=DownpourPlayer{};s.serial=serial(e);}
   const bool hurt=!view_alive(e)||load<float>(v,0x164)<downpourTuning.struggleHealth;if(hurt&&!s.hurt)struggle=true;s.hurt=hurt;if(in_scene(e)||busy_code(e))calm=true;}
- downpour_director(now,dt,struggle,calm);downpour_strikes(now,calm);downpour_cuts(now);downpour_haunt(now,calm);downpour_monsters(now,calm);
- for(auto e:players)downpour_player(e,now);
+ for(auto e:players){auto it=downpour.players.find(e);if(it!=downpour.players.end()&&it->second.serial==serial(e)&&client_ready(e))downpour_fear(e,it->second,dt,players,calm);}   // v0.13 phase 5
+ downpour_director(now,dt,struggle,calm);downpour_strikes(now,calm);downpour_cuts(now);downpour_haunt(now,calm);downpour_monsters(now,calm);downpour_twin(now,calm,players);
+ for(auto e:players){downpour_player(e,now);downpour_bonus_health(e);}
  if(now>=downpour.nextLog){downpour.nextLog=now+60.f;static const char* const phases[3]={"build-up","peak","rest"};char line[140]{};
   std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR tension=%.2f %s cap=%.2f%s monsters=%d boxes=%d syringes=%d\n",downpour.tension,phases[downpour.phase],downpour.cap,now<downpour.easeUntil?" eased":"",downpour.buffed,downpour.drops,downpour.syringes);log(line);}   // once a minute: outside the 60-line limit
 }

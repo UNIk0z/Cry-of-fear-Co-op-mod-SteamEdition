@@ -103,7 +103,7 @@ std::string wine_version(){
  const char* v=f?f():nullptr;return v?std::string(v).substr(0,32):std::string{};
 }
 
-constexpr const char* CoopVersion="v0.12.8";
+constexpr const char* CoopVersion="v0.13.1";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -261,6 +261,7 @@ void relay_run_frame(){
   if(st!=relayPump.last){relayPump.last=st;log(("[STORYCOOP_RC4] RELAY Steam relay network "+st+"\n").c_str());}}
  if(!connect.empty()&&engine[39]){log("[STORYCOOP_RC4] JOIN Steam's Join Game: connecting\n");eng<void(__cdecl*)(const char*)>(39)(connect.c_str());}
 }
+void relay_steam_shutdown_hook();void relay_steam_shutdown_unhook();   // below
 // Made on first use (hosting with sc_friends, the Join list, a join). False without Steam: the relay stays off.
 bool relay_ready(){
  // A try that fails is made again at the next use (the next map of a host, the next click on Join): one at a moment
@@ -268,7 +269,7 @@ bool relay_ready(){
  auto& r=relayRuntime;if(r.ready||r.closed)return r.ready;
  WSADATA w{};if(WSAStartup(MAKEWORD(2,2),&w)!=0){r.why="Windows sockets unavailable";log("[STORYCOOP_RC4] RELAY off: Windows sockets unavailable\n");return false;}
  if(!r.steam.bind(r.why)){log(("[STORYCOOP_RC4] RELAY off: "+r.why+"\n").c_str());return false;}
- r.core=new steamrelay::Relay(r.steam);timeBeginPeriod(1);
+ r.core=new steamrelay::Relay(r.steam);timeBeginPeriod(1);relay_steam_shutdown_hook();
  if(!r.worker.start(&relay_step,nullptr)){r.why="no thread for the relay";log("[STORYCOOP_RC4] RELAY off: no thread\n");return false;}
  r.ready=true;log(("[STORYCOOP_RC4] RELAY ready (Steam relay network "+r.steam.relay_network()+(r.steam.iceOff?", no direct connections)\n":", direct connections could not be turned off)\n")).c_str());
  const auto wine=wine_version();if(!wine.empty())log(("[STORYCOOP_RC4] RELAY running under Wine "+wine+" (Proton)\n").c_str());return true;
@@ -284,12 +285,14 @@ struct QuitHook {void(__cdecl** slot)()=nullptr;void(__cdecl* original)()=nullpt
 void relay_shutdown(bool unloading){
  if(unloading&&connectHook.slot){*connectHook.slot=connectHook.original;connectHook={};}
  if(unloading)for(auto& q:quitHooks)if(q.slot){*q.slot=q.original;q={};}
+ if(unloading)relay_steam_shutdown_unhook();
  if(unloading&&relayRuntime.worker.running())relayRuntime.worker.park();
 }
 // World spawn of a campaign map on the listen host: friends can join through Steam while sc_friends is on.
 // The menu map: hosting ends, and a friend whose game went back to the menu after a relay join leaves the host's
 // lobby (otherwise his link stays up, keeps a place in the lobby and counts toward "full").
 void relay_world_spawned(){
+ if(relayRuntime.ready)relay_steam_shutdown_hook();
  if(!globals)return;const char* map=map_name();
  if(map&&!std::strcmp(map,"c_game_menu1")){if(relayRuntime.ready){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_host();if(relayRuntime.connectSent){relayRuntime.connectSent=false;relayRuntime.core->stop_join();}}return;}
  if(!scoped()||!campaign_map()||!engine[115]||eng<int(__cdecl*)()>(115)()!=0||load<int>(globals,0x90)<2)return;
@@ -487,6 +490,53 @@ void relay_quit_park(){
  if(relayRuntime.ready&&relayRuntime.core){std::lock_guard<std::mutex> guard(relayRuntime.lock);relayRuntime.core->stop_host();relayRuntime.core->stop_join();relayRuntime.core->listing(false,CoopVersion);}
  if(relayRuntime.worker.running()){relayRuntime.worker.park(1500);log("[STORYCOOP_RC4] RELAY stopped before the game closes Steam\n");}
  relayRuntime.ready=false;relayRuntime.closed=true;
+}
+// v0.13 (Katz's host log 2026-12-20 17:28, v0.12.6 adapter: "CRASH ... at ? (read 0xFFFFFFFF)" after "deactivate", no
+// "RELAY stopped" line): the game closed without "quit"/"exit" (the window's X, Alt+F4, the engine's restart). Host_Shutdown
+// (decomp host.c 1703) runs ClientDLL_Shutdown, and client.dll's VGui_Shutdown calls SteamAPI_Shutdown (cl_dll vgui_int.cpp
+// 135), long before ReleaseEntityDlls frees this DLL (the DllMain park). The minidump has the relay thread inside
+// ReceiveMessagesOnChannel (return address right after the call) with EIP in no module: Steam's code was already gone.
+// client.dll's import of steam_api.dll!SteamAPI_Shutdown pointed here: the relay parks, then Steam shuts down.
+// v0.13.1 (Katz's crash-20261222-015208.dmp and three older ones, all the same): client.dll is not the first. The engine
+// closes its menus before it frees client.dll: GameUI shuts its modules down (GameUI.dll+43AAA) and ServerBrowser.dll
+// calls SteamAPI_Shutdown (main thread in steam_api.dll+3EBC) while the relay thread is in a Steam call. hw.dll has its own,
+// through steam_api_c.dll. Every loaded module's import of either one points here now.
+struct SteamShutdownSlot {HMODULE module=nullptr;std::uintptr_t* slot=nullptr;std::uintptr_t original=0;};
+struct SteamShutdownHook {std::vector<SteamShutdownSlot> slots;std::uintptr_t original[2]{};};SteamShutdownHook steamShutdownHook;
+constexpr const char* SteamShutdownDlls[2]={"steam_api.dll","steam_api_c.dll"};
+template<int N> void __cdecl relay_steam_shutdown(){relay_quit_park();if(steamShutdownHook.original[N])reinterpret_cast<void(__cdecl*)()>(steamShutdownHook.original[N])();}
+// The import slot in a module's table that holds the real function; nullptr when there is none.
+std::uintptr_t* import_slot(HMODULE module,const char* dll,std::uintptr_t real){
+ if(!module||!real)return nullptr;auto base=reinterpret_cast<unsigned char*>(module);
+ auto nt=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+ const auto& dir=nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];if(!dir.VirtualAddress)return nullptr;
+ for(auto d=reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base+dir.VirtualAddress);d->Name;++d){
+  if(_stricmp(reinterpret_cast<const char*>(base+d->Name),dll))continue;
+  for(auto t=reinterpret_cast<std::uintptr_t*>(base+d->FirstThunk);*t;++t)if(*t==real)return t;}
+ return nullptr;
+}
+bool import_write(std::uintptr_t* slot,std::uintptr_t value){DWORD old=0;if(!VirtualProtect(slot,sizeof(*slot),PAGE_READWRITE,&old))return false;*slot=value;VirtualProtect(slot,sizeof(*slot),old,&old);return true;}
+// Points every loaded module's import of dll!real at mine; returns how many. Our own import table is left alone.
+int import_hook_all(const char* dll,std::uintptr_t real,std::uintptr_t mine){
+ HMODULE self=nullptr;GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&relayRuntime),&self);
+ std::vector<HMODULE> modules(1024);DWORD bytes=0;if(!real||!EnumProcessModules(GetCurrentProcess(),modules.data(),static_cast<DWORD>(modules.size()*sizeof(HMODULE)),&bytes))return 0;
+ modules.resize(std::min<std::size_t>(modules.size(),bytes/sizeof(HMODULE)));int n=0;
+ for(HMODULE m:modules){if(m==self)continue;auto slot=import_slot(m,dll,real);if(slot&&import_write(slot,mine)){steamShutdownHook.slots.push_back({m,slot,real});++n;}}
+ return n;
+}
+// Run again at every map start: only modules loaded since then still have the real address.
+void relay_steam_shutdown_hook(){
+ const std::size_t before=steamShutdownHook.slots.size();const std::uintptr_t mine[2]={reinterpret_cast<std::uintptr_t>(&relay_steam_shutdown<0>),reinterpret_cast<std::uintptr_t>(&relay_steam_shutdown<1>)};int n=0;
+ for(int k=0;k<2;++k){HMODULE api=GetModuleHandleA(SteamShutdownDlls[k]);if(!api)continue;const auto real=reinterpret_cast<std::uintptr_t>(GetProcAddress(api,"SteamAPI_Shutdown"));steamShutdownHook.original[k]=real;n+=import_hook_all(SteamShutdownDlls[k],real,mine[k]);}
+ if(before&&!n)return;std::string names;for(const auto& s:steamShutdownHook.slots){char file[MAX_PATH]{};GetModuleFileNameA(s.module,file,MAX_PATH);const char* base=std::strrchr(file,'\\');names+=(names.empty()?"":", ")+std::string(base?base+1:file);}
+ log(n?("[STORYCOOP_RC4] RELAY the game's own Steam shutdown stops the relay first ("+names+")\n").c_str():"[STORYCOOP_RC4] RELAY warning: no module imports SteamAPI_Shutdown; only quit and exit stop the relay first\n");
+}
+// At unload a slot goes back only while its module is still loaded there (at a normal close client.dll was freed first).
+void relay_steam_shutdown_unhook(){
+ for(const auto& s:steamShutdownHook.slots){HMODULE now=nullptr;
+  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(s.slot),&now)||now!=s.module)continue;
+  if(*s.slot==reinterpret_cast<std::uintptr_t>(&relay_steam_shutdown<0>)||*s.slot==reinterpret_cast<std::uintptr_t>(&relay_steam_shutdown<1>))import_write(s.slot,s.original);}
+ steamShutdownHook={};
 }
 void __cdecl relay_quit_command(){relay_quit_park();if(quitHooks[0].original)quitHooks[0].original();}
 void __cdecl relay_exit_command(){relay_quit_park();if(quitHooks[1].original)quitHooks[1].original();}

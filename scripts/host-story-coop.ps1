@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$SteamExe,[switch]$ShowCommand,[switch]$NativeRC4,[switch]$MenuOnly,[ValidateSet('cof_campaign_story2','cof_campaign_story3','s3_start','cof_campaign_story4','s4_start','s4_start_e0','s4_start_e2')][string]$Map='cof_campaign_story2',[ValidateRange(0,3)][int]$ContinueSlot=0,[string]$GameDirectory='D:\SteamLibrary\steamapps\common\Cry of Fear\cryoffear')
+param([string]$SteamExe,[switch]$ShowCommand,[switch]$NativeRC4,[switch]$MenuOnly,[ValidateSet('cof_campaign_story2','cof_campaign_story3','s3_start','cof_campaign_story4','s4_start','s4_start_e0','s4_start_e2')][string]$Map='cof_campaign_story2',[ValidateRange(0,5)][int]$ContinueSlot=0,[string]$GameDirectory='D:\SteamLibrary\steamapps\common\Cry of Fear\cryoffear')
 $ErrorActionPreference='Stop'
 # coop-fixes-008: on another PC the game lives elsewhere; find it through Steam.
 # v0.5: Steam's own copy of the game first; the developer default only when Steam knows none

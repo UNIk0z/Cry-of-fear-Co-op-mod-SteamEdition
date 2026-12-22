@@ -302,6 +302,7 @@ bool weapon_card(const std::string& n){return n.rfind("inventoryitems/weapons/",
 // clearExtras=false (coop-fixes-013 map-change carry): weapons the new map
 // already gave are kept; only missing ones are given.
 void equip_want(Edict* e,const SavedPlayer& saved);   // coop-runtime.hpp: keeps trying the held weapon / dual wield
+bool player_ready_for_move(Edict* e);bool move_beside_yaw(Edict* who,Edict* anchor,float yaw);   // coop-runtime.hpp (v0.13: a restore with no landing)
 void team_cards_restored(Edict* e);   // coop-runtime.hpp
 extern int restoreQuiet;
 bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose,bool clearExtras);
@@ -317,15 +318,21 @@ bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose
  if(land&&legacy&&(slot<1||slot>2))return checkpoint_fail("player slot outside the two supported landings");
  if(land&&!legacy&&(slot<1||slot>4||!saved.hasPose))return checkpoint_fail("player slot or saved pose unavailable");
  const std::string marker=legacy?"sc4_checkpoint_"+std::to_string(loadedCheckpoint.recorder)+"_p"+std::to_string(slot):std::string("sc4_coop_landing");
- std::array<float,3> landing{};float yaw=0;
+ std::array<float,3> landing{};float yaw=0;bool crouched=false,noLanding=false;
  if(!land){}
  else if(legacy){
   auto destination=find_next(nullptr,"targetname",marker.c_str());
   auto dest=vars(destination);if(!dest||std::strcmp(classname(destination),"info_teleport_destination"))return checkpoint_fail("landing marker "+marker+" missing from served map");
   landing={load<float>(dest,8),load<float>(dest,12),load<float>(dest,16)};
  }else{
-  std::array<float,3> at{};if(!find_landing(saved.origin,e,at))return checkpoint_fail("no safe landing near the saved position");
-  landing={at[0],at[1],at[2]-37.0f};yaw=saved.angles[1];
+  // v0.13 (Katz 2026-12-21: saved crouched in a vent of the subway tunnels, then on the load "inventory doesnt load"
+  // and the place was not restored; "the very least it should do is restore saved inventory"): a spot only a
+  // crouched player fits is used crouched (world-runtime.hpp find_landing_crouched), and with no spot at all the
+  // inventory still comes back and he is put beside a teammate (or stays at the map's spawn) instead of the whole
+  // restore failing before the inventory.
+  std::array<float,3> at{};yaw=saved.angles[1];
+  if(!find_landing_crouched(saved.origin,e,at,crouched))noLanding=true;
+  else landing=crouched?at:std::array<float,3>{at[0],at[1],at[2]-37.0f};
  }
  SavedPlayer current;if(!capture_player(e,current))return checkpoint_fail("initial capture: "+checkpointFailure);
  // Synchronize the fresh native inventory; every hard problem is collected
@@ -334,18 +341,28 @@ bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose
  std::string hard,soft;
  auto sync=[&]{
   if(clearExtras)for(const auto& w:current.weapons)if(std::none_of(saved.weapons.begin(),saved.weapons.end(),[&](const SavedWeapon& s){return s.name==w.name;}))if(!helper_use("cof_clearitems","message",w.name,e)){hard+=" clear:"+w.name;}
-  if(clearExtras)for(const auto& name:current.inventory)if(!name.empty()&&!weapon_card(name)&&std::find(saved.inventory.begin(),saved.inventory.end(),name)==saved.inventory.end())soft+=" extra-item:"+name;
+  // v0.13 (Katz 2026-12-21: a tester lost a weapon now and then on loading a save after the apartments, with the rifle
+  // and the spade in a full bag): a card the save does not hold (a key from before, one more fuse) stayed and took the
+  // slot of a saved weapon, which was then left out without a word (no-room). The save decides: such cards go first, as
+  // the weapons it does not hold do, counted (two fuses saved as one lose one).
+  if(clearExtras){std::map<std::string,int> keep;for(const auto& s:saved.inventory)if(!s.empty())++keep[s];
+   for(const auto& name:current.inventory){if(name.empty()||weapon_card(name))continue;if(keep[name]>0){--keep[name];continue;}
+    if(name.rfind("inventoryitems/",0)==0&&helper_use("cof_clearitems","message",name,e))soft+=" extra-item-removed:"+name;else soft+=" extra-item:"+name;}}
   SavedPlayer after;if(!capture_player(e,after)){hard+=" after-clear:"+checkpointFailure;return;}
   // v0.8 (Katz's item 4: "weapons still drop below the players"): cof_giveitems with a full inventory says
   // "Inventory full" and hands the weapon out anyway (decomp effects.cpp 6580), and it lands at the feet:
   // five carried weapons against the three slots after the crash. What does not fit stays behind.
-  std::set<std::string> noRoom;void* room=nullptr;std::size_t roomBytes=0;
+  // v0.13: with six slots, what still finds the bag full is given anyway: the game leaves it at his feet ("Inventory
+  // full", decomp effects.cpp CCofGiveItems::Use, weapons.cpp DefaultTouch), to take once he has room, instead of being
+  // gone. Only the three slots after the crash keep the v0.8 rule (nothing more than fits).
+  std::set<std::string> noRoom,atFeet;void* room=nullptr;std::size_t roomBytes=0;
   auto full=[&](){if(!player_memory(e,room,roomBytes))return false;const std::size_t slots=load<unsigned char>(room,0x1e9c)?3:6;for(std::size_t i=0;i<slots;++i){const char* c=string_at(load<int>(room,0x2200+i*4));if(!c||!*c)return false;}return true;};
-  for(const auto& w:saved.weapons)if(std::none_of(after.weapons.begin(),after.weapons.end(),[&](const SavedWeapon& s){return s.name==w.name;})){if(full()){noRoom.insert(w.name);soft+=" no-room:"+w.name;continue;}if(!helper_use("cof_giveitems","message",w.name,e))hard+=" give:"+w.name;}
+  auto three=[&](){return player_memory(e,room,roomBytes)&&load<unsigned char>(room,0x1e9c)!=0;};
+  for(const auto& w:saved.weapons)if(std::none_of(after.weapons.begin(),after.weapons.end(),[&](const SavedWeapon& s){return s.name==w.name;})){const bool bagFull=full();if(bagFull&&three()){noRoom.insert(w.name);soft+=" no-room:"+w.name;continue;}if(!helper_use("cof_giveitems","message",w.name,e))hard+=" give:"+w.name;else if(bagFull)atFeet.insert(w.name);}
   SavedPlayer armed;if(!capture_player(e,armed)){hard+=" after-weapons:"+checkpointFailure;return;}
-  for(const auto& name:saved.inventory)if(name.rfind("inventoryitems/",0)==0&&!weapon_card(name)&&std::find(armed.inventory.begin(),armed.inventory.end(),name)==armed.inventory.end()){if(full()){soft+=" no-room:"+name;continue;}if(!helper_use_pairs("cof_giveitems",{{"message",name},{"spawnflags","1"}},e))soft+=" give-item:"+name;}
+  for(const auto& name:saved.inventory)if(name.rfind("inventoryitems/",0)==0&&!weapon_card(name)&&std::find(armed.inventory.begin(),armed.inventory.end(),name)==armed.inventory.end()){const bool bagFull=full();if(bagFull&&three()){soft+=" no-room:"+name;continue;}if(!helper_use_pairs("cof_giveitems",{{"message",name},{"spawnflags","1"}},e))soft+=" give-item:"+name;else if(bagFull)soft+=" no-room (at his feet):"+name;}
   std::vector<std::pair<Edict*,void*>> list;if(!weapon_list(e,list)){hard+=" weapon-list";return;}
-  for(const auto& w:saved.weapons){if(noRoom.count(w.name))continue;auto it=std::find_if(list.begin(),list.end(),[&](const auto& item){return w.name==classname(item.first);});if(it==list.end()){hard+=" absent:"+w.name;continue;}if(load<int>(it->second,0x1dc)!=w.ammoIndex){hard+=" ammo-index:"+w.name;continue;}store(it->second,0x1e4,w.clip);if(w.name=="weapon_glock"&&saved.taclight&&glock_taclight(it->first,true)){}}   // v0.12.5: the taclight (schema 9); Deploy and ItemPostFrame set the body
+  for(const auto& w:saved.weapons){if(noRoom.count(w.name))continue;auto it=std::find_if(list.begin(),list.end(),[&](const auto& item){return w.name==classname(item.first);});if(it==list.end()){if(atFeet.count(w.name)){noRoom.insert(w.name);soft+=" no-room (at his feet):"+w.name;}else hard+=" absent:"+w.name;continue;}if(load<int>(it->second,0x1dc)!=w.ammoIndex){hard+=" ammo-index:"+w.name;continue;}store(it->second,0x1e4,w.clip);if(w.name=="weapon_glock"&&saved.taclight&&glock_taclight(it->first,true)){}}   // v0.12.5: the taclight (schema 9); Deploy and ItemPostFrame set the body
   void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n)){hard+=" memory";return;}auto ev=vars(e);store(ev,0x164,saved.health);store(p,0x21f0,saved.stamina);std::memcpy(static_cast<unsigned char*>(p)+0x2540,saved.ammo.data(),sizeof(saved.ammo));std::memcpy(static_cast<unsigned char*>(p)+0x22c8,saved.items.data(),sizeof(saved.items));store(p,0x1ef4,saved.tapes);store(p,0x22a8,saved.battery);store<unsigned char>(p,0x226c,saved.usedSyringe?1:0);
   // User report: after Continue the first recorder Use only printed the
   // first-encounter line and saved nothing. CTapeRecorder::TapeUse (1007C987)
@@ -370,7 +387,11 @@ bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose
  };
  sync();
  if(!land){}
- else if(!(legacy?helper_use("cof_teleport","target",marker,e):teleport_to(e,{landing[0],landing[1],landing[2]+37.0f},yaw)))hard+=" teleport:"+marker;
+ else if(noLanding){
+  bool beside=false;for(auto o:connected_players())if(o!=e&&player_ready_for_move(o)&&move_beside_yaw(e,o,yaw)){beside=true;break;}
+  soft+=beside?" no-landing (beside a teammate)":" no-landing (left at the map's spawn)";
+ }
+ else if(crouched?!place_crouched(e,landing,yaw):!(legacy?helper_use("cof_teleport","target",marker,e):teleport_to(e,{landing[0],landing[1],landing[2]+37.0f},yaw)))hard+=" teleport:"+marker;
  else if(auto ev=vars(e)){
   const float dx=load<float>(ev,8)-landing[0],dy=load<float>(ev,12)-landing[1],dz=load<float>(ev,16)-landing[2];
   if(!(std::isfinite(dx)&&std::isfinite(dy)&&std::isfinite(dz)&&dx*dx+dy*dy<=16&&dz>=0&&dz<=72)){char where[120]{};std::snprintf(where,sizeof(where)," landing-readback dx=%.1f dy=%.1f dz=%.1f",dx,dy,dz);hard+=where;}
@@ -518,9 +539,9 @@ bool checkpoint_continue_request(int& slot){
  std::error_code error,removed;if(!std::filesystem::is_regular_file(path,error))return false;
  const auto written=std::filesystem::last_write_time(path,error);const auto age=std::filesystem::file_time_type::clock::now()-written;
  std::ifstream file(path);char text[96]{};file.read(text,sizeof(text)-1);file.close();std::filesystem::remove(path,removed);
- // Strict "COFCONT1 <1-3> <map>" with a lowercase map token and nothing else.
+ // Strict "COFCONT1 <1-5> <map>" (five save slots since v0.6.3; it took 1-3 until v0.13.1) with a lowercase map token and nothing else.
  const std::string line(text);int requested=0;std::string map;
- if(line.size()>11&&line.compare(0,9,"COFCONT1 ")==0&&line[9]>='1'&&line[9]<='3'&&line[10]==' '){
+ if(line.size()>11&&line.compare(0,9,"COFCONT1 ")==0&&line[9]>='1'&&line[9]<='5'&&line[10]==' '){
   requested=line[9]-'0';map=line.substr(11);while(!map.empty()&&(map.back()=='\r'||map.back()=='\n'||map.back()==' '))map.pop_back();
   if(map.empty()||map.size()>39||!std::all_of(map.begin(),map.end(),[](char c){return (c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_';}))requested=0;
  }
@@ -542,7 +563,7 @@ bool checkpoint_continue_request(int& slot){
 // a game-over restart of that same map without a save, before its entities spawn. Every flag set on an earlier map was
 // set before that copy and stays; only what the failed try changed on this map goes back, which is what the fresh map
 // expects (the triggers that set them run again). A global the map adds itself (spawnflags 1) is absent from the copy of
-// a first visit and is added again by its env_global with its start value. The adapter writes no global of its own but Sophie's "stater" (coop-runtime.hpp roof_flag_repair).
+// a first visit and is added again by its env_global with its start value. The adapter writes no global of its own but the story toggles that must be on (coop-runtime.hpp story_flags_repair).
 void map_entry_globals(){
  mapEntryGlobals={};const char* map=map_name();if(!scoped()||!map||!checkpoint_map(map))return;
  GlobalSnapshot g;if(global_capture(g)){mapEntryGlobals.map=map;mapEntryGlobals.globals=std::move(g);}

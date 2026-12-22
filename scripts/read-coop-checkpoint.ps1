@@ -19,7 +19,7 @@ function Test-CoopCheckpointMap([string]$Map) { return ($Map -cmatch '^s[24]_[a-
 function Test-CoopLegacyCheckpointMap([string]$Map) { return $Map -cin @('s4_start','s4_start_e0','s4_start_e2') }
 function Get-CoopContinueRequestPath([string]$GameDirectory) { return (Join-Path ([IO.Path]::GetFullPath($GameDirectory)) 'storycoop_saves\continue.request') }
 function Write-CoopContinueRequest([string]$GameDirectory,[int]$Slot,[string]$Map) {
-    if ($Slot -lt 1 -or $Slot -gt 3 -or -not (Test-CoopCheckpointMap $Map)) { throw 'Invalid Continue request.' }
+    if ($Slot -lt 1 -or $Slot -gt 5 -or -not (Test-CoopCheckpointMap $Map)) { throw 'Invalid Continue request.' }
     $path=Get-CoopContinueRequestPath $GameDirectory
     [IO.File]::WriteAllText($path,('COFCONT1 '+$Slot+' '+$Map),[Text.Encoding]::ASCII)
     return $path
@@ -29,7 +29,7 @@ function Remove-CoopContinueRequest([string]$GameDirectory) {
     if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
 }
 function Read-CoopCheckpointSlot([string]$GameDirectory,[int]$Slot) {
-    if ($Slot -lt 1 -or $Slot -gt 3) { throw 'Checkpoint slot must be 1, 2 or 3.' }
+    if ($Slot -lt 1 -or $Slot -gt 5) { throw 'Checkpoint slot must be 1 to 5.' }
     $directory=Join-Path ([IO.Path]::GetFullPath($GameDirectory)) 'storycoop_saves'
     if (-not [IO.Directory]::Exists($directory) -or ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Ordinary storycoop_saves directory not found.' }
     $primary=Join-Path $directory ('slot'+$Slot+'.cofsave')

@@ -22,7 +22,7 @@ test('collision off by default: the adapter, the save options, the cvar and the 
  assert.ok(read('native/rc4/checkpoint.hpp').includes('struct SessionOptions {bool have=false;int maxPlayers=2,collision=0,friendlyFire=0;};'));
  assert.ok(read('native/rc4/session-runtime.hpp').includes('cvar_t collisionCvar{const_cast<char*>("sc_collision"),const_cast<char*>("0"),0,0.f,nullptr};'));
  assert.ok(read('scripts/menu/sc_setup.scr').includes('\t"sc_collision"\n\t{\n\t\t"Players collide"\n\t\t{ BOOL }\n\t\t{ "0" }\n\t}'));
- const ps=read('scripts/install-story-package.ps1');assert.ok(ps.includes("-and $setupText -match 'Players collide';")&&ps.includes(",'Players collide' |"));
+ const ps=read('scripts/install-story-package.ps1');assert.ok(ps.includes("-and $setupText -match 'Players collide' -and $setupText -match 'sc_pursuer';")&&ps.includes(",'Players collide','sc_pursuer' |"));
 });
 test('quit: the relay thread says bye and parks before quit/exit; idle it leaves Steam alone',()=>{
  const r=read('native/rc4/relay-runtime.hpp');
@@ -33,10 +33,10 @@ test('quit: the relay thread says bye and parks before quit/exit; idle it leaves
 });
 test('story flags: the roof scene sets stater on, an older save with it off gets it on; a game-over restart without a save gets the arrival flags back',()=>{
  const c=read('native/rc4/coop-runtime.hpp'),k=read('native/rc4/checkpoint-runtime.hpp');
- assert.ok(c.includes('constexpr std::size_t EnvGlobalState=0xdc,EnvGlobalMode=0xe0;')&&c.includes('if(!name||std::strcmp(name,"stater")||load<int>(p,EnvGlobalMode)!=3)continue;'));
- assert.ok(read('native/rc4/adapter.cpp').includes('ladder_activate();roof_flag_activate();roof_flag_repair();pp_activate();'));
+ assert.ok(c.includes('constexpr std::size_t EnvGlobalState=0xdc,EnvGlobalMode=0xe0;')&&c.includes('if(!name||load<int>(p,EnvGlobalMode)!=3)continue;')&&c.includes('constexpr const char* StoryToggles[]={"stater",'));
+ assert.ok(read('native/rc4/adapter.cpp').includes('ladder_activate();story_flags_activate();story_flags_repair();pp_activate();'));
  // second build: present but OFF (an even number of plays with the old toggle) -> ON; absent (never played) untouched
- assert.ok(c.includes('if(!global_capture(before)||checkpoint_global(before,"stater")!=0)return;')&&c.includes('helper_use_pairs("env_global",{{"globalstate","stater"},{"triggermode","1"}},'));
+ assert.ok(c.includes('if(checkpoint_global(before,name)!=0)continue;')&&c.includes('helper_use_pairs("env_global",{{"globalstate",name},{"triggermode","1"}},'));
  assert.ok(k.includes('}else if(over==map_name()&&mapEntryGlobals.map==over){\n   const bool back=global_restore(mapEntryGlobals.globals);'));
  assert.ok(k.includes(' if(!checkpointPrepared){map_entry_globals();return;}checkpointPrepared=false;')&&k.includes('saveChoice={};mapEntryGlobals={};}'));
 });
@@ -73,7 +73,7 @@ test('v0.12.6 package: the delivered v0.12.5 third build is the parent, its own 
  const readme=read('docs/V0126_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.6')&&read('docs/V0126_START.md').includes('"Cry of Fear Co-op v0.12.6.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.6')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.12.8"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.12.8 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.13.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.13.1 developed by'));
 });
 
 test('v0.12.6 review: a departed player counts nowhere, and the next player in his slot starts fresh',()=>{

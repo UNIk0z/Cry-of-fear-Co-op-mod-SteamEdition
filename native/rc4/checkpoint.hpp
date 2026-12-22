@@ -64,6 +64,8 @@ struct Checkpoint {
  int doctorWeapon=0;
  // Schema 8: the current objective (hints key) and its custom hints file, if any.
  std::string objective,objectiveFile;
+ // Not saved: the CRC in the file this was read from (0: not read from a file). slotN.cofmap names its save by it.
+ std::uint32_t fileCrc=0;
 };
 // The three c_start aliases keep their authored landing markers and their
 // exact recorder anchors (419/421); every other RC2/RC4 alias saves anywhere.

@@ -115,7 +115,7 @@ int main(int argc,char** argv){
  // v0.3 tester log: a quit/error/crash also ends the map; that is never kept.
  lines.clear();state_deactivate();assert(logged({"not kept: the map ended without a level change"})&&!mapStates.count("s4_test"));
  state_level_change("s4_other_e0");lines.clear();state_deactivate();
- assert(mapStates.count("s4_test")&&logged({"MAPSTATE kept s4_test (s4_test_e1): saved=","runtime-monsters=1"})&&logged({"MAPSTATE gone on s4_test: ","ropeheh","ropebutton"}));
+ assert(mapStates.count("s4_test")&&logged({"MAPSTATE kept s4_test (s4_test_e1): saved=","created-in-play=1"})&&logged({"MAPSTATE gone on s4_test: ","ropeheh","ropebutton"}));
  const auto& kept=mapStates.at("s4_test");
  auto removedKey=[&](int i){return std::find(kept.removed.begin(),kept.removed.end(),spawnRecords[i].key)!=kept.removed.end();};
  assert(removedKey(1)&&removedKey(2)&&removedKey(3)&&removedKey(4)&&removedKey(9)&&!removedKey(5)&&!removedKey(6)&&!removedKey(7));
@@ -169,6 +169,28 @@ int main(int argc,char** argv){
   Checkpoint none;assert(state_checkpoint_crc(none)==0);mapStates.clear();lines.clear();state_load_slot(2,none);assert(stateLoaded&&mapStates.count("s4_test")&&logged({"MAPSTATE slot2 loaded: 1 map(s)"}));
   // A slot without a matching file: the timeline is emptied (older save).
   lines.clear();state_load_slot(3,none);assert(!stateLoaded&&mapStates.empty()&&logged({"slot3 has no matching map-state file"}));}
+ // --- v0.13 (Katz 2026-12-21): a save of an older schema finds its own map-state file. The file names the save by the CRC
+ // in the save file; written again in today's schema the same save has another CRC.
+ {const auto dir=std::filesystem::path(gameDir)/"storycoop_saves";state_load_slot(2,Checkpoint{});assert(mapStates.count("s4_test"));Checkpoint v;v.map="s4_city2_e1";v.owner="profile:host";v.recorder=1;
+  v.globals.tokens.resize(1024);v.globals.tokens[1]="GLOBAL";const unsigned char none[8]={4,0,1,0,0,0,0,0};v.globals.bytes.assign(none,none+8);
+  SavedPlayer p;p.identity=v.owner;p.health=80;p.hasPose=true;v.players.push_back(p);
+  auto b=encode_checkpoint(v);assert(!b.empty()&&b[8]==9);
+  b.resize(b.size()-v.players.size()*4);b[8]=8;const auto n=static_cast<std::uint32_t>(b.size());std::memcpy(b.data()+12,&n,4);   // schema 8: no taclight appendix
+  const auto oldCrc=state_crc(b.data()+20,b.size()-20);std::memcpy(b.data()+16,&oldCrc,4);
+  {std::ofstream f(dir/"slot4.cofsave",std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));}
+  assert(state_commit(dir,4,state_encode(mapStates,oldCrc)));
+  Checkpoint back;bool backup=false;assert(read_checkpoint(dir,4,back,backup)&&!backup&&back.fileCrc==oldCrc&&state_checkpoint_crc(back)!=oldCrc);
+  const auto keep=mapStates;mapStates.clear();lines.clear();state_load_slot(4,back);assert(stateLoaded&&mapStates.size()==keep.size()&&mapStates.count("s4_test")&&logged({"MAPSTATE slot4 loaded"}));
+  // A save of today's schema reads the same either way.
+  assert(commit_checkpoint(dir,5,v)&&read_checkpoint(dir,5,back,backup)&&back.fileCrc==state_checkpoint_crc(v));mapStates=keep;stateLoaded=false;}
+ // --- v0.13: the wall at the end of the s4_city vent goes for a player who comes from the vent, and only then.
+ {spawn_map("s4_city_e0",false);auto wall=make(40,"func_wall_toggle","walleees",0,0,0,"*56");store(ev(wall),0x10c,4);
+  auto e=&entities[1];const auto asWas=*e;const auto place=[&](float x,float y,float z){store(ev(e),8,x);store(ev(e),12,y);store(ev(e),16,z);};
+  const auto shut=[&]{return !(load<unsigned>(ev(wall),0x1a8)&FlKillMe);};lines.clear();
+  store(ev(e),0x164,80.f);store(ev(e),0x174,0);assert(!connected_players().empty());
+  place(1160,-920,162);city_vent_frame();assert(shut());place(1269,-920,300);city_vent_frame();assert(shut());
+  place(1269,-920,162);set_map("s4_city2_e1");city_vent_frame();assert(shut());set_map("s4_city_e0");
+  city_vent_frame();assert(!shut()&&load<int>(ev(wall),0x10c)==0&&logged({"VENT s4_city"}));*e=asWas;}
  // --- Older saves: a taken key item nobody holds is left for the lock that still needs it.
  {spawn_map("s4_test_e1",false);lockRecords.clear();lockRecords[&entities[4]]={serial(&entities[4]),"func_button","rope"};
   Checkpoint old;SavedPlayer p;p.identity="profile:a";old.players.push_back(p);stateLoaded=false;
@@ -258,6 +280,10 @@ int main(int argc,char** argv){
   assert(target(18)=="l1"&&target(10)==""&&logged({"trains-repaired=2"}));                     // a cycle has no stop; nothing used on exitcar
   // The trigger not used yet: the train stays at its first corner.
   old.removed.erase(std::remove(old.removed.begin(),old.removed.end(),rec(3)),old.removed.end());mapStates["s4_stad"]=old;stad("s4_stad_e1");lines.clear();state_activate();assert(target(5)=="1stop1"&&target(14)=="2stop2");
+  // v0.13.1 (s4_sewer3): the train is sent by a monster's death (TriggerCondition 4), here through the manager.
+  for(const char* condition:{"4","1"}){
+   auto boss=[&]{stad("s4_stad_e1");make(23,"monster_sewerboss","dsasdaeas",9,9,9);for(auto [k,v]:{std::pair<const char*,const char*>{"TriggerCondition",condition},{"TriggerTarget","multitrigshit"}}){KeyValue kv{const_cast<char*>("monster_sewerboss"),const_cast<char*>(k),const_cast<char*>(v),0};state_keyvalue(&entities[23],&kv);}const std::string key=state_identity(&entities[23]);world_spawned(&entities[23],false,0,key);return key;};
+   auto dead=old;const std::string mace=boss();dead.removed={mace};mapStates["s4_stad"]=dead;boss();lines.clear();state_activate();assert(target(14)==(condition[0]=='4'?"2stop2":"2stop1")&&target(5)=="1stop1");}
   mapStates=keep;}
  // --- v0.10.8: a switched light gets its saved style after its restore (CLight::Restore leaves the engine style as Spawn set it).
  {auto lamp=make(43,"light","lamp");store(pd(lamp),0x64,33);store(pd(lamp),0xfc,intern("mmamammmmammamamaaamammma"));styles.clear();
@@ -265,6 +291,33 @@ int main(int argc,char** argv){
   store(pd(lamp),0x64,5);assert(!state_light_style(lamp));store(pd(lamp),0x64,61);assert(!state_light_style(lamp));   // a global style (0-31), or one the game does not let a light change
   store(pd(lamp),0x64,40);store(pd(lamp),0xfc,0);assert(!state_light_style(lamp));auto wall=make(44,"func_wall","w");store(pd(wall),0x64,33);store(pd(wall),0xfc,intern("a"));assert(!state_light_style(wall)&&styles.size()==1);
   for(int i:{43,44}){entities[i]={};store(&entities[i],0,1);}}
+ // --- v0.13.1 (Katz 2026-12-22): what play leaves on a map is there again on a return and after a load: a key a monster
+ // left, a weapon on the floor, a delayed fire. Not a weapon in a bag, a pickup's copy for one player, a burning flare, a
+ // fire that leads out, or one a trigger_auto that is still there sends again.
+ {const auto keep=mapStates;mapStates.clear();const auto was=entities[1];spawn_map("s4_test_e1",false);state_activate();now()=50.f;
+  const auto loose=[&](int i,const char* type){auto e=make(i,type,"");store(ev(e),0x10c,1);return e;};
+  const auto later=[&](int i,const char* target){auto e=make(i,"DelayedUse","");store(ev(e),0x104,53.f);store(ev(e),0x1cc,intern(target));return e;};
+  auto key=loose(23,"item_key");store(ev(key),0x19c,&entities[1]);store(ev(key),0x1c0,666.f);store(ev(key),0x1d8,intern("inventoryitems/rope.txt"));teamCards.floor.clear();auto rifle=loose(24,"weapon_rifle");
+  auto bagged=loose(25,"weapon_glock");store(ev(bagged),0x118,0x80u);store(ev(bagged),0x10c,0);
+  auto copy=loose(26,"weapon_m16");pickupCopies[1].e[0]=copy;pickupCopies[1].serial[0]=serial(copy);auto flare=loose(27,"weapon_flare");store(ev(flare),0x160,165);
+  auto fire=later(28,"lampswitch");auto out=later(29,"sc_level_7");auto resent=later(30,"autotarget");nextFree=32;
+  auto autoTrigger=make(31,"trigger_auto","");store(ev(autoTrigger),0x1cc,intern("autotarget"));
+  assert(state_created(key,"item_key")&&state_created(rifle,"weapon_rifle")&&state_created(fire,"DelayedUse"));
+  assert(!state_created(bagged,"weapon_glock")&&!state_created(copy,"weapon_m16")&&!state_created(flare,"weapon_flare")&&!state_created(out,"DelayedUse")&&!state_created(resent,"DelayedUse")&&!state_created(autoTrigger,"trigger_auto"));
+  store(autoTrigger,0,1);assert(state_created(resent,"DelayedUse"));store(resent,0,1);pickupCopies.clear();
+  state_level_change("s4_other_e0");lines.clear();state_deactivate();assert(logged({"MAPSTATE kept s4_test (s4_test_e1)","created-in-play=4"}));   // key, rifle, m16 (no longer a copy), fire
+  spawn_map("s4_test_e0",true);now()=2.f;lines.clear();state_activate();assert(logged({"MAPSTATE restored s4_test on s4_test_e0:","recreated=4"}));
+  Edict* back=nullptr;int keys=0,rifles=0;for(int i=30;i<48;++i)if(load<int>(&entities[i],0)==0){const std::string c=classname(&entities[i]);keys+=c=="item_key";rifles+=c=="weapon_rifle";if(c=="DelayedUse")back=&entities[i];}
+  assert(teamCards.floor["inventoryitems/rope.txt"]==1);teamCards.floor.clear();   // a dropped key: picked up again it is no second one
+  assert(mapStates.at("s4_test").made&&lostKeys.pending&&!lostKeys.old);
+  {std::map<std::string,MapState> file;assert(state_decode(state_encode(mapStates,7u),7u,file)&&file.at("s4_test").made);auto old=mapStates;old.at("s4_test").made=false;assert(state_decode(state_encode(old,7u),7u,file)&&!file.at("s4_test").made);}
+  assert(keys==1&&rifles==1&&back&&std::fabs(load<float>(ev(back),0x104)-5.f)<0.001f&&stateOrphans.count(back));
+  // Its player is not in the save: it waits while nobody is there, then the first living player stands in.
+  for(int i:{1,2})store(ev(&entities[i]),0x174,2);assert(state_activator_hold(back)&&load<float>(ev(back),0x104)==2.25f&&!load<Edict*>(pd(back),0xe4));
+  store(ev(&entities[1]),0x174,0);store(ev(&entities[1]),0x164,80.f);assert(!state_activator_hold(back)&&load<Edict*>(pd(back),0xe4)==&entities[1]&&load<int>(pd(back),0xe8)==serial(&entities[1])&&stateOrphans.empty());
+  // A visit that cannot be captured leaves the one before it kept.
+  {const auto save=original[7];original[7]=nullptr;state_level_change("s4_other_e0");lines.clear();state_deactivate();original[7]=save;assert(mapStates.count("s4_test")&&logged({"MAPSTATE NOT kept","the state of the visit before stays"}));}
+  entities[1]=was;store(ev(&entities[2]),0x174,0);mapStates=keep;}
  // --- New campaign.
  mapStates["x"]={};stateLoaded=true;state_reset();assert(mapStates.empty()&&!stateLoaded);
  // v0.12.3 (a tester's game ended mid-save and at a long level change, no crash log): every capture took a new 24 MB
