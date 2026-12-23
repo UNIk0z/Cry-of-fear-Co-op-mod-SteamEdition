@@ -392,14 +392,14 @@ int main(int argc,char** argv){
   assert(logged({"FALL player=2 died in a fall zone; body moved beside player=1"})&&origin(&entities[2])[2]>=36.f&&origin(&entities[1])[2]==36.f);
   place(&entities[2],0,0,-480);lines.clear();fall_frame(&entities[2]);assert(lines.empty()&&origin(&entities[2])[2]==-480.f);   // once per death
   store(ev(&entities[2]),0x174,0);store(ev(&entities[2]),0x164,90.f);place(&entities[2],-3000,0,36);fallWatch.clear();store(&entities[13],0,1);
-  // v0.14.2: a pit without a trigger_hurt (s4_forest6): dead 400 units under where he last stood is a fall; less is not.
+  // v0.14.1: a pit without a trigger_hurt (s4_forest6): dead 400 units under where he last stood is a fall; less is not.
   const auto drop=[&](float from,int movetype,int flags){auto v=ev(&entities[2]);fallWatch.clear();fallBacks.clear();store(v,0x174,0);store(v,0x164,90.f);store(v,0x108,movetype);store(v,0x1a8,flags);place(&entities[2],0,0,from);fall_frame(&entities[2]);
    store(v,0x1a8,0);store(v,0x108,3);place(&entities[2],0,0,-200);fall_frame(&entities[2]);place(&entities[2],0,0,-480);store(v,0x174,2);store(v,0x164,0.f);lines.clear();fall_frame(&entities[2]);};
   drop(36.f,3,0x200);assert(logged({"FALL player=2 fell to his death; body moved beside player=1; respawns there in 2 s"})&&origin(&entities[2])[2]>=36.f&&fallBacks.count(&entities[2]));
   drop(-200.f,3,0x200);assert(lines.empty()&&origin(&entities[2])[2]==-480.f&&!fallBacks.count(&entities[2]));
   drop(36.f,5,0);assert(logged({"fell to his death"}));   // from a ladder
   store(ev(&entities[2]),0x174,0);store(ev(&entities[2]),0x164,90.f);store(ev(&entities[2]),0x1a8,0);place(&entities[2],-3000,0,36);fallWatch.clear();fallBacks.clear();}
- // --- v0.14.2: s4_forest6: the first player at the shaft's foot, below the last hatch and behind the exit door brings the others.
+ // --- v0.14.1: s4_forest6: the first player at the shaft's foot, below the last hatch and behind the exit door brings the others.
  {const int map=load<int>(globals,0x0c);store(globals,0x0c,intern("s4_forest6_e1"));followDone=0;nextFree=20;auto a=&entities[1],b=&entities[2];
   const auto stand=[&](Edict* e,float x,float y,float z,int flags){place(e,x,y,z);store(ev(e),0x1a8,flags);};
   const auto beside=[&]{return std::fabs(origin(b)[0]-origin(a)[0])<260.f&&std::fabs(origin(b)[1]-origin(a)[1])<260.f&&std::fabs(origin(b)[2]-origin(a)[2])<60.f;};
@@ -600,7 +600,7 @@ int main(int argc,char** argv){
    metro("s4_subway2st1_e4",true,true,false);mapStates["s4_subway2st3"].removed={"func_button|buttkuk1|*28|0 0 0#0"};run();assert(count(1)==1&&count(2)==1);
    metro("s4_subway2st1_e4",true,true,false);mapStates["s4_subway2st3"].removed={"func_button|buttkuk1|*28|0 0 0#0","func_button|buttkuk2|*33|0 0 0#0"};run();assert(!count(1));
    mapStates.clear();state=world;fired.clear();store(globals,0,t0);}
-  // --- v0.14.2 (Katz 2026-12-23: "the plate doesnt spawn in after dying"): the number plate of s4_asylum1.
+  // --- v0.14.1 (Katz 2026-12-23: "the plate doesnt spawn in after dying"): the number plate of s4_asylum1.
   {const auto world=state;float t=t0;minimal_globals();const char *L="cof_numeralplate_left",*R="cof_numeralplate_right";
    const auto maker=[&](int i,const char* type,int left,int id){make(i,"monstermaker",type==L?"spawnplate":"",id);mem[&entities[i]]=std::vector<unsigned char>(0x400);auto p=pd(&entities[i]);store(p,4,ev(&entities[i]));store(p,0x368,intern(type));store(p,0x36c,left);};
    const auto asylum=[&](int left,int right,bool sobbed){store(globals,0x0c,intern("s4_asylum1_e1"));start(false);t+=100.f;make(4,"cof_telephone","telephoneent",880);maker(5,L,left,881);maker(6,R,right,882);place(&entities[6],591,213,12);

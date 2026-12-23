@@ -228,7 +228,7 @@ v0.13.1 (2026-12-22):
 166. Chapter 4, first time at that door: the sockets are empty and ask for a fuse, no METROFUSES line.
 167. DownPour on, "DownPour: the Pursuer" on: play 15-20 minutes until the Pursuer appears (host log: `PURSUER due`, then `PURSUER appears at ...`). Nobody is thrown out ("Server shutting down"), and he has his DownPour look.
 168. DownPour on: a zombie dies after as many hits as on Hard (70 health). Host log: `DOWNPOUR difficulty: Nightmare's hits (33 values), monster health, ...`.
-169. Build after v0.14.1, two players, on a map with fog, rain or grey (and once with DownPour): one dies and respawns, one leaves and rejoins. His screen looks like his teammate's. Host log: `SCREEN player=N got the map's effects again: ...`.
+169. v0.14.1, two players, on a map with fog, rain or grey (and once with DownPour): one dies and respawns, one leaves and rejoins. His screen looks like his teammate's. Host log: `SCREEN player=N got the map's effects again: ...`.
 170. s4_forest6_e0, about 651 1462 -1768: one player falls into a pit under a hatch. About 2 seconds later he is back beside his teammate, not on a hatch.
 171. s4_forest6_e0: one player goes ahead: down the shaft, below the last hatch, through the exit door. At each place the one still behind is brought to him. Host log: `FOLLOW player=N at ...`.
 172. "Flashlight on F" on: the joiner leaves and rejoins, on a normal map and once while a scene runs. F works, and "Players collide" does what the host chose. If not, send the host's log: the lines `REJOIN player=N state: ...` and `LIGHT player=N F ...`.
@@ -238,7 +238,7 @@ v0.13.1 (2026-12-22):
 176. Ending 4, the final boss, two players: each sees the other whole in the wheelchair, with head, right arm and pistol, and hears his shots. Host log: `WHEELCHAIR player=N is seen whole by M`.
 177. Nightstick against a zombie on Hard: 5 body hits instead of 7. Host log at the map start: `MELEE damage x1.5`.
 178. Leave to the main menu and start the original single-player campaign in the same session: melee is as in the original game (host log: `MELEE damage: the game's own values back`).
-179. After v0.14.1, two players, both updated: one holds only the lantern. The other sees it hanging in his right hand. Host log: `HELD player=N is seen by M with models/storycoop/p_phone.mdl, lantern`. The same with a flare.
+179. v0.14.1, two players, both updated: one holds only the lantern. The other sees it hanging in his right hand. Host log: `HELD player=N is seen by M with models/storycoop/p_phone.mdl, lantern`. The same with a flare.
 180. The lantern with the branch, then with each other one-handed weapon he has (Glock, P345, revolver, VP70, switchblade, nightstick): the other sees the lantern hang from the left hand and the weapon in the right, also while walking, hitting, shooting and after a level change. Then swap: the host watches the joiner.
 181. The same with the Maglite and with a flare in place of the lantern. Switch between the phone and the lantern: the item in the hand changes with it.
 182. The phone with a pistol and the phone alone look as before (steps 145-148).

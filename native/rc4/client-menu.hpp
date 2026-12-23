@@ -249,7 +249,7 @@ void climb_keys_timer(){
  const char* command=climb_key_command(climbKeys,*reinterpret_cast<const std::uint32_t*>(at(ClientAttachCamVa)),*reinterpret_cast<const int*>(at(ClientForwardStateVa)),*reinterpret_cast<const int*>(at(ClientBackStateVa)));
  if(command)eng<void(__cdecl*)(const char*)>(39)(command);
 }
-// After v0.14.1 (Katz 2026-12-22: "i can see the phone but not the pistol"; 2026-12-23: "any pistol was missing"; whose hands
+// v0.14.1 (Katz 2026-12-22: "i can see the phone but not the pistol"; 2026-12-23: "any pistol was missing"; whose hands
 // is not known). In a player's own hands a light is the view model and the gun or melee weapon beside it is drawn apart
 // (StudioDrawHeadShield 1008C7E0), only while the "head shield" is of type 3 and on. The HeadShield message (death, a camera's
 // tv frame, the gas mask) uses the same type and state, and only the next DualWield or DualAnim turns the weapon on again. The

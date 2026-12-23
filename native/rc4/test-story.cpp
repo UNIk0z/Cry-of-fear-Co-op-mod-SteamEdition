@@ -187,7 +187,7 @@ int main(int argc,char** argv_){
  store(p,0x1e70,6);store(p,0x1e74,3);store(ev(e),0x12c,1);pose_frame(e);assert(load<int>(ev(e),0x12c)==4);
  store(globals,0x0c,3);store(ev(e),0x12c,1);pose_frame(e);assert(load<int>(ev(e),0x12c)==1);store(globals,0x0c,1);
 
- // After v0.14.1: the gun beside the light. The server's record of it is put back when the player holds the light alone.
+ // v0.14.1: the gun beside the light. The server's record of it is put back when the player holds the light alone.
  {reset_players();p=pd(e);auto dual=give_dual(e);store(p,0x1e70,3);store(p,0x1e74,2);store(ev(e),0xbc,13);store(dual,0x208,27);secondLines=0;
   second_weapon_frame(e);assert(load<int>(p,0x624)==27&&logged("SECONDWEAPON player=1 held the light alone: models/weapons/glock/v_glock.mdl given back"));
   store(p,0x624,5);second_weapon_frame(e);assert(load<int>(p,0x624)==5);                                              // it has one: left alone
@@ -242,7 +242,7 @@ int main(int argc,char** argv_){
  // failed try (P345 given, the doctor's weapon) is undone; the flags carried in stay. A save of the map then wins.
  reset_players();story_reset();story_map_changed();store<unsigned char>(pd(e),0x4cd,1);story_frame();
  reset_players();story_map_changed();story_frame();assert(endingShared==1);
- store<unsigned char>(pd(e),0x4ce,1);{const int was=load<int>(globals,0x0c);doctorShared=0;store(globals,0x0c,970);story_frame();assert(doctorShared==1);doctorShared=0;store(globals,0x0c,was);}   // v0.14.2: no choice made: the P345
+ store<unsigned char>(pd(e),0x4ce,1);{const int was=load<int>(globals,0x0c);doctorShared=0;store(globals,0x0c,970);story_frame();assert(doctorShared==1);doctorShared=0;store(globals,0x0c,was);}   // v0.14.1: no choice made: the P345
  store(pd(e),0x5b0,1);story_frame();assert(endingShared==3&&doctorShared==1);
  lines.clear();gameOverMap="s4_asylum1";story_adopt();reset_players();story_map_changed();gameOverMap.clear();story_frame();
  assert(endingShared==1&&doctorShared==0&&load<unsigned char>(pd(e),0x4cd)==1&&!load<unsigned char>(pd(e),0x4ce)&&load<int>(pd(e),0x5b0)==0);

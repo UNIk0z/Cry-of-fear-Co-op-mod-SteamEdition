@@ -565,7 +565,7 @@ void downpour_player(Edict* e,float now){
   if(bed!=s.bed){if(s.bed)downpour_bed(e,s.bed,0.f,32);downpour_bed(e,bed,volume,0);s.bed=bed;s.bedVolume=volume;}
   else if(std::fabs(volume-s.bedVolume)>=t.bedChange){downpour_bed(e,bed,volume,1);s.bedVolume=volume;}}
  if(!d.ownFog){const float reach=(std::max)(t.fearFogMin,downpour_mix(t.fogFarCalm,t.fogFarPeak)*(1.f-t.fearFog*s.fear));const int distance=static_cast<int>(reach/50.f+0.5f)*50;if(distance!=s.fogFar){s.fogFar=distance;downpour_send_fog(e,distance);}}   // v0.13: closer with his fear
- {const int g=downpour_grey(e);   // once a map (the client clears it at VidInit) and after each ResetHUD, which clears it too (hud_msg.cpp ResetHUD; v0.14.2, Katz: "on respawn ... it just doesnt give back that less saturated filter"), and again when his fear moves it by 15 (v0.13)
+ {const int g=downpour_grey(e);   // once a map (the client clears it at VidInit) and after each ResetHUD, which clears it too (hud_msg.cpp ResetHUD; v0.14.1, Katz: "on respawn ... it just doesnt give back that less saturated filter"), and again when his fear moves it by 15 (v0.13)
   if(blackWhiteMessage>0&&engine[46]&&g>0&&(!s.grey||std::abs(g-s.greySent)>=t.fearGreyStep)){s.grey=true;s.greySent=g;eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(g);eng<void(__cdecl*)()>(47)();}}
 }
 void downpour_director(float now,float dt,bool struggle,bool calm){
@@ -685,7 +685,7 @@ void downpour_twin_hide(){
  auto& w=downpourTwin;auto v=w.e&&live(w.e)&&serial(w.e)==w.serial?vars(w.e):nullptr;if(v)store(v,0x118,load<unsigned>(v,0x118)|0x80u);
  w.viewer=nullptr;w.until=-1;
 }
-// v0.14.2 (Katz 2026-12-23: "seeing the random cop model"): models/player.mdl is the game's police officer, not Simon.
+// v0.14.1 (Katz 2026-12-23: "seeing the random cop model"): models/player.mdl is the game's police officer, not Simon.
 // A teammate's outfit (his own when he is alone in the game), else plain Simon; neither loaded with this map: no figure.
 // Only a model that was loaded with the map: SET_MODEL in play never loads one. The engine keeps the pointer.
 const char* downpour_twin_model(Edict* viewer,const std::vector<Edict*>& players){
@@ -918,7 +918,7 @@ void downpour_difficulty_world(){
   char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR difficulty off: the host's difficulty %d and Hard's values back\n",static_cast<int>(s.difficulty));log(line);
  }
 }
-// v0.14.2 (Katz 2026-12-23: "increase melee damage of the melee weapons"): half as much again for every melee weapon on
+// v0.14.1 (Katz 2026-12-23: "increase melee damage of the melee weapons"): half as much again for every melee weapon on
 // co-op campaign maps, DownPour or not, at every difficulty: the values go up in skill.cfg's cvars before worldspawn reads
 // them (gamerules.cpp RefreshSkillData) and back at the first other map. Nightstick 11 -> 16.5 (a zombie of 70 health:
 // 5 hits, not 7), switchblade 6 -> 9 (8, not 12), branch 10 -> 15, axe 55 -> 82.5, sledgehammer 45 -> 67.5. The two

@@ -119,7 +119,7 @@ Edict* ladder_tracked(std::uint32_t handle){
  for(const auto& a:allocations)if(reinterpret_cast<std::uint32_t>(a.second.memory)==handle&&a.second.serial==serial(a.first))return a.first;
  return nullptr;
 }
-// v0.14.2 (Katz 2026-12-23: "if you reconnect you cant press F to turn on the flashlight and collisions are broken"): both
+// v0.14.1 (Katz 2026-12-23: "if you reconnect you cant press F to turn on the flashlight and collisions are broken"): both
 // ask +0x5AC (client.cpp 2110 refuses F, collision_hold leaves him not solid), a raw pointer nobody clears when the entity
 // behind it is freed. One that points at nothing alive any more is emptied, so it blocks neither.
 bool attached_stale_clear(Edict* e,void* p){

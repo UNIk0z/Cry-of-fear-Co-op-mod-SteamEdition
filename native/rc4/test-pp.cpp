@@ -81,7 +81,7 @@ int main(){
   assert(thinks==1&&load<float>(ev(&entities[4]),0x104)==0.f&&uses.size()==2&&uses[0].first==&entities[5]&&uses[1].first==&entities[5]);
   skipScene={};uses.clear();store(ev(z),0x168,2.f);pp_frame();assert(uses.size()==2&&uses[0].first==&entities[4]);   // fired again later, in play: it runs
   engine[29]=nullptr;engine[30]=nullptr;original[2]=nullptr;}
- // v0.14.2: a respawn or a rejoin gets the map's fog, switched rain and grey again; one blur state for everybody.
+ // v0.14.1: a respawn or a rejoin gets the map's fog, switched rain and grey again; one blur state for everybody.
  fixture_reset();make(3,"cof_blur","blurre");make(7,"rain_modify","rain");make(8,"env_fog","fog");make(9,"env_fog","off");for(int i=1;i<=2;++i){allocate(&entities[i],PlayerBytes);store(ev(&entities[i]),0x164,100.f);}
  {engine[46]=reinterpret_cast<void*>(&msg_begin);engine[47]=reinterpret_cast<void*>(&msg_end);engine[48]=reinterpret_cast<void*>(&msg_value);engine[50]=reinterpret_cast<void*>(&msg_value);
   resetHud=70;setFogMessage=71;blackWhiteMessage=72;auto fog=[&](int i,int from,int to){auto m=static_cast<unsigned char*>(alloc(&entities[i],0x100));store(m,4,ev(&entities[i]));store(m,0xdc,from);store(m,0xe0,to);};

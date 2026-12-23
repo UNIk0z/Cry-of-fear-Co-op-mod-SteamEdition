@@ -98,7 +98,7 @@ int main(int argc,char** argv){
    {0x100E92CB,{0xd9,0x9f,0x2c,0x1f,0x00,0x00}},                         // m_flDeadAutoReviveTime +0x1F2C
    {0x100195CA,{0xc7,0x80,0xa0,0x1e,0x00,0x00,0x02,0x00,0x00,0x00}}})    // freeze 768: m_iUsingComputerOrPhone +0x1EA0 = 2 (v0.9)
   if(va-ClientPreferredBase+want.size()>server.size()||!std::equal(want.begin(),want.end(),server.begin()+(va-ClientPreferredBase))){std::printf("FAIL hl.dll field use at %08X\n",va);return 1;}
- // After v0.14.1: the second weapon (client-menu.hpp second_weapon_timer, story-runtime.hpp second_weapon_frame).
+ // v0.14.1: the second weapon (client-menu.hpp second_weapon_timer, story-runtime.hpp second_weapon_frame).
  const auto le=[](std::vector<unsigned char> b,std::uint32_t va){for(int i=0;i<4;++i)b.push_back(static_cast<unsigned char>(va>>(i*8)));return b;};
  for(const auto& [va,want]:std::vector<std::pair<std::uint32_t,std::vector<unsigned char>>>{
    {0x1008BABA,le({0xa1},HeldWeaponVa)},{0x1008BABF,le({0x8b,0x0d},SecondTypeVa)},{0x1008BAD5,{0x83,0xb8,0x9c,0x00,0x00,0x00,0x0f}},{0x1008BADE,le({0xa1},SecondStateVa)},

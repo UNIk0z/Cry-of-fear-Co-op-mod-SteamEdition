@@ -191,7 +191,7 @@ int main(int argc,char** argv_){
 
  // --- #35 Black and white for the player who chose it: sent once per map, and kept on.
  sent.clear();noir_frame(p2);noir_frame(p2);noir_frame(p1);assert(count_type(81)==1&&last_type(81)->to==p2&&last_type(81)->bytes==std::vector<int>{255});   // full strength
- sent.clear();noir_hud_reset(p2);noir_frame(p2);noir_frame(p2);assert(count_type(81)==1&&last_type(81)->to==p2);   // v0.14.2: again after a respawn
+ sent.clear();noir_hud_reset(p2);noir_frame(p2);noir_frame(p2);assert(count_type(81)==1&&last_type(81)->to==p2);   // v0.14.1: again after a respawn
  message_begin(1,81,nullptr,p2);write_byte(0);message_end();assert(last_type(81)->bytes==std::vector<int>{255});   // a scene's "off" stays on for him
  message_begin(1,81,nullptr,p1);write_byte(0);message_end();assert(last_type(81)->bytes==std::vector<int>{0});   // the others as the game says
 
@@ -634,7 +634,7 @@ int main(int argc,char** argv_){
   auto doc=monster(21,"monster_doctorboss",400.f);allocate(doc,0x3a8);store(ev(doc),8,150.f);store(ev(doc),12,300.f);store(ev(doc),16,36.f);store(pd(doc),0x368,pd(p1));
   store(ev(p1),0x174,2);store(ev(p1),0x164,0.f);run(doc,320.f);assert(load<void*>(pd(doc),0x368)==pd(p2)&&seenAs==p2);
   store(ev(p1),0x174,0);store(ev(p1),0x164,100.f);
-  // v0.14.2: his sight and his line start at his right arm (bone 9), not at his entity; the player his line meets takes
+  // v0.14.1: his sight and his line start at his right arm (bone 9), not at his entity; the player his line meets takes
   // the shot; he lets go after 1 s without a line and takes turns after 5 s.
   {void* const traceBefore=engine[31];void* const boneBefore=engine[77];static std::array<float,3> arm{};static float walls=1e9f;static Edict* inLine=nullptr;static bool fromArm=true;
    engine[77]=reinterpret_cast<void*>(+[](const Edict*,int bone,float* at,float*){assert(bone==9);for(int k=0;k<3;++k)at[k]=arm[static_cast<std::size_t>(k)];});
@@ -654,7 +654,7 @@ int main(int argc,char** argv_){
   store(ev(p1),0x174,2);store(ev(p1),0x164,0.f);run(simon,323.f);assert(load<void*>(pd(simon),0x38c)==pd(p2));
   store(ev(p1),0x174,0);store(ev(p1),0x164,100.f);
   store(pd(p2),0x390,0u);store(pd(simon),0x38c,pd(p1));run(simon,324.f);assert(load<void*>(pd(simon),0x38c)==pd(p1));
-  // v0.14.2: his teammates see him whole in the chair (the map's own sicksimond.mdl), and hear his shots from there.
+  // v0.14.1: his teammates see him whole in the chair (the map's own sicksimond.mdl), and hear his shots from there.
   {chairModel=77;playSfxMessage=93;const auto put=[&](bool on){store(pd(p2),0x390,on?static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(chair)):0u);store(pd(p2),0x394,323);};
    std::array<unsigned char,0x200> st{};const auto see=[&](Edict* viewer){st.fill(0);store(st.data(),StateModel,5);store<float>(st.data(),StateOrigin+8,-120.f);return chair_state(st.data(),chair,viewer);};
    put(true);lines.clear();assert(see(p1)&&load<int>(st.data(),StateModel)==77&&load<int>(st.data(),StateSequence)==5&&load<float>(st.data(),StateFrame)<=95.3f&&std::fabs(load<float>(st.data(),StateOrigin+8)+79.8f)<.01f&&logged("WHEELCHAIR player=2 is seen whole by 1"));
@@ -1079,7 +1079,7 @@ int main(int argc,char** argv_){
   cvars["sc_downpour"]=0;lines.clear();downpour_difficulty_world();
   assert(cvars["difficulty"]==2&&cvars["sk_zombie_dmg_one_slash3"]==13&&cvars["sk_zombie_health3"]==70&&cvars["sk_taller_dmg_punch3"]==40&&logged("DOWNPOUR difficulty off: the host's difficulty 2"));
   lines.clear();downpour_difficulty_world();assert(lines.empty());
-  // v0.14.2 (Katz 2026-12-23): melee weapons hit half as hard again on campaign maps, once, and the game's values come back.
+  // v0.14.1 (Katz 2026-12-23): melee weapons hit half as hard again on campaign maps, once, and the game's values come back.
   cvars["sk_cof_nightstick1"]=cvars["sk_cof_nightstick4"]=11;cvars["sk_cof_axe3"]=55;cvars["sk_cof_weapon_melee4"]=5;
   lines.clear();melee_damage_world();melee_damage_world();
   assert(cvars["sk_cof_nightstick1"]==16.5f&&cvars["sk_cof_nightstick4"]==16.5f&&cvars["sk_cof_axe3"]==82.5f&&cvars["sk_cof_weapon_melee4"]==7.5f&&logged("MELEE damage x1.5"));
@@ -1115,7 +1115,7 @@ int main(int argc,char** argv_){
    downpour_fear(p1,s,100.f,both,true);assert(s.fear==0.f&&!downpour_most_afraid());   // the calm
    downpourTwin.e=&entities[30];downpourTwin.serial=serial(&entities[30]);downpourTwin.viewer=p1;
    assert(downpour_twin_skip(&entities[30],p2)&&!downpour_twin_skip(&entities[30],p1)&&!downpour_twin_skip(&entities[31],p2));downpourTwin={};
-   // v0.14.2: the figure is Simon or the teammate's outfit, a model loaded with the map, never the game's police officer.
+   // v0.14.1: the figure is Simon or the teammate's outfit, a model loaded with the map, never the game's police officer.
    {const auto indexBefore=climbIndex;const auto statesBefore=modelStates;const int freeBefore=nextFree;const float t0=load<float>(globals,0);
     static std::string set;set.clear();
     using SetFn=void(*)(Edict*,const char*);SetFn setModel=[](Edict*,const char* m){set=m;};void* setBefore=engine[2];engine[2]=reinterpret_cast<void*>(setModel);

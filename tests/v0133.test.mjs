@@ -100,7 +100,7 @@ test('v0.13.3 package: v0.13.2 is the parent, its own README and start page',()=
  assert.ok(pack.includes("v0132=args[6]==='v0132'||v0133,")&&pack.includes("id:'v0.13.3',version:'v0.13.3',parentCatalog:V0132_PARENT"));
  assert.equal(pack.split('v0133?V0132_PARENT:v0132?V0131_PARENT:').length,3);
  assert.ok(read('docs/V0133_RELEASE.md').startsWith('# Cry of Fear co-op v0.13.3')&&read('docs/V0133_START.md').includes('"Cry of Fear Co-op v0.13.3.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.1 developed by'));
 });
 
 test('the gun beside the light: both repairs are called, and the client logs what it draws', () => {

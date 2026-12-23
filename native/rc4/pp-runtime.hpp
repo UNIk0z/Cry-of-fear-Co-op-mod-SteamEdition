@@ -44,7 +44,7 @@ Edict* pp_activator(const PostProcess& pp){
 bool carry_settled(Edict* e);   // coop-runtime.hpp
 struct WheelchairOn {Edict* mode=nullptr;int serial=-1;std::set<std::pair<Edict*,int>> riders;};
 WheelchairOn wheelchairOn;
-// v0.14.2 (Katz 2026-12-23: "on respawn filter break"): the map's screen effects after a respawn or a rejoin. A respawn is
+// v0.14.1 (Katz 2026-12-23: "on respawn filter break"): the map's screen effects after a respawn or a rejoin. A respawn is
 // a new Spawn: the game sends ResetHUD, whose client code clears the fog (hud_msg.cpp 401), and Spawn empties the player's rain
 // (player.cpp 7180); env_fog only sends when it is switched (effects.cpp CEnvFog::SendData), and named rain comes from the
 // fan-out below. So whoever fell in s4_subwaysick1 had no black fog any more. A player who joins later also misses
@@ -107,7 +107,7 @@ void wheelchair_aside(Edict* player,Edict* mode,int k){
 // +0xDC..+0xF0, player Rain_dripsPerSecond..Rain_nextFadeUpdate at
 // +0x27DC..+0x2808 (pinned save tables) and Rain_needsUpdate +0x280C (the int
 // after them in player.h; hl.dll sets it with "mov [reg+280Ch],1").
-// only (v0.14.2): that player alone, without the fade.
+// only (v0.14.1): that player alone, without the fade.
 void rain_apply(Edict* modify,Edict* only){
  if(!live(modify)||std::strcmp(classname(modify),"rain_modify")||!engine[64]||!globals)return;
  void* mp=eng<void*(__cdecl*)(Edict*)>(64)(modify);if(!mp||load<void*>(mp,4)!=vars(modify))return;

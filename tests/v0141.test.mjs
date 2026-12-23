@@ -13,8 +13,15 @@ test('the two ways that only open from the other side are open for players who c
 
 test('v0.14.1 package: the published v0.14.0 is the parent, its own README and start page',()=>{
  const pack=read('scripts/package-state-rc4.mjs');assert.equal(V0140_PARENT,'bf9f46ee300fe571de5f07b28434da758945d3a51ecf8ba85d5a2069fb590815');
- assert.ok(pack.includes("v0141=args[6]==='v0141'||v0142,v0140=args[6]==='v0140'||v0141,")&&pack.includes("id:'v0.14.1',version:'v0.14.1',parentCatalog:V0140_PARENT"));
- assert.equal(pack.split('v0141?V0140_PARENT:v0140?V0134_PARENT:').length,3);
+ assert.ok(pack.includes("v0141=args[6]==='v0141',v0140=args[6]==='v0140'||v0141,")&&pack.includes("id:'v0.14.1',version:'v0.14.1',parentCatalog:V0140_PARENT"));
+ assert.equal(pack.split('(v0141?V0140_PARENT:v0140?V0134_PARENT:').length,3);
  assert.ok(read('docs/V0141_RELEASE.md').startsWith('# Cry of Fear co-op v0.14.1')&&read('docs/V0141_START.md').includes('"Cry of Fear Co-op v0.14.1.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.1 developed by'));
+});
+
+test('v0.14.1: the playtest fixes run where the game needs them',()=>{
+ const adapter=read('native/rc4/adapter.cpp');
+ assert.ok(adapter.includes('if(world)melee_damage_world();')&&adapter.indexOf('melee_damage_world();')<adapter.indexOf('native<int(__cdecl*)(Edict*)>(1)(e)'));   // before the game rules read skill.cfg's values
+ for(const frame of ['plates_frame();','follow_frame();','wheelchair_frame();'])assert.ok(adapter.includes(frame),frame);
+ assert.ok(read('native/rc4/downpour-runtime.hpp').includes('constexpr float MeleeBoost=1.5f;'));
 });

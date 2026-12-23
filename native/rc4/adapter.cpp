@@ -43,7 +43,7 @@ void keypad_reset();
 void story_reset();
 void rejoin_reset();
 void carry_reset();void give_reset();void give_owed_reset();void give_lookup(Edict*,const char*,const char*,Edict*);void regroup_lookup(Edict*,const char*,const char*,Edict*);void give_flush();bool hide_player_from(Edict*,Edict*);void door_music(const char*,int,float);
-void screen_hud_reset(Edict* e);void screen_wire_begin(int dest,int type);void screen_wire_byte(int value);   // pp-runtime.hpp (v0.14.2)
+void screen_hud_reset(Edict* e);void screen_wire_begin(int dest,int type);void screen_wire_byte(int value);   // pp-runtime.hpp (v0.14.1)
 void light_hud_reset(Edict* e);   // session-runtime.hpp (v0.10.8)
 void downpour_hud_reset(Edict* e);void downpour_fade_begin(int dest,int type,Edict* e);void downpour_fade_short(int value);int downpour_rain_short(int value);bool downpour_quiet_sample(const char* sample);   // downpour-runtime.hpp
 bool logo_begin(int,int,Edict*);bool logo_write(int);bool logo_end();bool score_begin(int,int,Edict*);bool score_write(int,int);bool score_end();void score_reset();void score_sync();void player_packet(Edict*,Edict*);extern int scoreInfoMessage;
@@ -147,7 +147,7 @@ bool outline_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.
 bool flare_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.12.5)
 bool held_state(void* state,Edict* e,Edict* host);   // story-runtime.hpp (v0.13.3)
 int climb_packet(Edict* e,Edict* host,Edict*& climber);void climb_state(void* state,Edict* climber,Edict* host,int how);bool climb_body_hidden(Edict* e,Edict* host);void climb_body_state(void* state,Edict* e,Edict* host);bool climb_settling(Edict* e,Edict* host);   // story-runtime.hpp (v0.13.4)
-bool chair_state(void* state,Edict* e,Edict* host);bool chair_body_hidden(Edict* e,Edict* host);void shot_wire_begin(int dest,int type,Edict* e);float shot_wire_coord(float value);   // story-runtime.hpp (v0.14.2)
+bool chair_state(void* state,Edict* e,Edict* host);bool chair_body_hidden(Edict* e,Edict* host);void shot_wire_begin(int dest,int type,Edict* e);float shot_wire_coord(float value);   // story-runtime.hpp (v0.14.1)
 bool climb_camera_for(Edict* e,Edict* host);bool ladder_let_go(Edict* e,const char* why,bool tell);   // ladder-runtime.hpp (v0.12.5, v0.12.7)
 bool player_force_visible(Edict* e,Edict* host);void player_forced_log(Edict* e,Edict* host,bool shown);   // coop-runtime.hpp (v0.6)
 bool downpour_twin_skip(Edict* e,Edict* host);void downpour_difficulty_spawned();   // downpour-runtime.hpp (v0.13)
@@ -191,7 +191,7 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  if(result&&player&&state&&!hide)outline_state(state,e,host);   // v0.10: far teammates outlined (sc_outline)
  if(result&&player&&state&&!hide)flare_state(state,e,host);   // v0.12.5: a teammate's hand flare lights for everyone
  if(result&&player&&state&&!hide)held_state(state,e,host);   // v0.13.3: what a dual wielder holds
- if(result&&!player&&state)chair_state(state,e,host);   // v0.14.2: a teammate in the wheelchair has his arm and head
+ if(result&&!player&&state)chair_state(state,e,host);   // v0.14.1: a teammate in the wheelchair has his arm and head
  if(result&&!player&&state)pickup_unblocking(state,e);   // v0.10.2: pickup copies block nobody
  return result;
 }
@@ -502,7 +502,7 @@ bool downpour_drop_spawn(Edict* e);   // downpour-runtime.hpp: a dark copy's 3D 
 int __cdecl spawn(Edict* e){
  const bool world=std::strcmp(classname(e),"worldspawn")==0;crumb("spawn",e);
  if(downpour_drop_spawn(e))return -1;   // the engine frees it (ED_LoadFromFile)
- if(world)melee_damage_world();   // v0.14.2 (downpour-runtime.hpp)
+ if(world)melee_damage_world();   // v0.14.1 (downpour-runtime.hpp)
  if(world)downpour_difficulty_world();   // v0.13: before the game rules read skill.cfg's values (downpour-runtime.hpp phase 4)
  if(world){camera_reset();netLogged.clear();openingThinks.clear();vehiclePackets.clear();openingViews.clear();openingTimeline=-1;checkpointMapTime=load<float>(globals,0);if(verified&&std::strcmp(map_name(),"cof_campaign_story4")==0)reset();else if(verified&&std::strcmp(map_name(),"c_game_menu1")==0){menu_reset();team_hud_reset();unstuckHinted.clear();}}
  const bool computer=scoped()&&std::strcmp(classname(e),"cof_computer")==0&&(std::strcmp(map_name(),"s4_start2")==0||std::strcmp(map_name(),"s2_start2")==0)&&puzzle_before_computer_spawn(e);

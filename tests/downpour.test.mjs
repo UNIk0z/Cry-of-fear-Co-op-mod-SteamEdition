@@ -60,7 +60,7 @@ test('v0.14.1: no enemy model copy is precached after the map has loaded (a Host
  assert.equal(hits.length,33);assert.ok(!hits.some(h=>h.includes('health')));
 });
 
-test('v0.14.2: the teammate who is not there is never the police officer (models/player.mdl), only a model loaded with the map',()=>{
+test('v0.14.1: the teammate who is not there is never the police officer (models/player.mdl), only a model loaded with the map',()=>{
  assert.ok(!/"models\/player\.mdl"/.test(runtime));
  assert.ok(runtime.includes('if(!climbIndex.count(m))return nullptr;')&&runtime.includes('return path("simon");'));
 });
@@ -89,7 +89,7 @@ test('phase 3, enemies and the balance: the game\'s own darkening, the shared ke
  assert.ok(runtime.includes('if(load<int>(v,0x160)==0)store(v,0x160,t.darkFx);'));   // only a monster with no render effect of its own
  assert.ok(runtime.includes('cls="weapon_syringe"')&&runtime.includes('for(const auto& b:AmmoBoxes)'));
  assert.ok(runtime.includes('downpour_haunt(now,calm);downpour_monsters(now,calm);'));
- assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','').replaceAll('p="models/player/"+m+"/"+m+".mdl"','').replaceAll('"models/booksimon.mdl"','')));   // v0.12.0: model copies only in the DownPour models table (v0.13: the Pursuer's warning shows the game's own, precached; v0.14.2: the twin wears an outfit loaded with the map)
+ assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','').replaceAll('p="models/player/"+m+"/"+m+".mdl"','').replaceAll('"models/booksimon.mdl"','')));   // v0.12.0: model copies only in the DownPour models table (v0.13: the Pursuer's warning shows the game's own, precached; v0.14.1: the twin wears an outfit loaded with the map)
 });
 
 test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
@@ -98,7 +98,7 @@ test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the 
  assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
  const pack=read('scripts/package-state-rc4.mjs');
  assert.ok(pack.includes("v0110=args[6]==='v0110'||v0111,v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));   // v0.11.2 since 2026-12-04
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.1 developed by'));   // v0.11.2 since 2026-12-04
 });
 
 test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{

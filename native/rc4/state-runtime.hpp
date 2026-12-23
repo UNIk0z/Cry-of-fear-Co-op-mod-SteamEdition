@@ -182,7 +182,7 @@ bool state_created(Edict* e,const std::string& type){
   Edict* a=nullptr;for(int n=0;target&&*target&&n<1024;++n){a=find_next(a,"classname","trigger_auto");if(!a)break;const char* t=live(a)&&!state_doomed(a)?string_at(load<int>(vars(a),0x1cc)):nullptr;if(t&&!std::strcmp(t,target))return false;}
   return true;
  }
- if(type.rfind("cof_numeralplate_",0)==0)return true;   // v0.14.2: plates_frame below
+ if(type.rfind("cof_numeralplate_",0)==0)return true;   // v0.14.1: plates_frame below
  if(type!="item_key"&&type.rfind("weapon_",0)!=0)return false;
  if((load<unsigned>(p,0x118)&0x80u)||load<int>(p,0x10c)==0||(type=="weapon_flare"&&load<int>(p,0x160)==165))return false;
  for(const auto& [i,c]:pickupCopies)for(int k=0;k<PickupSlots;++k)if(c.e[k]==e&&c.serial[k]==serial(e))return false;
@@ -329,7 +329,7 @@ void passed_events_frame(){
   for(auto x:over)entity_retire(x);
   char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PASSEDEVENT %s: %s is over, the players came from behind it (%d way(s) opened)\n",p.map,p.event,opened);log(line);return;}
 }
-// v0.14.2 (Katz 2026-12-23: "the plate doesnt spawn in after dying", s4_asylum1_e1). The two halves of the number plate appear 16 s
+// v0.14.1 (Katz 2026-12-23: "the plate doesnt spawn in after dying", s4_asylum1_e1). The two halves of the number plate appear 16 s
 // after the players enter the sobbing room: a monstermaker makes cof_numeralplate_left, and 2 s later that one puts both halves in the
 // world, the right one where an unseen cof_numeralplate_right stands, and gives the telephone its number (decomp CoF_NumeralPlate.cpp).
 // The right one is made by its own monstermaker as the map starts. No save or kept visit had it (state_created), so after a game over

@@ -23,7 +23,7 @@ std::unordered_map<Edict*,std::string> checkpointWait;
 // map the game restarted because every player was dead (game over).
 // v0.13.4 third build (review): old once the party has left that map. Back on it without a newer save, the save is from
 // before everything done since, so neither the arrival autosave nor a game over may take it for the map's save.
-struct SessionSave {int slot=0;std::string map;bool old=false;} sessionSave;std::string gameOverMap;bool gameOverBoss=false;   // gameOverBoss: v0.14.2, the last game over was a boss fight's
+struct SessionSave {int slot=0;std::string map;bool old=false;} sessionSave;std::string gameOverMap;bool gameOverBoss=false;   // gameOverBoss: v0.14.1, the last game over was a boss fight's
 struct MapEntryGlobals {std::string map;GlobalSnapshot globals;};MapEntryGlobals mapEntryGlobals;   // v0.12.6: map_entry_globals
 std::vector<SavedPlayer>::iterator checkpoint_role_record(Edict* e);
 void carry_seed(const std::vector<SavedPlayer>& saved);
@@ -595,7 +595,7 @@ void checkpoint_world_ready(){
   auto dir=checkpoint_directory();Checkpoint value;bool backup=false;char line[200]{};
   if(over==map_name()&&sessionSave.map==over&&!sessionSave.old&&!dir.empty()&&read_checkpoint(dir,sessionSave.slot,value,backup)&&value.map==over){
    loadedCheckpoint=std::move(value);checkpointSlot=sessionSave.slot;checkpointPrepared=true;checkpointPreparedBackup=backup;
-   // v0.14.2 (Katz: "the doctor boss is impossible to beat"): the fight is saved as it begins, over the map's arrival save. Whoever
+   // v0.14.1 (Katz: "the doctor boss is impossible to beat"): the fight is saved as it begins, over the map's arrival save. Whoever
    // came to it nearly dead came back so on every try, and one death ends the try for everyone: at least half health on a retry.
    if(gameOverBoss)for(auto& p:loadedCheckpoint.players)if(p.health<BossRetryHealth)p.health=BossRetryHealth;
    std::snprintf(line,sizeof(line),"[STORYCOOP] GAME OVER restart of %s: loading the last save (slot%d)\n",over.c_str(),checkpointSlot);

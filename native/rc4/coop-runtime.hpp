@@ -630,7 +630,7 @@ void fall_back_frame(Edict* e){
 }
 struct FallWatch {int serial=-1;bool dead=false,stood=false;float ground=0;};   // ground: where his feet last held (origin z)
 std::unordered_map<Edict*,FallWatch> fallWatch;
-// v0.14.2 (Katz 2026-12-23: "cant respawn on s4_forest6_e0 ... if you fall down"): the crouch tunnel there (y 352..1900, z -1786)
+// v0.14.1 (Katz 2026-12-23: "cant respawn on s4_forest6_e0 ... if you fall down"): the crouch tunnel there (y 352..1900, z -1786)
 // has five hatches over 830-unit pits with no trigger_hurt in them, so the rule above did not see the fall: the body lay
 // at the bottom where nobody can revive it, and the player waited 30 s for the usual respawn. A player who dies 400
 // units or more below where his feet last held (ground, ladder or water) has fallen to his death, whatever the map
@@ -1181,7 +1181,7 @@ void train_escape_frame(){
   auto ground=load<Edict*>(b,0x1a0);const bool onWorld=ground&&eng<int(__cdecl*)(Edict*)>(71)(ground)==0;if(onWorld&&d<160.f*160.f)continue;move_beside_ground(o,t.who)?++moved:++failed;}
  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] TRAIN player=%d reached safety: %d partner(s) moved beside them, %d without a free spot\n",eng<int(__cdecl*)(Edict*)>(71)(t.who),moved,failed);log(line);
 }
-// --- One goes ahead, the others follow (v0.14.2) ----------------------------------------
+// --- One goes ahead, the others follow (v0.14.1) ----------------------------------------
 // Katz 2026-12-23: "once the door closes all players should be tped to the one that triggered it s4_forest6_e0 at: 651 x,
 // 1462 y, -1768 z". That spot is the crouch tunnel of five hatches that open and close by themselves. Its trigger_once
 // *11 (target dooropenso) starts them at the foot of the shaft; the way out is the last hatch (*32 at y 1816, open one
@@ -1534,7 +1534,7 @@ std::unordered_map<Edict*,BossTarget> bossTargets;std::vector<std::pair<Edict*,i
 bool boss_target_class(const char* cls){if(!std::strcmp(cls,"monster_booksimonsledgehammer"))return true;for(const char* b:BossClasses)if(!std::strcmp(cls,b))return true;return false;}
 bool boss_target_valid(Edict* p){return live(p)&&!std::strcmp(classname(p),"player")&&view_alive(p)&&client_ready(p);}
 std::array<float,3> eye_of(Edict* e){auto v=vars(e);return {load<float>(v,8)+load<float>(v,0x178),load<float>(v,12)+load<float>(v,0x17c),load<float>(v,16)+load<float>(v,0x180)};}
-// v0.14.2 (Katz 2026-12-23: "doctor fight is broken it aims only at the host and kills him behind the wall"). Two faults:
+// v0.14.1 (Katz 2026-12-23: "doctor fight is broken it aims only at the host and kills him behind the wall"). Two faults:
 //  - The Doctor's model runs between four boxes 30 to 190 units from his entity, which stays on one spot. Sight was asked
 //    from that spot, which has the crates in front of it: whoever stood on the left half of the room was never "in sight"
 //    while his gun, at box 2, covers just that half. It is asked from his right arm now (bone 9, where the game's own

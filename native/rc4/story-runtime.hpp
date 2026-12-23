@@ -199,7 +199,7 @@ void pose_frame(Edict* e){
  play_sequence(p,v,m.list[idle],idle,s.since,now);
 }
 
-// After v0.14.1 (the same report): the server keeps the weapon beside the light apart as well, m_sDualWieldViewModel (player
+// v0.14.1 (the same report): the server keeps the weapon beside the light apart as well, m_sDualWieldViewModel (player
 // +0x624, HasDualWeapon 10038DC0). SetDualWieldWeapon(0) (death, items taken) clears it and only CDualWeapon::Deploy sets it,
 // from the model it also keeps itself (m_sLeftHandWeaponModel, weapon +0x208, Deploy 100313B6). A living player who still holds
 // the dual weapon with a view model (the light) but without that one gets it back; UpdateClientData sends it to him.
@@ -225,7 +225,7 @@ void second_weapon_frame(Edict* e){
 // as optional (a leading '!', pr_cmds.c PF_precache_model_I), so a game without them can still join; only a game that
 // reported them (sc_mdl's 10th word, held_files) is sent them. entity_state_t in the pinned hl.dll's AddToFullPack:
 // sequence +0x2C (10018B11), weaponmodel +0xB4 (10018C42).
-// After v0.14.1 (Katz 2026-12-23: the lantern was not seen on the other player): each built model has the phone, lantern,
+// v0.14.1 (Katz 2026-12-23: the lantern was not seen on the other player): each built model has the phone, lantern,
 // flare and Maglite as one body part (dual-models.mjs LIGHTS). The renderer picks a weapon model's parts by the player's own
 // body number (StudioSetupModel; entity_state_t body +0x64, 8 bits in delta.lst), so body = light * 2; the lowest bit stays
 // the player's, for the game's two police heads. No model more is precached than before. CLantern::Deploy and CFlare::Deploy
@@ -406,7 +406,7 @@ void climb_state(void* state,Edict* climber,Edict* host,int how){
  if(climbLogged.size()<60&&climbLogged.insert({viewer,player,how}).second){char line[170]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CLIMB player=%d is seen climbing by %d (%s)\n",player,viewer,how==ClimbAsPlayer?"his own model":"a model of its own: the viewer's view is on a camera, or he has a player model of his own");log(line);}
 }
 
-// --- The final boss's wheelchairs, as teammates see and hear them (v0.14.2) -----------
+// --- The final boss's wheelchairs, as teammates see and hear them (v0.14.1) -----------
 // Katz 2026-12-23: "the final boss the second player model doesnt have arm and head and the gunshots cannot be heard", "only
 // teammates". Every player rides a "wheelchair" (CoF_WheelchairPlayer.cpp), and its models/player_sick.mdl is made for the rider's
 // own eyes: no head, and no right arm, which his view model draws. In the packet a TEAMMATE gets, the chair is the map's own
@@ -506,7 +506,7 @@ void story_adopt(){
 }
 void story_frame(){
  if(!scoped()||!globals)return;story_adopt();
- // v0.14.2 (Katz: "its impossible to beat the doctor", s4_attic reached with "changelevel"): his gun is chosen in s4_asylum1.
+ // v0.14.1 (Katz: "its impossible to beat the doctor", s4_attic reached with "changelevel"): his gun is chosen in s4_asylum1.
  // Without a choice he never starts (CoF_DoctorBoss.cpp MonsterThink waits for it) and cannot be hurt: the P345 then.
  if(!doctorShared&&!std::strncmp(map_name(),"s4_attic",8)){doctorShared=1;log("[STORYCOOP_RC4] DOCTOR no weapon was chosen before this map: the P345\n");}
  for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))continue;
@@ -674,7 +674,7 @@ void rejoin_frame(Edict* e){
   else std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] REJOIN player=%d restore incomplete: %.120s\n",index,checkpointFailure.c_str());
   rejoin_log(line);
  }
- // v0.14.2: what F and the collision go by, once per join, for reports of a rejoin.
+ // v0.14.1: what F and the collision go by, once per join, for reports of a rejoin.
  {void* q=nullptr;std::size_t qn=0;auto v=vars(e);const bool memory=player_memory(e,q,qn);char line[220]{};
   std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] REJOIN player=%d state: solid=%d effects=%x flags=%x attached=%d scene=%d collision=%s F=%s\n",index,load<int>(v,0x10c),load<unsigned>(v,0x118),load<unsigned>(v,0x1a8),memory&&load<std::uint32_t>(q,0x5ac)?1:0,in_scene(e)?1:0,collision_off()?"off":"on",coop_flashlight_on()?"on":"off");rejoin_log(line);}
  for(const auto& f:fanouts){
@@ -756,7 +756,7 @@ struct ScoreCapture {bool active=false;int dest=0,to=0,bytes=0,shorts=0,index=0;
 int scoreInfoMessage=0,scoreLines=0;
 extern std::map<std::pair<int,int>,float> playerPackets;
 void score_reset(){playerPackets.clear();scoreTable={};scoreSent.clear();scoreCapture={};scoreLines=0;}
-// v0.14.2: the slot's next player starts with no light and nothing "already sent" to him or about him.
+// v0.14.1: the slot's next player starts with no light and nothing "already sent" to him or about him.
 void score_forget(Edict* e){const int i=eng<int(__cdecl*)(Edict*)>(71)(e);if(i<1||i>32)return;scoreTable[i]={};
  for(auto it=scoreSent.begin();it!=scoreSent.end();)it=it->first.first==i||it->first.second==i?scoreSent.erase(it):std::next(it);
  for(auto it=playerPackets.begin();it!=playerPackets.end();)it=it->first.first==i||it->first.second==i?playerPackets.erase(it):std::next(it);}
@@ -796,7 +796,7 @@ void coop_light_press(Edict* e){
  store(v,0x168,was?32.f:0.f);native<void(__cdecl*)(Edict*)>(19)(e);const bool now=load<float>(v,0x168)==32.f;
  store(v,0x168,before);if(now)coopLights[e]=serial(e);else coopLights.erase(e);coop_light_frags(e);score_sync();
  if(now!=was&&scoreLines<120){++scoreLines;char line[100]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d co-op flashlight %s (F)\n",eng<int(__cdecl*)(Edict*)>(71)(e),now?"on":"off");log(line);}
- // v0.14.2: a press the game refused, or a light he is not shown, says why (the reports come from joiners, whose own log has nothing).
+ // v0.14.1: a press the game refused, or a light he is not shown, says why (the reports come from joiners, whose own log has nothing).
  else if((!now&&!was)||(now&&!coop_light_seen(eng<int(__cdecl*)(Edict*)>(71)(e),e,score_own_flags(e),eng<int(__cdecl*)(Edict*)>(71)(e)))){if(scoreLines<120){++scoreLines;char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d F %s: alive=%d memory=%d attached=%d scene=%d view=%d\n",eng<int(__cdecl*)(Edict*)>(71)(e),now?"on but not shown to him":"refused by the game",view_alive(e)?1:0,memory?1:0,memory&&load<std::uint32_t>(p,0x5ac)?1:0,in_scene(e)?1:0,camera_view(e)?1:0);log(line);}}
 }
 // Each frame (light_frame): kept beside the other lights' bits; out when he is down or the host turns the option off.
