@@ -918,17 +918,17 @@ void downpour_difficulty_world(){
   char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR difficulty off: the host's difficulty %d and Hard's values back\n",static_cast<int>(s.difficulty));log(line);
  }
 }
-// v0.14.1 (Katz 2026-12-23: "increase melee damage of the melee weapons"): half as much again for every melee weapon on
-// co-op campaign maps, DownPour or not, at every difficulty: the values go up in skill.cfg's cvars before worldspawn reads
-// them (gamerules.cpp RefreshSkillData) and back at the first other map. Nightstick 11 -> 16.5 (a zombie of 70 health:
-// 5 hits, not 7), switchblade 6 -> 9 (8, not 12), branch 10 -> 15, axe 55 -> 82.5, sledgehammer 45 -> 67.5. The two
-// switchblades, fists and a gun's own blow (the game rounds that one down) too.
+// v0.14.1 (Katz 2026-12-23: "increase melee damage of the melee weapons", then "melee weapons do more damage on downpour
+// only"): half as much again for every melee weapon while DownPour is on; without it the game's own damage. The values go up
+// in skill.cfg's cvars before worldspawn reads them (gamerules.cpp RefreshSkillData) and back at the first map without
+// DownPour. Nightstick 11 -> 16.5 (a zombie of 70 health: 5 hits, not 7), switchblade 6 -> 9 (8, not 12), branch 10 -> 15,
+// axe 55 -> 82.5, sledgehammer 45 -> 67.5. The two switchblades, fists and a gun's own blow (the game rounds that one down) too.
 constexpr float MeleeBoost=1.5f;
 constexpr const char* MeleeHits[8]={"sk_cof_nightstick","sk_cof_switchblade","sk_cof_2switchblade","sk_cof_branch","sk_cof_axe","sk_cof_sledgehammer","sk_cof_punch","sk_cof_weapon_melee"};
 struct MeleeSkill {bool applied=false;std::array<float,32> own{};};MeleeSkill meleeSkill;
 void melee_damage_world(){
- if(!engine[57]||!engine[59])return;const char* map=globals?map_name():nullptr;auto& s=meleeSkill;
- const bool want=scoped()&&campaign_map()&&map&&std::strcmp(map,"cof_campaign_story4");if(want==s.applied)return;
+ if(!engine[57]||!engine[59])return;auto& s=meleeSkill;
+ const bool want=downpour_wanted();if(want==s.applied)return;
  auto get=eng<float(__cdecl*)(const char*)>(57);auto set=eng<void(__cdecl*)(const char*,float)>(59);char name[48]{};
  for(std::size_t i=0;i<s.own.size();++i){std::snprintf(name,sizeof(name),"%s%u",MeleeHits[i/4],static_cast<unsigned>(i%4+1));
   if(want){s.own[i]=get(name);set(name,s.own[i]*MeleeBoost);}else set(name,s.own[i]);}

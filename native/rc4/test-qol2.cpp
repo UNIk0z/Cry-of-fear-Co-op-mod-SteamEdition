@@ -1079,12 +1079,14 @@ int main(int argc,char** argv_){
   cvars["sc_downpour"]=0;lines.clear();downpour_difficulty_world();
   assert(cvars["difficulty"]==2&&cvars["sk_zombie_dmg_one_slash3"]==13&&cvars["sk_zombie_health3"]==70&&cvars["sk_taller_dmg_punch3"]==40&&logged("DOWNPOUR difficulty off: the host's difficulty 2"));
   lines.clear();downpour_difficulty_world();assert(lines.empty());
-  // v0.14.1 (Katz 2026-12-23): melee weapons hit half as hard again on campaign maps, once, and the game's values come back.
+  // v0.14.1 (Katz 2026-12-23): melee weapons hit half as hard again on DownPour only, once, and the game's values come back.
   cvars["sk_cof_nightstick1"]=cvars["sk_cof_nightstick4"]=11;cvars["sk_cof_axe3"]=55;cvars["sk_cof_weapon_melee4"]=5;
-  lines.clear();melee_damage_world();melee_damage_world();
+  cvars["sc_downpour"]=0;lines.clear();melee_damage_world();assert(cvars["sk_cof_nightstick1"]==11&&cvars["sk_cof_axe3"]==55&&lines.empty());   // without DownPour the game's own damage
+  cvars["sc_downpour"]=1;melee_damage_world();melee_damage_world();
   assert(cvars["sk_cof_nightstick1"]==16.5f&&cvars["sk_cof_nightstick4"]==16.5f&&cvars["sk_cof_axe3"]==82.5f&&cvars["sk_cof_weapon_melee4"]==7.5f&&logged("MELEE damage x1.5"));
   store(globals,0x0c,intern("c_game_menu1"));melee_damage_world();assert(cvars["sk_cof_nightstick1"]==11&&cvars["sk_cof_axe3"]==55&&logged("own values back"));
-  store(globals,0x0c,intern("s4_apartment1_e0"));lines.clear();
+  store(globals,0x0c,intern("s4_apartment1_e0"));melee_damage_world();assert(cvars["sk_cof_nightstick1"]==16.5f);
+  cvars["sc_downpour"]=0;lines.clear();melee_damage_world();assert(cvars["sk_cof_nightstick1"]==11&&cvars["sk_cof_weapon_melee4"]==5&&logged("own values back"));lines.clear();   // the host turned DownPour off
   // Nightmare stamina on a DownPour map at difficulty 3.
   {downpour.on=true;cvars["difficulty"]=3;void* p=nullptr;std::size_t n=0;if(player_memory(p1,p,n)){store<unsigned char>(p,PlayerNightmare,0);nightmare_frame(p1);assert(load<unsigned char>(p,PlayerNightmare)==1);}downpour.on=false;}
   // Bonus health: 150 with two players (a respawn's 100 raised, a hurt player keeps his wound), never above the maximum.

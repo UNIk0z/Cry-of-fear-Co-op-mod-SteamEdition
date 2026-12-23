@@ -236,8 +236,8 @@ v0.13.1 (2026-12-22):
 174. Die in the Doctor fight with little health before it: the next try starts with at least 50.
 175. s4_asylum1_e1: enter the sobbing room, die before and after the plate appears, start again: both halves come (about 16 s after entering the room) and combine. Also with a save and with leaving the map and coming back. Host log if a half had to be made again: `PLATE ... was lost: made again`.
 176. Ending 4, the final boss, two players: each sees the other whole in the wheelchair, with head, right arm and pistol, and hears his shots. Host log: `WHEELCHAIR player=N is seen whole by M`.
-177. Nightstick against a zombie on Hard: 5 body hits instead of 7. Host log at the map start: `MELEE damage x1.5`.
-178. Leave to the main menu and start the original single-player campaign in the same session: melee is as in the original game (host log: `MELEE damage: the game's own values back`).
+177. DownPour on, nightstick against a zombie: 5 body hits instead of 7. Host log at the map start: `MELEE damage x1.5`. DownPour off, on Hard: 7 hits and no such line.
+178. After a DownPour game, leave to the main menu and start the original single-player campaign in the same session: melee is as in the original game (host log: `MELEE damage: the game's own values back`).
 179. v0.14.1, two players, both updated: one holds only the lantern. The other sees it hanging in his right hand. Host log: `HELD player=N is seen by M with models/storycoop/p_phone.mdl, lantern`. The same with a flare.
 180. The lantern with the branch, then with each other one-handed weapon he has (Glock, P345, revolver, VP70, switchblade, nightstick): the other sees the lantern hang from the left hand and the weapon in the right, also while walking, hitting, shooting and after a level change. Then swap: the host watches the joiner.
 181. The same with the Maglite and with a flare in place of the lantern. Switch between the phone and the lantern: the item in the hand changes with it.

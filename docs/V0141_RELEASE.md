@@ -12,7 +12,7 @@ v0.14.0 plus the items below. Maps are byte-identical to v0.14.0. These changes 
 | After a death in a boss fight | Everyone starts the next try with at least 50 health |
 | The number plate (s4_asylum1) | Both halves also come after dying, loading a save, or leaving the map and coming back |
 | Ending 4, the last boss | You see your teammate in the wheelchair with head, arm and pistol, and you hear his shots |
-| Melee weapons | 50% more damage on co-op maps, at every difficulty, fists too. The nightstick needs 5 hits instead of 7 for a zombie on Hard. The original single-player game is unchanged |
+| DownPour: melee weapons | 50% more damage while DownPour is on, fists too. The nightstick needs 5 hits instead of 7 for a zombie. Without DownPour melee damage is the game's own |
 | Lantern, flare and Maglite | You see them in your teammate's hands: the lantern and the flare alone or together with a one-handed weapon, the Maglite together with one |
 | Pistol missing beside the phone | The cause is not known. If the weapon beside the light goes off in your own hands, the game turns it on again after half a second. The log now says what each player's game shows |
 | DownPour: the figure in the fog | A frightened player who sees a teammate who is not there now sees Simon or that teammate's outfit, not the police officer |

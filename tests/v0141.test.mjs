@@ -24,4 +24,5 @@ test('v0.14.1: the playtest fixes run where the game needs them',()=>{
  assert.ok(adapter.includes('if(world)melee_damage_world();')&&adapter.indexOf('melee_damage_world();')<adapter.indexOf('native<int(__cdecl*)(Edict*)>(1)(e)'));   // before the game rules read skill.cfg's values
  for(const frame of ['plates_frame();','follow_frame();','wheelchair_frame();'])assert.ok(adapter.includes(frame),frame);
  assert.ok(read('native/rc4/downpour-runtime.hpp').includes('constexpr float MeleeBoost=1.5f;'));
+ assert.match(read('native/rc4/downpour-runtime.hpp'),/void melee_damage_world\(\)\{[^}]*?const bool want=downpour_wanted\(\);if\(want==s\.applied\)return;/);   // DownPour only
 });
