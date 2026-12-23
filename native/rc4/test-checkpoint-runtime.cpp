@@ -258,6 +258,11 @@ int main(int argc,char** argv){
  {fresh();store(g.data(),0x0c,2);sessionSave={1,"s4_start_e0"};store(ev(&edicts[1]),0x174,2);store(ev(&edicts[2]),0x174,2);logged.clear();checkpoint_game_over_check();
   assert(gameOverMap=="s4_start_e0"&&logged_line({"GAME OVER on s4_start_e0"}));
   checkpointWorldStarted=false;loadingCheckpoint=false;checkpoint_world_ready();assert(loadingCheckpoint&&gameOverMap.empty()&&logged_line({"GAME OVER restart of s4_start_e0: loading the last save (slot1)"}));
+  // v0.14.2: a retry after a boss fight starts with at least half health; any other game over gives back what was saved.
+  {const auto dir=checkpoint_directory();Checkpoint low;bool bak=false;assert(read_checkpoint(dir,1,low,bak)&&!low.players.empty());const auto had=low.players;low.players[0].health=12.f;assert(commit_checkpoint(dir,1,low));
+   for(const bool boss:{false,true}){sessionSave={1,"s4_start_e0"};forcedGameOver=boss;if(!boss)gameOverMap="s4_start_e0",gameOverBoss=false;else checkpoint_game_over_check();
+    checkpointWorldStarted=false;loadingCheckpoint=false;checkpoint_world_ready();assert(loadingCheckpoint&&loadedCheckpoint.players[0].health==(boss?50.f:12.f));}
+   low.players=had;assert(commit_checkpoint(dir,1,low));sessionSave={1,"s4_start_e0"};checkpointWorldStarted=false;loadingCheckpoint=false;gameOverMap="s4_start_e0";gameOverBoss=false;checkpoint_world_ready();}
   fresh();store(g.data(),0x0c,2);store(ev(&edicts[2]),0x174,2);checkpoint_game_over_check();assert(gameOverMap.empty());   // one player alive: no game over
   // v0.12.6 review: that one has left; his body stays with its health (the game's own count leaves him out): a game over.
   store(ev(&edicts[1]),0x264,1.f);checkpoint_game_over_check();assert(gameOverMap=="s4_start_e0");gameOverMap.clear();store(ev(&edicts[1]),0x264,0.f);

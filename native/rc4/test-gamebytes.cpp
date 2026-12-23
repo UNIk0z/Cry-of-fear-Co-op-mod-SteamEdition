@@ -24,6 +24,29 @@ void apply(const char* name,const std::vector<ClientPatch>& list,std::vector<uns
  std::string why;const int result=patch_apply(use,image.data(),image.size(),ClientPreferredBase,why);
  if(result!=1){std::printf("FAIL %s%s: result %d %s\n",name,undo?" (undo)":"",result,why.c_str());std::exit(1);}
 }
+// v0.14.1: the game's own light function (10065260) run for real, on a copy of client.dll's bytes at its own base with a
+// small engine around it: two players' F lights, drawn for a frame of 50 models, without and with light_cost_patches.
+int lightTraces=0;std::array<std::vector<unsigned char>,33> lightEntities;struct LightTrace{unsigned char bytes[68];} lightTrace{};
+void* __cdecl light_local(){return lightEntities[1].data();}
+void* __cdecl light_entity(int i){return i>=0&&i<33&&!lightEntities[i].empty()?lightEntities[i].data():nullptr;}
+void __cdecl light_vectors(const float* a,float* f,float*,float*){const float r=3.14159265f/180;f[0]=std::cos(a[0]*r)*std::cos(a[1]*r);f[1]=std::cos(a[0]*r)*std::sin(a[1]*r);f[2]=-std::sin(a[0]*r);}
+void* __cdecl light_trace(float*,float*,int,int,int){++lightTraces;return &lightTrace;}
+float __cdecl light_clock(){return 12.5f;}
+std::vector<unsigned char> light_frame_of(const std::vector<unsigned char>& image,int flags){
+ auto at=reinterpret_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(ClientPreferredBase),image.size(),MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE));
+ if(at!=reinterpret_cast<unsigned char*>(ClientPreferredBase)){std::puts("FAIL no room for client.dll at its base");std::exit(1);}
+ std::memcpy(at,image.data(),image.size());
+ const auto put=[](std::uint32_t va,auto v){std::memcpy(reinterpret_cast<void*>(va),&v,sizeof(v));};
+ put(0x101B26D4,&light_local);put(0x101B26DC,&light_entity);put(0x101B2668,&light_vectors);put(0x101B26F4,&light_trace);put(0x101B26E0,&light_clock);
+ for(int i=0;i<33;++i){lightEntities[i].assign(0xC00,0);put(0x10556CB0+i*0x14,i==1||i==2?"player":nullptr);}   // g_PlayerInfoList[i].name
+ for(int i=1;i<3;++i){put(0x105571C8+i*0x1A,static_cast<short>(flags));   // g_PlayerExtraInfo[i].frags
+  for(int k=0;k<3;++k){store(lightEntities[i].data(),0xB54+k*4,10.f*i+k);store(lightEntities[i].data(),0xB84+k*4,100.f*i+k);}}
+ const float eyes[3]{7,8,9},look[3]{5,45,0};std::memcpy(reinterpret_cast<void*>(0x10559638),eyes,12);std::memcpy(reinterpret_cast<void*>(0x1055962C),look,12);
+ static unsigned char low[32]{};put(0x105433E0,&low[0]);   // cl_lowflashlight 0
+ lightTraces=0;for(int model=0;model<50;++model)reinterpret_cast<void(__cdecl*)()>(0x10065260)();
+ std::vector<unsigned char> lights(at+0x4CC550,at+0x4CC550+32*0x7C);for(int i=1;i<3;++i)lights.push_back(lightEntities[i][0x314]);
+ VirtualFree(at,0,MEM_RELEASE);return lights;
+}
 }
 int main(int argc,char** argv){
  if(argc<2||!std::filesystem::is_regular_file(std::filesystem::path(argv[1])/"cl_dlls"/"client.dll")){std::puts("SKIP patch lists: no game folder given");return 0;}
@@ -38,6 +61,17 @@ int main(int argc,char** argv){
   if(!at(0x1008DB5C,{0xf3,0x0f,0x10,0x80,0x54,0x0b,0x00,0x00,0xc7,0x80,0x54,0x0b})||!at(0x1008DB6E,{0x8b,0x43,0x30,0xf3,0x0f,0x11,0x85})||!at(0x1008DB83,{0x8b,0x43,0x30})||!at(0x1008DB90,{0x8b,0x43,0x30})){std::puts("FAIL teammate light pitch store");return 1;}
   apply("teammate_light_patches",teammate_light_patches(),own);
   if(!at(0x1008DB86,{0xf3,0x0f,0x11,0x80,0xa0,0x0b,0x00,0x00,0x66,0x90,0x8b,0x43,0x30})||!at(0x10065594,{0xf3,0x0f,0x10,0x83,0xa0,0x0b,0x00,0x00})||!at(0x10065577,{0xf3,0x0f,0x10,0x83,0x58,0x0b,0x00,0x00})||!at(0x10065587,{0xf3,0x0f,0x10,0x83,0x5c,0x0b,0x00,0x00})){std::puts("FAIL teammate light after the patch");return 1;}}
+ {auto before=client,after=client;const auto is=[&](std::uint32_t va,std::vector<unsigned char> want){return std::equal(want.begin(),want.end(),client.begin()+(va-ClientPreferredBase));};
+  // the trace's arguments are taken off the stack after it; the second volume's key test, its object and call
+  if(!is(0x10065571,{0xff,0x15,0xf4,0x26,0x1b,0x10})||!is(0x1006557F,{0x83,0xc4,0x14})||!is(0x1005B43D,{0xe8,0x0e,0x8d,0x02,0x00})||!is(0x1005B447,{0x81,0x78,0x24,0x67,0xfd,0xff,0xff,0x74,0x0a,0xb9})||!is(0x1005B455,{0xe8,0xf6,0x8c,0x02,0x00,0xe8})){std::puts("FAIL light cost addresses");return 1;}
+  apply("teammate_light_patches",teammate_light_patches(),before);after=before;apply("light_cost_patches",light_cost_patches(),after);
+  for(const int flags:{0x20,0x21,0x28,0x29}){
+   const auto was=light_frame_of(before,flags);const int tracesBefore=lightTraces;const auto now=light_frame_of(after,flags);const int plain=(flags&1?1:0)+(flags&8?1:0);
+   assert(was==now&&was[was.size()-1]==1&&was[was.size()-2]==1);assert(tracesBefore==100*(plain+1)&&lightTraces==100*plain);
+   int lit=0;for(int l=0;l<32;++l){const auto* d=now.data()+l*0x7C;const int key=load<int>(d,0x24);if(!key)continue;++lit;
+    assert((key==-101||key==-102)&&load<float>(d,0xC)==700.f&&load<float>(d,0x34)==50.f&&!std::strcmp(reinterpret_cast<const char*>(d)+0x3C,"gfx/flashlight2.tga")&&load<float>(d,0)==(key==-101?7.f:200.f));}
+   assert(lit==2);}
+  std::puts("PASS flashlight work: same lights for both players, 0 instead of 100 traces for 50 models");}
  // In the order the game runs them: the co-op menu first, then each box and the hold on top of it.
  apply("client_patches",client_patches(),client);
  for(const auto& [name,list]:std::vector<std::pair<const char*,std::vector<ClientPatch>>>{{"join_box_patches",join_box_patches()},{"model_box_patches",model_box_patches()},{"menu_hold_patches",menu_hold_patches()}}){apply(name,list,client);apply(name,list,client,true);}
@@ -64,6 +98,18 @@ int main(int argc,char** argv){
    {0x100E92CB,{0xd9,0x9f,0x2c,0x1f,0x00,0x00}},                         // m_flDeadAutoReviveTime +0x1F2C
    {0x100195CA,{0xc7,0x80,0xa0,0x1e,0x00,0x00,0x02,0x00,0x00,0x00}}})    // freeze 768: m_iUsingComputerOrPhone +0x1EA0 = 2 (v0.9)
   if(va-ClientPreferredBase+want.size()>server.size()||!std::equal(want.begin(),want.end(),server.begin()+(va-ClientPreferredBase))){std::printf("FAIL hl.dll field use at %08X\n",va);return 1;}
+ // After v0.14.1: the second weapon (client-menu.hpp second_weapon_timer, story-runtime.hpp second_weapon_frame).
+ const auto le=[](std::vector<unsigned char> b,std::uint32_t va){for(int i=0;i<4;++i)b.push_back(static_cast<unsigned char>(va>>(i*8)));return b;};
+ for(const auto& [va,want]:std::vector<std::pair<std::uint32_t,std::vector<unsigned char>>>{
+   {0x1008BABA,le({0xa1},HeldWeaponVa)},{0x1008BABF,le({0x8b,0x0d},SecondTypeVa)},{0x1008BAD5,{0x83,0xb8,0x9c,0x00,0x00,0x00,0x0f}},{0x1008BADE,le({0xa1},SecondStateVa)},
+   {0x10090690,le({0xb9},SecondModelVa)},{0x100906E1,le({0xd9,0x1d},SecondTimeVa)},{0x100906E7,le({0x89,0x35},SecondSequenceVa)},{0x100906D4,le({0xff,0x15},0x101B26E0)},
+   {0x1008C805,le({0xf6,0x05},HideHudVa)},{0x1008E00D,{0xff,0xb7,0xb4,0x00,0x00,0x00}},{0x1008E013,le({0xff,0x15},ModelByIndexVa)},{0x10072710,le({0xff,0x15},0x101B26D4)}})
+  if(!bytes_at(va,want)){std::printf("FAIL second weapon read at %08X\n",va);return 1;}
+ for(const auto& [va,want]:std::vector<std::pair<std::uint32_t,std::vector<unsigned char>>>{
+   {0x10038DCA,{0x83,0xb8,0x24,0x06,0x00,0x00,0x00}},                    // HasDualWeapon: m_sDualWieldViewModel +0x624
+   {0x100313B6,{0x89,0x86,0x08,0x02,0x00,0x00}}})                        // CDualWeapon::Deploy: m_sLeftHandWeaponModel +0x208
+  if(!std::equal(want.begin(),want.end(),server.begin()+(va-ClientPreferredBase))){std::printf("FAIL second weapon field at %08X\n",va);return 1;}
+ std::puts("PASS second weapon: the client's switch, model and animation, and the server's record");
  // The spray pass reads engine data, wraps an SDK callback, and never calls a private game function.
  assert(sha_file((game.parent_path()/L"hw.dll").wstring())==SprayHwSha);
  auto hardware=mapped(game.parent_path()/"hw.dll");

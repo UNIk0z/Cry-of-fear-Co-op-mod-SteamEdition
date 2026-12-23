@@ -235,7 +235,7 @@ void down_frame(Edict* e){
  auto v=vars(e);if(!scoped()||!globals||!v||std::strcmp(classname(e),"player"))return;
  const bool dead=load<int>(v,0x174)!=0||load<float>(v,0x164)<=0;auto& s=downStates[e];
  if(s.serial!=serial(e)){s={serial(e),dead,false};return;}
- if(dead&&!s.dead){s.dead=true;s.getup=false;readingDocs.erase(e);bagsOpen.erase(e);const float o[3]={load<float>(v,8),load<float>(v,12),load<float>(v,16)};if(client_ready(e)&&!in_fatal_zone(o))down_notice(e);return;}
+ if(dead&&!s.dead){s.dead=true;s.getup=false;readingDocs.erase(e);bagsOpen.erase(e);const float o[3]={load<float>(v,8),load<float>(v,12),load<float>(v,16)};if(client_ready(e)&&!in_fatal_zone(o)&&!fell_to_death(e,o))down_notice(e);return;}
  if(dead&&!s.getup&&load<float>(v,PlayerMode)==3.f){s.getup=true;revive_groan(e);return;}
  if(!dead&&s.dead){const bool revived=s.getup;s.dead=false;s.getup=false;if(!revived)objective_remind(e,"respawned");}
 }

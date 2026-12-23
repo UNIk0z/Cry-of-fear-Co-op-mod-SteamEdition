@@ -182,6 +182,7 @@ bool state_created(Edict* e,const std::string& type){
   Edict* a=nullptr;for(int n=0;target&&*target&&n<1024;++n){a=find_next(a,"classname","trigger_auto");if(!a)break;const char* t=live(a)&&!state_doomed(a)?string_at(load<int>(vars(a),0x1cc)):nullptr;if(t&&!std::strcmp(t,target))return false;}
   return true;
  }
+ if(type.rfind("cof_numeralplate_",0)==0)return true;   // v0.14.2: plates_frame below
  if(type!="item_key"&&type.rfind("weapon_",0)!=0)return false;
  if((load<unsigned>(p,0x118)&0x80u)||load<int>(p,0x10c)==0||(type=="weapon_flare"&&load<int>(p,0x160)==165))return false;
  for(const auto& [i,c]:pickupCopies)for(int k=0;k<PickupSlots;++k)if(c.e[k]==e&&c.serial[k]==serial(e))return false;
@@ -229,6 +230,48 @@ int key_locks(const std::string& card){
 void key_back(const std::string& card,const SpawnRecord& r){
  Edict* e=pickup_spawn(r);char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s was lost: %s\n",card.c_str(),e?"back at its place on this map":"could not be put back");log(line);
 }
+// v0.14.1 (Katz 2026-12-23: "in chapter 5 there should be 2 fuses always, because we wont be able to ride the metro unless we get
+// 2 fuses in"). The two sockets beside the metro door of s4_subway2st1 are filled in Chapter 4, which opens that door; in Chapter 5
+// the players take both fuses out again (*41, *43) for the gate of s4_subway2st3. Whoever got past the door another way (a typed
+// changelevel, the Chapter 5 entry of the chapter list, a map that started again) finds them empty, each asking for a fuse.
+// Chapter 5 begins there when the one-shot trigger *40 runs multigrejer, which removes the electric lock's door "shitdoor" at once;
+// nothing removes that door in Chapter 4, so there everything stays as the game has it.
+constexpr const char* FuseCard="inventoryitems/fuse.txt";
+struct FuseSocket {const char *lock,*placed,*model;};
+constexpr FuseSocket FuseSockets[]={{"buttkuk1","multiunlo","fusemdl"},{"buttkuk2","2multiunlo","2fusemdl"}};
+Edict* one_shot_for(const char* target){
+ Edict* e=nullptr;for(int n=0;n<512;++n){e=find_next(e,"classname","trigger_once");if(!e)break;const char* to=live(e)&&!state_doomed(e)?string_at(load<int>(vars(e),0x1cc)):nullptr;if(to&&!std::strcmp(to,target))return e;}
+ return nullptr;
+}
+bool named_here(const char* name){for(auto e:skip_named(name))if(!state_doomed(e))return true;return false;}
+void metro_fuses_frame(){
+ if(!scoped()||!globals||!original[3]||state_source(map_name())!="s4_subway2st1")return;
+ static float next=0;const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+0.5f;
+ Edict* actor=nullptr;for(auto e:connected_players())if(team_settled(e)){actor=e;break;}
+ if(!actor)return;
+ const auto fire=[&](const char* name){bool any=false;for(auto e:skip_named(name))if(!std::strcmp(classname(e),"multi_manager")){native<void(__cdecl*)(Edict*,Edict*)>(3)(e,actor);any=true;}return any;};
+ const auto say=[](const char* what){char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] METROFUSES %s: %s\n",map_name(),what);log(line);};
+ if(named_here("shitdoor")){
+  // Chapter 5 has not begun on this map. It has in the story when the players come from s4_subway2st3 (_e3, only reached from the
+  // room behind Chapter 5's door) or have been there (its global sub3): the map started again, and its own event is played.
+  Edict* begin=one_shot_for("multigrejer");if(!begin)return;
+  if(std::strcmp(map_name(),"s4_subway2st1_e3")){GlobalSnapshot g;if(!global_capture(g)||checkpoint_global(g,"sub3")!=1)return;}
+  entity_retire(begin);if(fire("multigrejer"))say("Chapter 5 begins here again, the map had started over");return;}
+ // The first arrival from the tunnels hides both fuse models until they are placed. Not played yet: now, before they are shown.
+ if(Edict* first=one_shot_for("spawnmulti")){entity_retire(first);fire("spawnmulti");return;}
+ for(const auto& s:FuseSockets)if(named_here(s.lock)&&fire(s.placed))say(s.lock[7]=='1'?"the first socket had no fuse in Chapter 5, filled":"the second socket had no fuse in Chapter 5, filled");
+}
+// Taken out, but neither held, nor lying somewhere, nor in the gate: given back. Once per visit, when everyone is settled.
+void metro_fuses_lost(const std::vector<Edict*>& players){
+ if(state_source(map_name())!="s4_subway2st1"||named_here("shitdoor")||key_on_floor(FuseCard))return;
+ int taken=0,held=0;
+ for(const auto& s:FuseSockets){if(named_here(s.lock))return;for(auto e:skip_named(s.model))if(!std::strcmp(classname(e),"env_model")&&(load<unsigned>(vars(e),0x118)&0x80u)){++taken;break;}}
+ if(const auto gate=mapStates.find("s4_subway2st3");gate!=mapStates.end())taken-=static_cast<int>(std::count_if(gate->second.removed.begin(),gate->second.removed.end(),[](const std::string& k){return k.rfind("func_button|buttkuk",0)==0;}));
+ for(auto e:players)held=(std::max)(held,card_count(team_cards_of(e),FuseCard));
+ if(taken<=held)return;
+ char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] METROFUSES %d fuse(s) taken out in Chapter 5 were lost: given back\n",taken-held);log(line);
+ for(auto e:players)team_give(e,FuseCard,taken);
+}
 void lost_keys_frame(){
  if(!lostKeys.pending||!scoped()||!globals||!engine[23]||!engine[64]||!original[1]||!original[6])return;
  const float now=load<float>(globals,0);if(now<lostKeys.next&&now>=lostKeys.next-2.f)return;lostKeys.next=now+1.f;
@@ -248,6 +291,7 @@ void lost_keys_frame(){
   if(!lost(t.card)||key_locks(t.card)!=1)continue;
   char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s from %s was lost and its lock here is shut: given back\n",t.card,t.from);log(line);
   for(auto e:players)team_give(e,t.card,1);}
+ metro_fuses_lost(players);
  if(!lostKeys.old)return;
  Edict* maker=nullptr;for(int n=0;n<512;++n){   // CMonsterMaker (pinned hl.dll): m_cNumMonsters +0x36C, keyscript +0x380
   maker=find_next(maker,"classname","monstermaker");if(!maker)break;void* p=eng<void*(__cdecl*)(Edict*)>(64)(maker);auto v=vars(maker);if(!p||!v||load<void*>(p,4)!=v||load<int>(p,0x36c)!=0)continue;
@@ -266,6 +310,51 @@ void passed_doors_frame(){
    if(serial(e)!=r.serial||_stricmp(r.key.c_str(),d.key)||!live(e)||door_locked(e)!=1)continue;
    store<int>(allocations.find(e)->second.memory,0x190,0);
    char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PASSEDDOOR %s: the door for %s is unlocked, the players have been behind it (%s)\n",d.map,d.key,d.beyond);log(line);}}
+}
+// v0.14.1: PassedEvents (coop-runtime.hpp). Also in a save made while the way was shut. Nothing happens once the event has played
+// (its one-shot trigger is gone then), so a visit whose state was kept stays as it is.
+void passed_events_frame(){
+ if(!scoped()||!globals)return;
+ static float next=0;const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+0.5f;
+ for(const auto& p:PassedEvents){
+  if(std::strcmp(map_name(),p.map))continue;
+  std::vector<Edict*> over;Edict* e=nullptr;
+  for(int n=0;n<512;++n){e=find_next(e,"classname","trigger_once");if(!e)break;const char* to=live(e)&&!state_doomed(e)?string_at(load<int>(vars(e),0x1cc)):nullptr;if(to&&!std::strcmp(to,p.event))over.push_back(e);}
+  if(over.empty())return;
+  int opened=0;
+  for(auto manager:skip_named(p.event))for(const auto& name:manager_targets(manager,0))for(auto t:skip_named(name)){
+   const std::string c=classname(t);const bool shut=c=="func_breakable"||(c=="func_wall_toggle"&&load<int>(vars(t),0x10c)!=0);
+   if((!shut&&c!="env_model")||state_doomed(t))continue;over.push_back(t);if(shut)++opened;}
+  if(!opened)return;   // the manager is not what the table says: leave the event alone
+  for(auto x:over)entity_retire(x);
+  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PASSEDEVENT %s: %s is over, the players came from behind it (%d way(s) opened)\n",p.map,p.event,opened);log(line);return;}
+}
+// v0.14.2 (Katz 2026-12-23: "the plate doesnt spawn in after dying", s4_asylum1_e1). The two halves of the number plate appear 16 s
+// after the players enter the sobbing room: a monstermaker makes cof_numeralplate_left, and 2 s later that one puts both halves in the
+// world, the right one where an unseen cof_numeralplate_right stands, and gives the telephone its number (decomp CoF_NumeralPlate.cpp).
+// The right one is made by its own monstermaker as the map starts. No save or kept visit had it (state_created), so after a game over
+// or a return its maker was spent, the left one found no right one, and neither half ever came. The left maker also makes nothing while
+// a player or a monster stands under it (monstermaker.cpp TryMakeMonster), and it is asked only once.
+// While the telephone has no number the halves have not come: what is missing is made again, also in saves from before.
+void plates_frame(){
+ static float next=0,due=0;if(!scoped()||!globals||!engine[64]||!original[1]||!original[3]||!original[6]||state_source(map_name())!="s4_asylum1"){due=0;return;}
+ const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+1.f;
+ const auto players=connected_players();if(std::none_of(players.begin(),players.end(),[](Edict* e){return team_settled(e);}))return;
+ Edict* phone=find_next(nullptr,"classname","cof_telephone");if(!phone||!live(phone))return;const char* number=string_at(load<int>(vars(phone),0x1d8));if(number&&*number)return;
+ struct Half {const char* type;Edict* maker=nullptr;int left=-1;Edict* mark=nullptr;};Half l{"cof_numeralplate_left"},r{"cof_numeralplate_right"};
+ Edict* e=nullptr;for(int n=0;n<512;++n){   // CMonsterMaker: m_iszMonsterClassname +0x368, m_cNumMonsters +0x36C
+  e=find_next(e,"classname","monstermaker");if(!e)break;void* p=eng<void*(__cdecl*)(Edict*)>(64)(e);if(!p||load<void*>(p,4)!=vars(e))continue;
+  const char* made=string_at(load<int>(p,0x368));for(auto h:{&l,&r})if(made&&!std::strcmp(made,h->type)){h->maker=e;h->left=load<int>(p,0x36c);}}
+ if(!l.maker||!r.maker)return;
+ for(auto h:{&l,&r}){Edict* m=nullptr;for(int n=0;n<8;++n){m=find_next(m,"classname",h->type);if(!m)break;if(live(m)&&!state_doomed(m)){h->mark=m;break;}}}
+ const auto make=[&](const Half& h){auto v=vars(h.maker);char at[80]{};std::snprintf(at,sizeof(at),"%.1f %.1f %.1f",load<float>(v,8),load<float>(v,12),load<float>(v,16));SpawnRecord s;s.type=h.type;s.keys={{"origin",at}};
+  const bool done=pickup_spawn(s)!=nullptr;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PLATE %s was lost: %s\n",h.type,done?"made again":"could not be made");log(line);};
+ if(r.left==0&&!r.mark){if(l.mark){entity_retire(l.mark);l.mark=nullptr;}make(r);return;}   // the left one looked for it already and waits for good: a new one below, a second later
+ if(l.left==0&&!l.mark){make(l);return;}
+ if(l.left<=0||one_shot_for("sob_mm")){due=0;return;}                                       // still to come
+ if(due<=0||due>now+25.f){due=now+20.f;return;}
+ if(now<due)return;due=now+2.f;log("[STORYCOOP_RC4] PLATE the place was taken when the halves should have come: asked again\n");
+ native<void(__cdecl*)(Edict*,Edict*)>(3)(l.maker,players.front());
 }
 bool state_capture(MapState& out,std::string& why){
  if(!original[7]||!globals||!engine[72]||!engine[67]){why="save callback unavailable";return false;}

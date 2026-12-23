@@ -662,10 +662,10 @@ def install_package(game, catalog, verify_only=False, progress=None):
                 say('DownPour model skipped (%s): %s is missing or a different version. That enemy keeps its usual look in DownPour.' % (target, sp_path))
                 continue
         elif extra.get('build') == 'story-recipe-model':
-            # v0.13.3: a weapon with the phone in the other hand, or the phone alone. Optional, as an outfit.
+            # v0.13.3: a weapon with a light in the other hand, or a light alone. Optional, as an outfit.
             parts = []
             for source in extra['sources']:
-                if not re.fullmatch(r'police/models/weapons/([a-z0-9]+)/p_\1\.mdl|models/weapons/mobile/w_mobile\.mdl', source['path']) or not re.fullmatch(r'[a-f0-9]{64}', source['sha256']):
+                if not re.fullmatch(r'police/models/weapons/([a-z0-9]+)/p_\1\.mdl|models/weapons/(mobile/w_mobile|lantern/w_lantern|flare/w_flare|flashlight/p_flashlight)\.mdl', source['path']) or not re.fullmatch(r'[a-f0-9]{64}', source['sha256']):
                     raise Stop('Invalid extra file catalog.')
                 sp = find(game, source['path'])
                 if not os.path.isfile(sp) or file_sha(sp) != source['sha256']:

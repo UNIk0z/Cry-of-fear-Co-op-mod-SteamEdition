@@ -44,7 +44,47 @@ Edict* pp_activator(const PostProcess& pp){
 bool carry_settled(Edict* e);   // coop-runtime.hpp
 struct WheelchairOn {Edict* mode=nullptr;int serial=-1;std::set<std::pair<Edict*,int>> riders;};
 WheelchairOn wheelchairOn;
-void pp_reset(){postProcesses.clear();wheelchairOn={};}
+// v0.14.2 (Katz 2026-12-23: "on respawn filter break"): the map's screen effects after a respawn or a rejoin. A respawn is
+// a new Spawn: the game sends ResetHUD, whose client code clears the fog (hud_msg.cpp 401), and Spawn empties the player's rain
+// (player.cpp 7180); env_fog only sends when it is switched (effects.cpp CEnvFog::SendData), and named rain comes from the
+// fan-out below. So whoever fell in s4_subwaysick1 had no black fog any more. A player who joins later also misses
+// black and white (cof_blackandwhite, sent once) and has no blur, and cof_blur is a toggle: the next one turned his ON when
+// the others' went off. Now the fog that is on (env_fog: spawnflag 1, m_iStartDist +0xDC, m_iEndDist +0xE0, hl.dll
+// 10094790), the last rain and the last grey are given again 1 s after each HUD reset, and the map has one blur state that
+// every player is kept at (a morphine trip's own blur stays until it ends).
+struct ScreenFx {int grey=0;Edict* rain=nullptr;int rainSerial=-1;int blur=-1;std::unordered_map<Edict*,int> due;};
+ScreenFx screenFx;
+bool screenGreyWire=false;
+int downpour_grey(Edict* e);bool noir_for(Edict* e);   // downpour-runtime.hpp, qol2-runtime.hpp
+constexpr std::size_t PlayerBlur=0x1ebc,PlayerTripping=0x2278;
+void screen_wire_begin(int dest,int type){screenGreyWire=dest==1&&scoped()&&blackWhiteMessage>0&&type==blackWhiteMessage;}
+void screen_wire_byte(int value){if(screenGreyWire){screenFx.grey=value;screenGreyWire=false;}}
+bool screen_fog(std::array<int,6>& out){
+ Edict* f=nullptr;for(int n=0;n<16&&engine[64];++n){f=find_next(f,"classname","env_fog");auto v=f?vars(f):nullptr;if(!v)return false;
+  void* m=eng<void*(__cdecl*)(Edict*)>(64)(f);if(!(load<unsigned>(v,0x1a4)&1u)||!m||load<void*>(m,4)!=v)continue;
+  for(std::size_t k=0;k<3;++k)out[k]=static_cast<int>(load<float>(v,0x154+k*4));out[3]=0;out[4]=load<int>(m,0xdc);out[5]=load<int>(m,0xe0);return out[5]>0;}
+ return false;
+}
+void noir_hud_reset(Edict* e);   // qol2-runtime.hpp
+void screen_hud_reset(Edict* e){if(live(e)){screenFx.due[e]=serial(e);noir_hud_reset(e);}}
+void screen_blur_set(Edict* e){
+ void* p=nullptr;std::size_t n=0;if(screenFx.blur<0||!player_memory(e,p,n)||n<PlayerTripping+1)return;
+ const int want=screenFx.blur||load<unsigned char>(p,PlayerTripping)?1:0;if(load<int>(p,PlayerBlur)!=want)store(p,PlayerBlur,want);
+}
+void rain_apply(Edict* modify,Edict* only=nullptr);   // below
+void screen_fx_frame(Edict* e){
+ if(!scoped()||!live(e)||std::strcmp(classname(e),"player"))return;screen_blur_set(e);
+ auto it=screenFx.due.find(e);if(it==screenFx.due.end())return;if(it->second!=serial(e)){screenFx.due.erase(it);return;}
+ if(!client_ready(e)||!view_alive(e))return;screenFx.due.erase(it);
+ std::array<int,6> f{};const bool fog=setFogMessage>0&&engine[46]&&screen_fog(f),grey=screenFx.grey>0&&blackWhiteMessage>0&&engine[46]&&!noir_for(e);
+ const bool rain=live(screenFx.rain)&&serial(screenFx.rain)==screenFx.rainSerial;
+ if(fog){eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,setFogMessage,nullptr,e);for(std::size_t k=0;k<6;++k)eng<void(__cdecl*)(int)>(k<3?48:50)(f[k]);eng<void(__cdecl*)()>(47)();}
+ if(grey){eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)((std::max)(screenFx.grey,downpour_grey(e)));eng<void(__cdecl*)()>(47)();}
+ if(rain)rain_apply(screenFx.rain,e);
+ if(!fog&&!grey&&!rain)return;
+ char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SCREEN player=%d got the map's effects again:%s%s%s\n",eng<int(__cdecl*)(Edict*)>(71)(e),fog?" fog":"",rain?" rain":"",grey?" grey":"");log(line);
+}
+void pp_reset(){postProcesses.clear();wheelchairOn={};screenFx={};}
 // v0.5 (C3, s4_ending4b): cof_wheelchairmode (decomp effects.cpp) starts the
 // wheelchair for its activator only and puts that wheelchair on its "message"
 // point. With the fan-out every player gets one; the second, third... wheelchair
@@ -67,15 +107,17 @@ void wheelchair_aside(Edict* player,Edict* mode,int k){
 // +0xDC..+0xF0, player Rain_dripsPerSecond..Rain_nextFadeUpdate at
 // +0x27DC..+0x2808 (pinned save tables) and Rain_needsUpdate +0x280C (the int
 // after them in player.h; hl.dll sets it with "mov [reg+280Ch],1").
-void rain_apply(Edict* modify){
+// only (v0.14.2): that player alone, without the fade.
+void rain_apply(Edict* modify,Edict* only){
  if(!live(modify)||std::strcmp(classname(modify),"rain_modify")||!engine[64]||!globals)return;
  void* mp=eng<void*(__cdecl*)(Edict*)>(64)(modify);if(!mp||load<void*>(mp,4)!=vars(modify))return;
- const int drips=load<int>(mp,0xdc);const float wx=load<float>(mp,0xe0),wy=load<float>(mp,0xe4),rx=load<float>(mp,0xe8),ry=load<float>(mp,0xec),fade=load<float>(mp,0xf0),now=load<float>(globals,0);
- int players=0;
- for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);void* p=nullptr;std::size_t n=0;if(!live(e)||std::strcmp(classname(e),"player")||!player_memory(e,p,n)||n<0x2810)continue;
+ const int drips=load<int>(mp,0xdc);const float wx=load<float>(mp,0xe0),wy=load<float>(mp,0xe4),rx=load<float>(mp,0xe8),ry=load<float>(mp,0xec),fade=only?0.f:load<float>(mp,0xf0),now=load<float>(globals,0);
+ int players=0;if(!only){screenFx.rain=modify;screenFx.rainSerial=serial(modify);}
+ for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);void* p=nullptr;std::size_t n=0;if((only&&e!=only)||!live(e)||std::strcmp(classname(e),"player")||!player_memory(e,p,n)||n<0x2810)continue;
   if(fade>0){store(p,0x27f0,drips);store(p,0x27f4,wx);store(p,0x27f8,wy);store(p,0x27fc,rx);store(p,0x2800,ry);store(p,0x2804,now+fade);store(p,0x2808,now+1.f);}
   else {store(p,0x27dc,drips);store(p,0x27e0,wx);store(p,0x27e4,wy);store(p,0x27e8,rx);store(p,0x27ec,ry);store(p,0x280c,1);}
   ++players;}
+ if(only)return;
  char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RAIN %d drops/s%s for %d player(s)\n",drips,fade>0?" (fading in)":"",players);log(line);
 }
 void pp_activate(){
@@ -117,6 +159,7 @@ void pp_frame(){
    if(!std::strcmp(classname(pp.actor),"cof_wheelchairmode")){if(players>0)wheelchair_aside(e,pp.actor,players);wheelchairOn.riders.insert({e,serial(e)});}
    ++players;
   }
+  if(!std::strcmp(classname(pp.actor),"cof_blur")){screenFx.blur=((screenFx.blur>0?1:0)+uses)&1;for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(e)&&!std::strcmp(classname(e),"player"))screen_blur_set(e);}}
   if(!std::strcmp(classname(pp.actor),"cof_wheelchairmode")){wheelchairOn.mode=pp.actor;wheelchairOn.serial=pp.actorSerial;}
   if(!std::strcmp(classname(pp.actor),"cof_stopwheelchair"))wheelchairOn={};
   char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] POSTPROCESS %s applied to %d player uses\n",pp.name.c_str(),players);log(line);

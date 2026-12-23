@@ -18,14 +18,14 @@ const read=(...p)=>fs.readFileSync(path.join(...p));
 test('v0.1 adapter source: no forced title-train send, exact credits, host-only saves, names, carry at ChangeLevel',()=>{
  const adapter=src('native/rc4/adapter.cpp'),coop=src('native/rc4/coop-runtime.hpp'),session=src('native/rc4/session-runtime.hpp'),checkpoint=src('native/rc4/checkpoint-runtime.hpp');
  for(const gone of ['check_visibility','cinematicPackVehicle','cinematicViews','VEHICLE_PACK retry'])assert.ok(!adapter.includes(gone),gone);
- assert.ok(['v0.1','v0.2','v0.3','v0.4','v0.5','v0.6','v0.6.1','v0.6.2','v0.6.3','v0.7','v0.7.1','v0.7.2','v0.8','v0.8.1','v0.9','v0.10','v0.10.1','v0.10.2','v0.10.3','v0.10.4','v0.10.5','v0.10.6','v0.10.7','v0.10.8','v0.10.9','v0.10.10','v0.11.0','v0.11.1','v0.11.2','v0.12.0','v0.12.1','v0.12.2','v0.12.3','v0.12.4','v0.12.5','v0.12.6','v0.12.7','v0.12.8','v0.13','v0.13.1','v0.13.2','v0.13.3','v0.13.4','v0.14.0'].some(n=>session.includes('constexpr const char* MenuCredit="Co-op mod '+n+' developed by Anas Sammak (koolkat)\\nSpecial thanks: Mesilll, Michal Eminov, caixa')));   // v0.2 since 2026-10-16
+ assert.ok(['v0.1','v0.2','v0.3','v0.4','v0.5','v0.6','v0.6.1','v0.6.2','v0.6.3','v0.7','v0.7.1','v0.7.2','v0.8','v0.8.1','v0.9','v0.10','v0.10.1','v0.10.2','v0.10.3','v0.10.4','v0.10.5','v0.10.6','v0.10.7','v0.10.8','v0.10.9','v0.10.10','v0.11.0','v0.11.1','v0.11.2','v0.12.0','v0.12.1','v0.12.2','v0.12.3','v0.12.4','v0.12.5','v0.12.6','v0.12.7','v0.12.8','v0.13','v0.13.1','v0.13.2','v0.13.3','v0.13.4','v0.14.0','v0.14.1','v0.14.2'].some(n=>session.includes('constexpr const char* MenuCredit="Co-op mod '+n+' developed by Anas Sammak (koolkat)\\nSpecial thanks: Mesilll, Michal Eminov, caixa')));   // v0.2 since 2026-10-16
  assert.ok(!session.includes('"Co-op mod developed by Anas Sammak (koolkat)\\nSpecial thanks to Michael Eminov"'));
  assert.ok(coop.includes('constexpr const char* HostOnlySave="Only host can save the game";')||checkpoint.includes('"Only host can save the game"'));   // v0.2: shown on Use only
  assert.ok(checkpoint.includes('if(actor!=host){checkpoint_notice(actor,"[STORYCOOP] Save refused: only the host can save the game.\\n");return;}'));
  assert.ok(!checkpoint.includes('Use again: slot'));
  assert.ok(checkpoint.includes('"play save/save_sequence.wav\\n"'));
  assert.ok(adapter.includes('forwardEngine[6]=reinterpret_cast<void*>(&change_level);'));
- assert.ok(adapter.includes('const bool hide=player?hide_player_from(e,host):hide_actor_from(e,host);')||adapter.includes('const bool hide=player&&hide_player_from(e,host);')||adapter.includes('hide=player&&(onLadder||climb_settling(e,host)||hide_player_from(e,host));'));   // v0.2: the maps hide staged actors
+ assert.ok(adapter.includes('const bool hide=player?hide_player_from(e,host):hide_actor_from(e,host);')||adapter.includes('const bool hide=player&&hide_player_from(e,host);')||adapter.includes('hide=player&&(onLadder||climb_settling(e,host)||chair_body_hidden(e,host)||hide_player_from(e,host));'));   // v0.2: the maps hide staged actors
  assert.ok(coop.includes('SteamFriends')&&coop.includes('table[7]')&&coop.includes('"sc_name"'));
 });
 

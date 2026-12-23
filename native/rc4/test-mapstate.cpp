@@ -220,6 +220,40 @@ int main(int argc,char** argv){
   const std::string card="\"map_name\"\r\n{\r\n\tdata\t\"leftplate\"\r\n}\r\n\r\n\"combined_with\"\r\n{\r\n\tdata\t\"rightplate\"\r\n}\r\n";
   assert(half_value(card,"map_name")=="leftplate"&&half_value(card,"combined_with")=="rightplate"&&half_value(card,"combined_result").empty());
   auto zombie=make(41,"monster_zombie","");drowned_begin(zombie);assert(drowned_index(1,&entities[1])==&entities[1]);drowned_end();drowned_reset();}
+ // --- v0.14.1 (Katz 2026-12-23, s4_buscity_e1): the tram's window and the unseen wall behind it are open for players who come from
+ // behind them. Only the trigger in the aisle opens them, and it is out of reach from there.
+ {const auto keep=mapStates;mapStates.clear();float t=900.f;
+  const auto tram=[&](const char* name,const char* event,std::vector<const char*> targets){
+   for(int i=3;i<48;++i){entities[i]={};store(&entities[i],0,1);}mem.clear();nextFree=30;set_map(name);
+   make(3,"trigger_once","",0,0,0,"*92");store(ev(&entities[3]),0x1cc,intern(event));
+   make(4,"multi_manager",event);mem[&entities[4]].resize(0x200);store(pd(&entities[4]),MmCount,static_cast<int>(targets.size()));for(std::size_t i=0;i<targets.size();++i)store(pd(&entities[4]),MmNames+static_cast<int>(i)*4,intern(targets[i]));
+   make(5,"func_breakable",targets[0],0,0,0,"*94");store(ev(&entities[5]),0x10c,4);store(ev(&entities[5]),0x1a4,1);
+   make(6,"func_wall_toggle","wallremove1",0,0,0,"*93");store(ev(&entities[6]),0x10c,4);
+   make(7,"env_model","slower4em");make(8,"monstermaker","slower4mm");
+   make(9,"func_breakable","other",0,0,0,"*95");store(ev(&entities[9]),0x10c,4);
+   make(10,"trigger_once","",0,0,0,"*96");store(ev(&entities[10]),0x1cc,intern("other"));
+   state_map_begin();const std::string worldKey=state_identity(&entities[0]);world_spawned(&entities[0],true,0,worldKey);
+   for(int i=3;i<=10;++i){const std::string key=state_identity(&entities[i]);world_spawned(&entities[i],false,0,key);}
+   lines.clear();state_activate();};
+  const auto gone=[&](int i){return !live(&entities[i])||(load<unsigned>(ev(&entities[i]),0x1a8)&FlKillMe)!=0;};
+  const auto frame=[&]{t+=1.f;store(globals,0,t);passed_events_frame();};
+  const std::vector<const char*> bus{"t_fonster4","slower4em","slower4mm","wallremove1"};
+  // The first time through, from the metro (e2) or the office building (e0): shut until the Slower comes.
+  for(const char* m:{"s4_buscity_e0","s4_buscity_e2"}){tram(m,"multiattack1",bus);frame();assert(!gone(3)&&!gone(5)&&!gone(6)&&!logged({"PASSEDEVENT"}));}
+  // His save: the bus map was left from the city's side with everything still shut (kept so by v0.14.0). Back again, it opens.
+  state_level_change("s4_city_e1");state_deactivate();
+  tram("s4_buscity_e1","multiattack1",bus);assert(logged({"MAPSTATE restored s4_buscity"})&&!gone(5)&&!gone(6));
+  frame();assert(gone(3)&&gone(5)&&gone(6)&&gone(7)&&load<int>(ev(&entities[5]),0x10c)==0&&load<int>(ev(&entities[6]),0x10c)==0&&logged({"PASSEDEVENT s4_buscity_e1","2 way(s)"}));
+  assert(!gone(4)&&!gone(8)&&!gone(9)&&!gone(10));                                   // the rest of the map is left alone
+  lines.clear();frame();assert(!logged({"PASSEDEVENT"}));                            // once
+  // It stays open: on the next visit from any side the state has it gone.
+  state_level_change("s4_city_e1");state_deactivate();tram("s4_buscity_e2","multiattack1",bus);assert(gone(3)&&gone(5)&&gone(6)&&!gone(9));
+  // Played as in single player: the trigger is gone, so nothing here is touched again.
+  mapStates.clear();tram("s4_buscity_e1","multiattack1",bus);store(&entities[3],0,1);frame();assert(!gone(5)&&!gone(6)&&!logged({"PASSEDEVENT"}));
+  // The door on the third apartment floor: only for players who come up from the lower floor.
+  mapStates.clear();tram("s4_apartment3_e1","multidorbrk",{"doorhe"});frame();assert(!gone(5));
+  mapStates.clear();tram("s4_apartment3_e2","multidorbrk",{"doorhe"});frame();assert(gone(3)&&gone(5)&&!gone(6)&&!gone(9)&&logged({"PASSEDEVENT s4_apartment3_e2","1 way(s)"}));
+  mapStates=keep;}
  // --- v0.10.6 (tester's slot1, s4_stad): the fuse take-back button (func_button *30, movewith 1trainbutton)
  // rides on func_train 1trainbutton, which the one-shot trigger_once *32 sends from 1stop1 to 1stop2 at the
  // fuse box. v0.3-v0.10.5 kept movewith groups as served: no record of the train or the button in the save,

@@ -22,8 +22,8 @@ test('Flashlight on F: a host option, off by default, in the window and the sett
 
 test('v0.14.0 package: the v0.13.4 third build is the parent, its own README and start page',()=>{
  const pack=read('scripts/package-state-rc4.mjs');assert.equal(V0134_PARENT,'b21cdd8832f579377f9e189e71b61a2b6ba61e35cc90a2560c3df5ab164bd1d0');
- assert.ok(pack.includes("v0134=args[6]==='v0134'||v0140,")&&pack.includes("id:'v0.14.0',version:'v0.14.0',parentCatalog:V0134_PARENT"));
- assert.equal(pack.split('(v0140?V0134_PARENT:v0134?V0133_PARENT:').length,3);
+ assert.ok(pack.includes("v0140=args[6]==='v0140'||v0141,v0134=args[6]==='v0134'||v0140,")&&pack.includes("id:'v0.14.0',version:'v0.14.0',parentCatalog:V0134_PARENT"));
+ assert.equal(pack.split('v0140?V0134_PARENT:v0134?V0133_PARENT:').length,3);
  assert.ok(read('docs/V0140_RELEASE.md').startsWith('# Cry of Fear co-op v0.14.0')&&read('docs/V0140_START.md').includes('"Cry of Fear Co-op v0.14.0.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
 });

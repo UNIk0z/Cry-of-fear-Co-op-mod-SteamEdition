@@ -462,10 +462,10 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
         if ([IO.File]::Exists($sourcePath) -and (Get-PatchFileSha $sourcePath) -ceq $extra.source.sha256) { try { $extraBytes=New-DownpourModel ((Read-CoopBytes $sourcePath)) $dpFaces } catch { $extraBytes=$null } }
         if ($null -eq $extraBytes -or (Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) { Write-Output ('DownPour model skipped ('+$extra.target+'): '+$extra.source.path+' is missing or a different version. That enemy keeps its usual look in DownPour.'); continue }
     } elseif ($extra.build -ceq 'story-recipe-model') {
-        # v0.13.3: a weapon with the phone in the other hand, or the phone alone, from this PC's own models. Optional: without it a teammate's hands look empty, as before.
+        # v0.13.3: a weapon with a light in the other hand, or a light alone, from this PC's own models. Optional: without it a teammate's hands look empty, as before.
         $recipeSources=@(); $extraBytes=$null; $recipeOk=$true
         foreach ($source in @($extra.sources)) {
-            if ($source.path -cnotmatch '^(police/models/weapons/([a-z0-9]+)/p_\2\.mdl|models/weapons/mobile/w_mobile\.mdl)$' -or $source.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid extra file catalog.' }
+            if ($source.path -cnotmatch '^(police/models/weapons/([a-z0-9]+)/p_\2\.mdl|models/weapons/(mobile/w_mobile|lantern/w_lantern|flare/w_flare|flashlight/p_flashlight)\.mdl)$' -or $source.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid extra file catalog.' }
             $sourcePath=Join-Path $gameRoot ($source.path.Replace('/','\'))
             if (-not [IO.File]::Exists($sourcePath) -or (Get-PatchFileSha $sourcePath) -cne $source.sha256) { $recipeOk=$false; break }
             $recipeSources+=,(Read-CoopBytes $sourcePath)

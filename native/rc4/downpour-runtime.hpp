@@ -310,8 +310,14 @@ constexpr DownpourModel DownpourModels[]={
 constexpr std::size_t DownpourModelCount=sizeof(DownpourModels)/sizeof(DownpourModels[0]);
 std::array<bool,DownpourModelCount> downpourModelReady{};int downpourModelsLogged=0;   // this map: the copy precached
 int downpour_model_slot(const char* s){if(s)for(std::size_t i=0;i<DownpourModelCount;++i)if(!_stricmp(s,DownpourModels[i].game))return static_cast<int>(i);return -1;}
+// v0.14.1 (Katz 2026-12-22: "downpour keeps kicking me saying server shutdown"): the engine takes a new precache only while
+// the map loads (pr_cmds.c PF_precache_model_I); afterwards it is a Host_Error, which shuts the host's server down for
+// everyone. A monster made in play asks for its model again, so its copy is only looked for between world spawn and the end
+// of ServerActivate (adapter.cpp activate); a copy not loaded by then: the game's own model on this map.
+bool downpourLoading=false;
+void downpour_activated(){downpourLoading=false;}
 void downpour_precached(const char* s){
- if(!downpour.on||!engine[0])return;const int i=downpour_model_slot(s);if(i<0||downpourModelReady[i])return;
+ if(!downpour.on||!downpourLoading||!engine[0])return;const int i=downpour_model_slot(s);if(i<0||downpourModelReady[i])return;
  const auto& m=DownpourModels[i];const auto dir=game_dir_path();std::error_code error;if(dir.empty())return;
  for(const char* f:{m.copy,m.textures})if(f&&!std::filesystem::is_regular_file(dir/std::filesystem::path(f),error))return;   // not installed here: the game's own
  eng<int(__cdecl*)(const char*)>(0)(m.copy);downpourModelReady[i]=true;
@@ -325,9 +331,10 @@ const char* downpour_model_for(Edict* e,const char* s){
 // World spawn (the precache window): on or off for this map. The storm's sounds on every campaign map (thunder and the
 // rain on the roof are heard underground too, quieter); rain, flashes and the shape only on maps with sky.
 void downpour_world_spawned(){
- downpour=Downpour{};downpourModelReady.fill(false);downpourModelsLogged=0;const char* map=map_name();downpourDark=globals&&map&&std::strcmp(map,string_at(load<int>(globals,0x0c)))!=0;
+ downpour=Downpour{};downpourModelReady.fill(false);downpourModelsLogged=0;downpourLoading=false;const char* map=map_name();downpourDark=globals&&map&&std::strcmp(map,string_at(load<int>(globals,0x0c)))!=0;
  if(!scoped()||!campaign_map()||!map||!std::strcmp(map,"cof_campaign_story4")||cvar_value("sc_downpour")==0)return;
- auto& d=downpour;d.on=true;const auto m=storm_map(map);d.flags=m?m->flags:0;
+ auto& d=downpour;d.on=true;downpourLoading=true;if(hunt.precached)downpour_precached("models/booksimon.mdl");   // the Pursuer (hunt_precache, just before) is made in play: his copy now or never
+ const auto m=storm_map(map);d.flags=m?m->flags:0;
  d.storm=(d.flags&MapSky)!=0;d.ourRain=d.storm&&(!(d.flags&MapOwnWeather)||(d.flags&MapSnow));d.snow=(d.flags&MapSnow)!=0;d.loops=(d.flags&MapRainLoops)!=0;
  if(engine[1]){for(const char* s:DownpourThunder)eng<int(__cdecl*)(const char*)>(1)(s);for(const char* s:{"ambience/loud_thunder.wav",DownpourBeds[1],DownpourBeds[2]})eng<int(__cdecl*)(const char*)>(1)(s);
   for(int i=DownpourVoicesLoaded;i<12;++i)eng<int(__cdecl*)(const char*)>(1)(DownpourVoices[i]);}
@@ -544,7 +551,7 @@ void downpour_bed(Edict* e,int bed,float volume,int flags){   // flags 0 start, 
 }
 void downpour_player(Edict* e,float now){
  auto& d=downpour;const auto& t=downpourTuning;if(!client_ready(e))return;auto& s=d.players[e];if(s.serial!=serial(e)){s=DownpourPlayer{};s.serial=serial(e);}
- if(s.hud){s.hud=false;s.drips=-1;s.fogFar=-1;if(s.bed){downpour_bed(e,s.bed,0.f,32);s.bed=0;}}
+ if(s.hud){s.hud=false;s.drips=-1;s.fogFar=-1;s.grey=false;if(s.bed){downpour_bed(e,s.bed,0.f,32);s.bed=0;}}
  if(d.storm&&now>=s.nextLook){s.nextLook=now+0.5f;s.outdoors=downpour_outdoors(e,s.skyBottom);
   if(engine[31]&&engine[45]){const auto eye=downpour_eye(vars(e));   // also on maps with their own weather: the column by a window for the flash
    const float dx=eye[0]-s.scanAt[0],dy=eye[1]-s.scanAt[1];
@@ -558,7 +565,7 @@ void downpour_player(Edict* e,float now){
   if(bed!=s.bed){if(s.bed)downpour_bed(e,s.bed,0.f,32);downpour_bed(e,bed,volume,0);s.bed=bed;s.bedVolume=volume;}
   else if(std::fabs(volume-s.bedVolume)>=t.bedChange){downpour_bed(e,bed,volume,1);s.bedVolume=volume;}}
  if(!d.ownFog){const float reach=(std::max)(t.fearFogMin,downpour_mix(t.fogFarCalm,t.fogFarPeak)*(1.f-t.fearFog*s.fear));const int distance=static_cast<int>(reach/50.f+0.5f)*50;if(distance!=s.fogFar){s.fogFar=distance;downpour_send_fog(e,distance);}}   // v0.13: closer with his fear
- {const int g=downpour_grey(e);   // once a map (the client clears it at VidInit), and again when his fear moves it by 15 (v0.13)
+ {const int g=downpour_grey(e);   // once a map (the client clears it at VidInit) and after each ResetHUD, which clears it too (hud_msg.cpp ResetHUD; v0.14.2, Katz: "on respawn ... it just doesnt give back that less saturated filter"), and again when his fear moves it by 15 (v0.13)
   if(blackWhiteMessage>0&&engine[46]&&g>0&&(!s.grey||std::abs(g-s.greySent)>=t.fearGreyStep)){s.grey=true;s.greySent=g;eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(g);eng<void(__cdecl*)()>(47)();}}
 }
 void downpour_director(float now,float dt,bool struggle,bool calm){
@@ -668,8 +675,8 @@ void downpour_fear(Edict* e,DownpourPlayer& s,float dt,const std::vector<Edict*>
  s.fear+=(rise-fall)*dt;if(!calm&&s.lastHealth>=0&&health<s.lastHealth-0.5f)s.fear+=t.fearHit;s.lastHealth=health;s.fear=std::clamp(s.fear,0.f,1.f);
  if(s.fear>=t.twinFear&&!s.fearLogged){s.fearLogged=true;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR player %d is %s (fear %.2f)\n",eng<int(__cdecl*)(Edict*)>(71)(e),alone?"alone in the dark":"frightened",s.fear);downpour_log(line);}
 }
-// The teammate who is not there: one info_target per map with the game's player model (models/player.mdl, precached by
-// ClientPrecache on every map; client.cpp 2734), still, facing away, 350-550 units in front of a player at fear 0.7 or more,
+// The teammate who is not there: one info_target per map with the teammate's own outfit (story-runtime.hpp climbIndex:
+// Simon and the outfits in use, loaded with the map), still, facing away, 350-550 units in front of a player at fear 0.7 or more,
 // in clear sight on the ground (alone in the game: his double, the same model). Only that player's game gets it (adapter.cpp full_pack asks downpour_twin_skip). Gone at the
 // after 6 s, or when he comes within 300 units. Never with a real monster near, in the calm or the rest;
 // one every 2 min per map at most.
@@ -677,6 +684,15 @@ bool downpour_twin_skip(Edict* e,Edict* host){auto& w=downpourTwin;return w.e&&e
 void downpour_twin_hide(){
  auto& w=downpourTwin;auto v=w.e&&live(w.e)&&serial(w.e)==w.serial?vars(w.e):nullptr;if(v)store(v,0x118,load<unsigned>(v,0x118)|0x80u);
  w.viewer=nullptr;w.until=-1;
+}
+// v0.14.2 (Katz 2026-12-23: "seeing the random cop model"): models/player.mdl is the game's police officer, not Simon.
+// A teammate's outfit (his own when he is alone in the game), else plain Simon; neither loaded with this map: no figure.
+// Only a model that was loaded with the map: SET_MODEL in play never loads one. The engine keeps the pointer.
+const char* downpour_twin_model(Edict* viewer,const std::vector<Edict*>& players){
+ static std::map<std::string,std::string> paths;
+ const auto path=[](const std::string& m)->const char*{if(!climbIndex.count(m))return nullptr;auto& p=paths[m];if(p.empty())p="models/player/"+m+"/"+m+".mdl";return p.c_str();};
+ for(auto e:players){if(e==viewer&&players.size()>1)continue;const auto s=modelStates.find(eng<int(__cdecl*)(Edict*)>(71)(e));if(s!=modelStates.end())if(const char* m=path(s->second.want))return m;}
+ return path("simon");
 }
 void downpour_twin(float now,bool calm,const std::vector<Edict*>& players){
  auto& d=downpour;auto& w=downpourTwin;const auto& t=downpourTuning;
@@ -688,9 +704,10 @@ void downpour_twin(float now,bool calm,const std::vector<Edict*>& players){
  }
  if(calm||d.phase==2||now<w.next||players.empty()||!engine[28]||!engine[31])return;   // alone in the game: he sees himself
  Edict* viewer=downpour_most_afraid();if(!viewer)return;auto it=d.players.find(viewer);if(it==d.players.end()||it->second.fear<t.twinFear)return;
+ const char* model=downpour_twin_model(viewer,players);if(!model)return;
  if(!w.made){w.made=true;auto c=eng<Edict*(__cdecl*)(int)>(23)(eng<int(__cdecl*)(const char*)>(67)("info_target"));if(!live(c))return;
   if(native<int(__cdecl*)(Edict*)>(1)(c)!=0||!vars(c)||!engine[2]){if(live(c)){assist_unlink(c);eng<void(__cdecl*)(Edict*)>(22)(c);}return;}
-  eng<void(__cdecl*)(Edict*,const char*)>(2)(c,"models/player.mdl");auto cv=vars(c);store(cv,0x12c,0);store(cv,0x134,0.f);store(cv,0x13c,0.f);store(cv,0x118,load<unsigned>(cv,0x118)|0x80u);
+  auto cv=vars(c);store(cv,0x12c,1);store(cv,0x134,0.f);store(cv,0x13c,0.f);store<std::uint32_t>(cv,0x140,0x7f7f7f7fu);store(cv,0x118,load<unsigned>(cv,0x118)|0x80u);
   w.e=c;w.serial=serial(c);}
  auto tv=w.e&&live(w.e)&&serial(w.e)==w.serial?vars(w.e):nullptr;if(!tv)return;
  using LineFn=void(__cdecl*)(const float*,const float*,int,Edict*,Trace*);auto v=vars(viewer);const auto eye=downpour_eye(v);
@@ -699,7 +716,7 @@ void downpour_twin(float now,bool calm,const std::vector<Edict*>& players){
  const std::array<float,3> ahead{eye[0]+std::cos(yaw)*distance,eye[1]+std::sin(yaw)*distance,eye[2]},below{ahead[0],ahead[1],ahead[2]-400.f};
  Trace sight{};eng<LineFn>(31)(eye.data(),ahead.data(),1,viewer,&sight);if(sight.fraction<1.f){w.next=now+5.f;return;}
  Trace ground{};eng<LineFn>(31)(ahead.data(),below.data(),1,viewer,&ground);if(ground.fraction>=1.f){w.next=now+5.f;return;}
- const float at[3]={ground.end[0],ground.end[1],ground.end[2]+36.f};eng<void(__cdecl*)(Edict*,const float*)>(28)(w.e,at);
+ const float at[3]={ground.end[0],ground.end[1],ground.end[2]+36.f};eng<void(__cdecl*)(Edict*,const char*)>(2)(w.e,model);eng<void(__cdecl*)(Edict*,const float*)>(28)(w.e,at);   // each time: outfits change
  store(tv,0x54,std::atan2(at[1]-eye[1],at[0]-eye[0])*57.29578f);store(tv,0x118,load<unsigned>(tv,0x118)&~0x80u);   // facing away from him
  w.viewer=viewer;w.until=now+t.twinShow;w.next=now+t.twinGap;
  char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR player %d sees %s, %d units ahead (fear %.2f)\n",eng<int(__cdecl*)(Edict*)>(71)(viewer),players.size()>1?"a teammate who is not there":"himself standing in the fog",static_cast<int>(distance),it->second.fear);downpour_log(line);
@@ -866,7 +883,7 @@ void downpour_monsters(float now,bool calm){
 // difficulty (dlls/skill.cpp GetSkillCvar: "<name><difficulty>"), when a map's game rules are made (gamerules.cpp
 // RefreshSkillData, during worldspawn's Precache); skill.cfg itself runs once, at GameInit. While DownPour is on, before
 // each campaign map's worldspawn: the difficulty is Hard (3) whatever the menu chose, and Hard's column holds Nightmare's
-// monster health and hits (the list below; Katz 2026-12-21: "keep it nightmares one"). Headshots (x3, x1 on Nightmare),
+// monster hits (the list below; their health too until v0.14.1). Headshots (x3, x1 on Nightmare),
 // the players' hit groups, the syringe, pills and flares stay Hard's.
 // Not 4: Nightmare's tape cost per save and its cassette pickups read difficulty 4 (CoF_TapeRecorder.cpp 172,
 // CoF_KeyItem.cpp 164), so saves stay free. Nightmare's stamina comes from the players' own flag (coop-runtime
@@ -876,16 +893,15 @@ void downpour_monsters(float now,bool calm){
 // read the cvar. So right after worldspawn the cvar goes back to the host's choice, unless that is Nightmare (4), which
 // would cost tapes: then it stays 3 for the map and goes back at its end (ServerDeactivate, before quit writes config.cfg).
 // DownPour's own health buffs (x1.25, x1.1 alone, the x1.1 for all) are gone: the table carries the difficulty now.
-constexpr const char* DownpourHits[54]={"sk_baby_health","sk_faster_health","sk_krypande_health","sk_chainsawboss_health","sk_sewmo_health","sk_zombie_health",
- "sk_child_health","sk_slower3_health","sk_flygare_health","sk_rcrazy_health","sk_stranger_health","sk_suicider_health","sk_roofboss_health","sk_faceless_health",
- "sk_doctor_health","sk_taller_health","sk_spitter_health","sk_twitcher_health","sk_twitcher2_health","sk_twitcher3_health","sk_twitcher4_health",
- "sk_baby_damage","sk_faster_dmg_one_slash","sk_faster_dmg_both_slash","sk_krypande_dmg_one_slash",
+// v0.14.1 (Katz 2026-12-22: "reduce the health of enemies on downpour its too hard"): monster health is Hard's own again
+// (skill.cfg: a zombie 70, not 110; a faster 70, not 110; a sewmo 90, not 140; bosses too). Only the hits are Nightmare's.
+constexpr const char* DownpourHits[33]={"sk_baby_damage","sk_faster_dmg_one_slash","sk_faster_dmg_both_slash","sk_krypande_dmg_one_slash",
  "sk_sewmo_dmg_one_slash","sk_sewmo_dmg_both_slash","sk_zombie_dmg_one_slash","sk_zombie_dmg_both_slash","sk_child_dmg_one_slash","sk_child_dmg_both_slash",
  "sk_slower3_dmg_one_slash","sk_slower3_dmg_both_slash","sk_flygare_acid","sk_flygare_melee","sk_rcrazy_dmg_one_slash","sk_rcrazy_dmg_both_slash",
  "sk_stranger_damage","sk_suicider_bullet","sk_suicider_suicide","sk_roofboss_headhit","sk_faceless_dmg_one_slash","sk_faceless_dmg_both_slash",
  "sk_doctor_p345","sk_doctor_revolver","sk_taller_dmg_punch","sk_twitcher_dmg_one_slash","sk_twitcher_dmg_both_slash","sk_twitcher2_dmg_one_slash",
  "sk_twitcher2_dmg_both_slash","sk_twitcher3_dmg_one_slash","sk_twitcher3_dmg_both_slash","sk_twitcher4_dmg_one_slash","sk_twitcher4_dmg_both_slash"};
-struct DownpourSkill {bool applied=false;float difficulty=0;std::array<float,54> hard{};};DownpourSkill downpourSkill;
+struct DownpourSkill {bool applied=false;float difficulty=0;std::array<float,33> hard{};};DownpourSkill downpourSkill;
 bool downpour_wanted(){const char* map=globals?map_name():nullptr;return scoped()&&campaign_map()&&map&&std::strcmp(map,"cof_campaign_story4")&&cvar_value("sc_downpour")!=0;}
 void downpour_difficulty_world(){
  if(!engine[57]||!engine[59])return;auto get=eng<float(__cdecl*)(const char*)>(57);auto set=eng<void(__cdecl*)(const char*,float)>(59);
@@ -895,12 +911,28 @@ void downpour_difficulty_world(){
   for(std::size_t i=0;i<std::size(DownpourHits);++i){std::snprintf(name,sizeof(name),"%s3",DownpourHits[i]);if(!s.applied)s.hard[i]=get(name);
    char nightmare[48]{};std::snprintf(nightmare,sizeof(nightmare),"%s4",DownpourHits[i]);set(name,get(nightmare));}
   set("difficulty",3.f);
-  if(!s.applied){s.applied=true;char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR difficulty: Nightmare's monsters (%u values), headshots and the syringe as on Hard, Nightmare stamina, saves as on Hard (the host chose %d)\n",static_cast<unsigned>(std::size(DownpourHits)),static_cast<int>(s.difficulty));log(line);}
+  if(!s.applied){s.applied=true;char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR difficulty: Nightmare's hits (%u values), monster health, headshots and the syringe as on Hard, Nightmare stamina, saves as on Hard (the host chose %d)\n",static_cast<unsigned>(std::size(DownpourHits)),static_cast<int>(s.difficulty));log(line);}
  }else if(s.applied){
   for(std::size_t i=0;i<std::size(DownpourHits);++i){std::snprintf(name,sizeof(name),"%s3",DownpourHits[i]);set(name,s.hard[i]);}
   if(s.difficulty>=1.f&&s.difficulty<=4.f)set("difficulty",s.difficulty);s.applied=false;
   char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR difficulty off: the host's difficulty %d and Hard's values back\n",static_cast<int>(s.difficulty));log(line);
  }
+}
+// v0.14.2 (Katz 2026-12-23: "increase melee damage of the melee weapons"): half as much again for every melee weapon on
+// co-op campaign maps, DownPour or not, at every difficulty: the values go up in skill.cfg's cvars before worldspawn reads
+// them (gamerules.cpp RefreshSkillData) and back at the first other map. Nightstick 11 -> 16.5 (a zombie of 70 health:
+// 5 hits, not 7), switchblade 6 -> 9 (8, not 12), branch 10 -> 15, axe 55 -> 82.5, sledgehammer 45 -> 67.5. The two
+// switchblades, fists and a gun's own blow (the game rounds that one down) too.
+constexpr float MeleeBoost=1.5f;
+constexpr const char* MeleeHits[8]={"sk_cof_nightstick","sk_cof_switchblade","sk_cof_2switchblade","sk_cof_branch","sk_cof_axe","sk_cof_sledgehammer","sk_cof_punch","sk_cof_weapon_melee"};
+struct MeleeSkill {bool applied=false;std::array<float,32> own{};};MeleeSkill meleeSkill;
+void melee_damage_world(){
+ if(!engine[57]||!engine[59])return;const char* map=globals?map_name():nullptr;auto& s=meleeSkill;
+ const bool want=scoped()&&campaign_map()&&map&&std::strcmp(map,"cof_campaign_story4");if(want==s.applied)return;
+ auto get=eng<float(__cdecl*)(const char*)>(57);auto set=eng<void(__cdecl*)(const char*,float)>(59);char name[48]{};
+ for(std::size_t i=0;i<s.own.size();++i){std::snprintf(name,sizeof(name),"%s%u",MeleeHits[i/4],static_cast<unsigned>(i%4+1));
+  if(want){s.own[i]=get(name);set(name,s.own[i]*MeleeBoost);}else set(name,s.own[i]);}
+ s.applied=want;log(want?"[STORYCOOP_RC4] MELEE damage x1.5\n":"[STORYCOOP_RC4] MELEE damage: the game's own values back\n");
 }
 void downpour_difficulty_spawned(){
  auto& s=downpourSkill;if(!s.applied||!engine[59]||s.difficulty<1.f||s.difficulty>3.f)return;

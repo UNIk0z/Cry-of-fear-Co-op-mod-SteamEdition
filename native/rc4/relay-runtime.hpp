@@ -103,7 +103,7 @@ std::string wine_version(){
  const char* v=f?f():nullptr;return v?std::string(v).substr(0,32):std::string{};
 }
 
-constexpr const char* CoopVersion="v0.14.0";
+constexpr const char* CoopVersion="v0.14.2";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)

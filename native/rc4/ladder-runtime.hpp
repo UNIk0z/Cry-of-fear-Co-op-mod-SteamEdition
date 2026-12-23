@@ -119,6 +119,13 @@ Edict* ladder_tracked(std::uint32_t handle){
  for(const auto& a:allocations)if(reinterpret_cast<std::uint32_t>(a.second.memory)==handle&&a.second.serial==serial(a.first))return a.first;
  return nullptr;
 }
+// v0.14.2 (Katz 2026-12-23: "if you reconnect you cant press F to turn on the flashlight and collisions are broken"): both
+// ask +0x5AC (client.cpp 2110 refuses F, collision_hold leaves him not solid), a raw pointer nobody clears when the entity
+// behind it is freed. One that points at nothing alive any more is emptied, so it blocks neither.
+bool attached_stale_clear(Edict* e,void* p){
+ if(!load<std::uint32_t>(p,PlayerScene)||ladder_tracked(load<std::uint32_t>(p,PlayerScene)))return false;
+ store<std::uint32_t>(p,PlayerScene,0);char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PLAYER %d: the scene camera he was attached to is gone, let go\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);return true;
+}
 bool ladder_holds(Edict* manager,Edict* camera){
  auto cv=vars(camera),mv=vars(manager);if(!cv||!mv||std::strcmp(classname(camera),"camera_model"))return false;
  const float dx=load<float>(cv,8)-load<float>(mv,8),dy=load<float>(cv,12)-load<float>(mv,12),dz=load<float>(cv,16)-load<float>(mv,16);

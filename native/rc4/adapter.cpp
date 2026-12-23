@@ -36,13 +36,14 @@ namespace {struct InitializeExports{InitializeExports(){for(auto& entry:rc4_expo
 namespace rc4 {
 namespace {
 Engine engine{},forwardEngine{};Table original{};void* globals=nullptr;
-HMODULE backend=nullptr;bool verified=false;int magliteMessage=0,clothesMessage=0,addNote=0,noteDoc=0,textMessage=0,resetHud=0,initHud=0,proFontMessage=0,healthCapMessage=0,cofLogoMessage=0,qslotUpdateMessage=0,computerMessage=0,creditsMessage=0,unlocksMessage=0,concussMessage=0,cameraZoomMessage=0,inventoryMessage=0,controlHintMessage=0,objectivesMessage=0,blackWhiteMessage=0,chapterMessage=0,customSleeveMessage=0,customFingersMessage=0,customGloveMessage=0,rainDataMessage=0,setFogMessage=0,shakeMessage=0,devDonatorMessage=0,attachCamMessage=0;   // DevDonator: v0.12.6 MP9 note below; DownPour: the game's RainData and SetFog
+HMODULE backend=nullptr;bool verified=false;int magliteMessage=0,clothesMessage=0,addNote=0,noteDoc=0,textMessage=0,resetHud=0,initHud=0,proFontMessage=0,healthCapMessage=0,cofLogoMessage=0,qslotUpdateMessage=0,computerMessage=0,creditsMessage=0,unlocksMessage=0,concussMessage=0,cameraZoomMessage=0,inventoryMessage=0,controlHintMessage=0,objectivesMessage=0,blackWhiteMessage=0,chapterMessage=0,customSleeveMessage=0,customFingersMessage=0,customGloveMessage=0,rainDataMessage=0,setFogMessage=0,shakeMessage=0,devDonatorMessage=0,attachCamMessage=0,playSfxMessage=0;   // DevDonator: v0.12.6 MP9 note below; DownPour: the game's RainData and SetFog
 Journal journal;
 void checkpoint_reset();
 void keypad_reset();
 void story_reset();
 void rejoin_reset();
 void carry_reset();void give_reset();void give_owed_reset();void give_lookup(Edict*,const char*,const char*,Edict*);void regroup_lookup(Edict*,const char*,const char*,Edict*);void give_flush();bool hide_player_from(Edict*,Edict*);void door_music(const char*,int,float);
+void screen_hud_reset(Edict* e);void screen_wire_begin(int dest,int type);void screen_wire_byte(int value);   // pp-runtime.hpp (v0.14.2)
 void light_hud_reset(Edict* e);   // session-runtime.hpp (v0.10.8)
 void downpour_hud_reset(Edict* e);void downpour_fade_begin(int dest,int type,Edict* e);void downpour_fade_short(int value);int downpour_rain_short(int value);bool downpour_quiet_sample(const char* sample);   // downpour-runtime.hpp
 bool logo_begin(int,int,Edict*);bool logo_write(int);bool logo_end();bool score_begin(int,int,Edict*);bool score_write(int,int);bool score_end();void score_reset();void score_sync();void player_packet(Edict*,Edict*);extern int scoreInfoMessage;
@@ -146,6 +147,7 @@ bool outline_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.
 bool flare_state(void* state,Edict* e,Edict* host);   // qol2-runtime.hpp (v0.12.5)
 bool held_state(void* state,Edict* e,Edict* host);   // story-runtime.hpp (v0.13.3)
 int climb_packet(Edict* e,Edict* host,Edict*& climber);void climb_state(void* state,Edict* climber,Edict* host,int how);bool climb_body_hidden(Edict* e,Edict* host);void climb_body_state(void* state,Edict* e,Edict* host);bool climb_settling(Edict* e,Edict* host);   // story-runtime.hpp (v0.13.4)
+bool chair_state(void* state,Edict* e,Edict* host);bool chair_body_hidden(Edict* e,Edict* host);void shot_wire_begin(int dest,int type,Edict* e);float shot_wire_coord(float value);   // story-runtime.hpp (v0.14.2)
 bool climb_camera_for(Edict* e,Edict* host);bool ladder_let_go(Edict* e,const char* why,bool tell);   // ladder-runtime.hpp (v0.12.5, v0.12.7)
 bool player_force_visible(Edict* e,Edict* host);void player_forced_log(Edict* e,Edict* host,bool shown);   // coop-runtime.hpp (v0.6)
 bool downpour_twin_skip(Edict* e,Edict* host);void downpour_difficulty_spawned();   // downpour-runtime.hpp (v0.13)
@@ -159,7 +161,7 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  if(!player&&pickup_hidden(number,e,host))return 0;   // v0.8: another player's copy of a pickup
  if(!player&&downpour_twin_skip(e,host))return 0;   // v0.13: the teammate who is not there is sent to one player only
  Edict* climber=nullptr;const int climb=player?0:climb_packet(e,host,climber);if(climb<0)return 0;   // v0.13.4: a teammate on a ladder is seen climbing
- const bool onLadder=player&&climb_body_hidden(e,host),hide=player&&(onLadder||climb_settling(e,host)||hide_player_from(e,host));   // his body waits at the foot
+ const bool onLadder=player&&climb_body_hidden(e,host),hide=player&&(onLadder||climb_settling(e,host)||chair_body_hidden(e,host)||hide_player_from(e,host));   // his body waits at the foot
  // v0.1 (user: "the train appears at the bottom left"): the title train waits
  // at the station until multiintro1 starts it (coop-fixes-003 timing, as in
  // the single-player map). Earlier builds forced these brushes past the PVS
@@ -189,6 +191,7 @@ int __cdecl full_pack(void* state,int number,Edict* e,Edict* host,int flags,int 
  if(result&&player&&state&&!hide)outline_state(state,e,host);   // v0.10: far teammates outlined (sc_outline)
  if(result&&player&&state&&!hide)flare_state(state,e,host);   // v0.12.5: a teammate's hand flare lights for everyone
  if(result&&player&&state&&!hide)held_state(state,e,host);   // v0.13.3: what a dual wielder holds
+ if(result&&!player&&state)chair_state(state,e,host);   // v0.14.2: a teammate in the wheelchair has his arm and head
  if(result&&!player&&state)pickup_unblocking(state,e);   // v0.10.2: pickup copies block nobody
  return result;
 }
@@ -261,7 +264,7 @@ void* __cdecl allocate(Edict* e,std::int32_t bytes){
  if(scoped()&&p&&bytes>0){auto& a=allocations[e];a={p,static_cast<std::size_t>(bytes),serial(e)};a.born=globals?load<float>(globals,0):0;a.stamp=++stamps;}return p;
 }
 void __cdecl release(Edict* e){camera_forget(e);allocations.erase(e);eng<void(__cdecl*)(Edict*)>(65)(e);}
-int __cdecl register_message(const char* name,int bytes){int id=eng<int(__cdecl*)(const char*,int)>(75)(name,bytes);if(name&&std::strcmp(name,"Clothes")==0)clothesMessage=id;if(name&&std::strcmp(name,"ViewEntity")==0)cameraViewMessage=id;if(name&&std::strcmp(name,"ModelAttach")==0)cameraAttachMessage=id;if(name&&std::strcmp(name,"ResetHUD")==0)resetHud=id;if(name&&std::strcmp(name,"Maglite")==0&&bytes==1)magliteMessage=id;if(name&&std::strcmp(name,"ScoreInfo")==0)scoreInfoMessage=id;if(name&&std::strcmp(name,"InitHUD")==0)initHud=id;if(name&&std::strcmp(name,"AddNote")==0&&bytes==-1)addNote=id;if(name&&std::strcmp(name,"NoteDoc")==0&&bytes==-1)noteDoc=id;if(name&&std::strcmp(name,"TextMsg")==0&&bytes==-1)textMessage=id;if(name&&std::strcmp(name,"SaveLoad")==0&&bytes==-1)saveLoadMessage=id;if(name&&std::strcmp(name,"ScreenFade")==0)screenFadeMessage=id;if(name&&std::strcmp(name,"ProFont")==0)proFontMessage=id;if(name&&std::strcmp(name,"HealthCap")==0&&bytes==1)healthCapMessage=id;if(name&&std::strcmp(name,"CoFLogo")==0&&bytes==1)cofLogoMessage=id;if(name&&std::strcmp(name,"Computer")==0)computerMessage=id;if(name&&std::strcmp(name,"QSlotUpdate")==0&&bytes==2)qslotUpdateMessage=id;if(name&&std::strcmp(name,"Credits")==0&&bytes==-1)creditsMessage=id;if(name&&std::strcmp(name,"Unlocks")==0)unlocksMessage=id;if(name&&std::strcmp(name,"Concuss")==0)concussMessage=id;if(name&&std::strcmp(name,"CameraZoom")==0)cameraZoomMessage=id;if(name&&std::strcmp(name,"Inventory")==0)inventoryMessage=id;if(name&&std::strcmp(name,"ControlHint")==0&&bytes==-1)controlHintMessage=id;if(name&&std::strcmp(name,"Objectives")==0&&bytes==-1)objectivesMessage=id;if(name&&std::strcmp(name,"BlackWhite")==0&&bytes==1)blackWhiteMessage=id;if(name&&std::strcmp(name,"Chapter")==0&&bytes==-1)chapterMessage=id;if(name&&std::strcmp(name,"CustomSlv")==0&&bytes==-1)customSleeveMessage=id;if(name&&std::strcmp(name,"CustomFng")==0&&bytes==-1)customFingersMessage=id;if(name&&std::strcmp(name,"CustomGlv")==0&&bytes==-1)customGloveMessage=id;if(name&&std::strcmp(name,"RainData")==0&&bytes==16)rainDataMessage=id;if(name&&std::strcmp(name,"SetFog")==0&&bytes==9)setFogMessage=id;if(name&&std::strcmp(name,"ScreenShake")==0&&bytes==6)shakeMessage=id;if(name&&std::strcmp(name,"DevDonator")==0&&bytes==2)devDonatorMessage=id;if(name&&std::strcmp(name,"AttachCam")==0)attachCamMessage=id;return id;}
+int __cdecl register_message(const char* name,int bytes){int id=eng<int(__cdecl*)(const char*,int)>(75)(name,bytes);if(name&&std::strcmp(name,"Clothes")==0)clothesMessage=id;if(name&&std::strcmp(name,"ViewEntity")==0)cameraViewMessage=id;if(name&&std::strcmp(name,"ModelAttach")==0)cameraAttachMessage=id;if(name&&std::strcmp(name,"ResetHUD")==0)resetHud=id;if(name&&std::strcmp(name,"Maglite")==0&&bytes==1)magliteMessage=id;if(name&&std::strcmp(name,"ScoreInfo")==0)scoreInfoMessage=id;if(name&&std::strcmp(name,"InitHUD")==0)initHud=id;if(name&&std::strcmp(name,"AddNote")==0&&bytes==-1)addNote=id;if(name&&std::strcmp(name,"NoteDoc")==0&&bytes==-1)noteDoc=id;if(name&&std::strcmp(name,"TextMsg")==0&&bytes==-1)textMessage=id;if(name&&std::strcmp(name,"SaveLoad")==0&&bytes==-1)saveLoadMessage=id;if(name&&std::strcmp(name,"ScreenFade")==0)screenFadeMessage=id;if(name&&std::strcmp(name,"ProFont")==0)proFontMessage=id;if(name&&std::strcmp(name,"HealthCap")==0&&bytes==1)healthCapMessage=id;if(name&&std::strcmp(name,"CoFLogo")==0&&bytes==1)cofLogoMessage=id;if(name&&std::strcmp(name,"Computer")==0)computerMessage=id;if(name&&std::strcmp(name,"QSlotUpdate")==0&&bytes==2)qslotUpdateMessage=id;if(name&&std::strcmp(name,"Credits")==0&&bytes==-1)creditsMessage=id;if(name&&std::strcmp(name,"Unlocks")==0)unlocksMessage=id;if(name&&std::strcmp(name,"Concuss")==0)concussMessage=id;if(name&&std::strcmp(name,"CameraZoom")==0)cameraZoomMessage=id;if(name&&std::strcmp(name,"Inventory")==0)inventoryMessage=id;if(name&&std::strcmp(name,"ControlHint")==0&&bytes==-1)controlHintMessage=id;if(name&&std::strcmp(name,"Objectives")==0&&bytes==-1)objectivesMessage=id;if(name&&std::strcmp(name,"BlackWhite")==0&&bytes==1)blackWhiteMessage=id;if(name&&std::strcmp(name,"Chapter")==0&&bytes==-1)chapterMessage=id;if(name&&std::strcmp(name,"CustomSlv")==0&&bytes==-1)customSleeveMessage=id;if(name&&std::strcmp(name,"CustomFng")==0&&bytes==-1)customFingersMessage=id;if(name&&std::strcmp(name,"CustomGlv")==0&&bytes==-1)customGloveMessage=id;if(name&&std::strcmp(name,"RainData")==0&&bytes==16)rainDataMessage=id;if(name&&std::strcmp(name,"SetFog")==0&&bytes==9)setFogMessage=id;if(name&&std::strcmp(name,"ScreenShake")==0&&bytes==6)shakeMessage=id;if(name&&std::strcmp(name,"DevDonator")==0&&bytes==2)devDonatorMessage=id;if(name&&std::strcmp(name,"AttachCam")==0)attachCamMessage=id;if(name&&std::strcmp(name,"PlaySFX")==0)playSfxMessage=id;return id;}
 #include "note-layout.hpp"
 // --- Story text for every player (coop-fixes-004) ---------------------------
 // Subtitles (subtitle_main think 1005FC20, driven by subtitle_linechange
@@ -356,7 +359,7 @@ int devdonator_byte(int value){
 void spray_wire_begin(int type);void spray_wire_byte(int value);void spray_wire_end();
 void qol2_wire_begin(int dest,int type,Edict* e);int qol2_wire_byte(int value);void qol2_wire_string(const char* s);   // qol2-runtime.hpp (v0.10)
 void hands_wire_begin(int dest,int type,Edict* e);void hands_wire_string(const char* s);   // session-runtime.hpp (v0.10.5 hand skins)
-void __cdecl message_begin(int dest,int type,const float* origin,Edict* e){devdonator_begin(type);downpour_fade_begin(dest,type,e);spray_wire_begin(type);qol2_wire_begin(dest,type,e);hands_wire_begin(dest,type,e);
+void __cdecl message_begin(int dest,int type,const float* origin,Edict* e){devdonator_begin(type);screen_wire_begin(dest,type);downpour_fade_begin(dest,type,e);spray_wire_begin(type);qol2_wire_begin(dest,type,e);hands_wire_begin(dest,type,e);shot_wire_begin(dest,type,e);
  inventory_quiet_begin(dest,type,e);language_wire_begin(dest,type,e);busy_note_opened(dest,type,e);
  creditsBytes=scoped()&&creditsMessage>0&&type==creditsMessage?0:-1;
  unlocksActive=verified&&unlocksMessage>0&&type==unlocksMessage;
@@ -365,14 +368,14 @@ void __cdecl message_begin(int dest,int type,const float* origin,Edict* e){devdo
  if(score_begin(dest,type,e)){packet={};reader={};mirror={};return;}
  mirror={};if(scoped()&&firstPlayerLookup&&proFontMessage>0&&type==proFontMessage&&(dest==1||dest==8)&&live(e)&&std::strcmp(classname(e),"player")==0){mirror.active=true;mirror.dest=dest;mirror.type=type;mirror.to=e;}
  if(scoped()&&proFontMessage>0&&type==proFontMessage)strip_clear_sent(dest,e);
- if(scoped()&&(type==resetHud||type==initHud)&&type>0&&dest==1){strip_clear_arm(e);auto it=allocations.find(e);if(it!=allocations.end()){it->second.delivered={};it->second.hudDue=load<float>(globals,0)+1.0f;it->second.sent=0;}void* p=nullptr;std::size_t n=0;if(player_memory(e,p,n))view_entity_resync(p);light_hud_reset(e);downpour_hud_reset(e);}
+ if(scoped()&&(type==resetHud||type==initHud)&&type>0&&dest==1){strip_clear_arm(e);auto it=allocations.find(e);if(it!=allocations.end()){it->second.delivered={};it->second.hudDue=load<float>(globals,0)+1.0f;it->second.sent=0;}void* p=nullptr;std::size_t n=0;if(player_memory(e,p,n))view_entity_resync(p);light_hud_reset(e);screen_hud_reset(e);downpour_hud_reset(e);}
  packet={};packet.active=scoped()&&type==addNote&&addNote>0&&dest==1&&live(e)&&std::strcmp(classname(e),"player")==0;
  packet.recipient=e;
  reader={};reader.active=scoped()&&noteDoc>0&&type==noteDoc&&dest==1&&live(e)&&std::strcmp(classname(e),"player")==0;
  if(packet.active){noteWire={};noteWire.active=true;noteWire.dest=dest;noteWire.type=type;noteWire.recipient=e;noteWire.hasOrigin=origin!=nullptr;if(origin)std::copy(origin,origin+3,noteWire.origin.begin());return;}
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(dest,type,origin,e);
 }
-void __cdecl write_byte(int value){value=devdonator_byte(value);value=qol2_wire_byte(value);spray_wire_byte(value);value=credits_byte(value);value=inventory_quiet_byte(value);if(logo_write(value)||score_write(48,value))return;mirror_op(48,value,0,nullptr);if(recorder_write(48,value,0,nullptr))return;if(packet.active){switch(packet.bytes++){case 0:packet.slot=value;break;case 1:packet.meta.codeFlag=value;break;case 2:packet.meta.codeType=value;break;default:packet.valid=false;}}
+void __cdecl write_byte(int value){screen_wire_byte(value);value=devdonator_byte(value);value=qol2_wire_byte(value);spray_wire_byte(value);value=credits_byte(value);value=inventory_quiet_byte(value);if(logo_write(value)||score_write(48,value))return;mirror_op(48,value,0,nullptr);if(recorder_write(48,value,0,nullptr))return;if(packet.active){switch(packet.bytes++){case 0:packet.slot=value;break;case 1:packet.meta.codeFlag=value;break;case 2:packet.meta.codeType=value;break;default:packet.valid=false;}}
  if(!note_buffer(48,value))eng<void(__cdecl*)(int)>(48)(value);
 }
 void __cdecl write_short(int value){value=downpour_rain_short(value);downpour_fade_short(value);if(score_write(50,value))return;mirror_op(50,value,0,nullptr);if(recorder_write(50,value,0,nullptr))return;if(packet.active){if(packet.shorts++)packet.valid=false;packet.meta.codeValue=value;}
@@ -403,7 +406,7 @@ void __cdecl message_end(){if(logo_end()||score_end())return;if(recorder_end()){
 void __cdecl write_char(int n){mirror_op(49,n,0,nullptr);if(!recorder_write(49,n,0,nullptr)&&!note_buffer(49,n))eng<void(__cdecl*)(int)>(49)(n);}
 void __cdecl write_long(int n){if(unlocksActive)n|=0x20;mirror_op(51,n,0,nullptr);if(!recorder_write(51,n,0,nullptr)&&!note_buffer(51,n))eng<void(__cdecl*)(int)>(51)(n);}
 void __cdecl write_angle(float n){mirror_op(52,0,n,nullptr);if(!recorder_write(52,0,n,nullptr)&&!note_buffer(52,0,n))eng<void(__cdecl*)(float)>(52)(n);}
-void __cdecl write_coord(float n){mirror_op(53,0,n,nullptr);if(!recorder_write(53,0,n,nullptr)&&!note_buffer(53,0,n))eng<void(__cdecl*)(float)>(53)(n);}
+void __cdecl write_coord(float n){n=shot_wire_coord(n);mirror_op(53,0,n,nullptr);if(!recorder_write(53,0,n,nullptr)&&!note_buffer(53,0,n))eng<void(__cdecl*)(float)>(53)(n);}
 void __cdecl write_entity(int n){mirror_op(55,n,0,nullptr);if(!recorder_write(55,n,0,nullptr)&&!note_buffer(55,n))eng<void(__cdecl*)(int)>(55)(n);}
 std::int32_t __cdecl random_long(std::int32_t low,std::int32_t high){auto generated=eng<std::int32_t(__cdecl*)(std::int32_t,std::int32_t)>(90)(low,high),result=generated;puzzle_random_long_override(low,high,generated,result);return result;}
 bool subtitle_muted(const char* key,const char* value);void story_teleport_lookup(Edict*,const char*,const char*,Edict*);void boss_bar_lookup(Edict*,const char*,const char*,Edict*);   // coop-runtime.hpp
@@ -483,7 +486,7 @@ void everyone(bool capture){if(!globals)return;for(int i=1;i<=load<int>(globals,
 #include "downpour-runtime.hpp"
 #include "relay-runtime.hpp"
 void frame_evidence();
-void __cdecl start_frame(){crumb("start_frame");steam_id_announce();++netFrame;collision_restore();gameui_patch();firstPlayerLookup=false;pause_poll();menu_credit_frame();give_flush();three_slots_frame();chapter_frame();join_wait_frame();regroup_frame();checkpoint_start_frame();keypad_frame();story_frame();logo_frame();score_sync();keydoor_frame();ladder_frame();pp_frame();half_frame();skip_frame();party_counters_frame();prologue_skip_frame();boss_frame();city_vent_frame();city_bus_door_frame();passed_doors_frame();train_escape_frame();floor_walls_frame();stayout_fades_frame();wardrobe_frame();join_connect_frame();load_wait_frame();door_lock_frame();pickup_extras_frame();item_copies_frame();team_cards_frame();lost_keys_frame();story_teleport_frame();climb_follow_frame();scene_watch_frame();boss_save_frame();arrival_save_frame();player_overlap_frame();wheelchair_frame();team_hud_frame();language_frame();qol2_frame();downpour_frame();relay_frame();lag_record_frame();frame_evidence();}
+void __cdecl start_frame(){crumb("start_frame");steam_id_announce();++netFrame;collision_restore();gameui_patch();firstPlayerLookup=false;pause_poll();menu_credit_frame();give_flush();three_slots_frame();chapter_frame();join_wait_frame();regroup_frame();checkpoint_start_frame();keypad_frame();story_frame();logo_frame();score_sync();keydoor_frame();ladder_frame();pp_frame();half_frame();skip_frame();party_counters_frame();prologue_skip_frame();boss_frame();city_vent_frame();city_bus_door_frame();passed_doors_frame();passed_events_frame();metro_fuses_frame();plates_frame();train_escape_frame();follow_frame();floor_walls_frame();stayout_fades_frame();wardrobe_frame();join_connect_frame();load_wait_frame();door_lock_frame();pickup_extras_frame();item_copies_frame();team_cards_frame();lost_keys_frame();story_teleport_frame();climb_follow_frame();scene_watch_frame();boss_save_frame();arrival_save_frame();player_overlap_frame();wheelchair_frame();team_hud_frame();language_frame();qol2_frame();downpour_frame();relay_frame();lag_record_frame();frame_evidence();}
 void __cdecl game_init(){crash_install();state_buffer();reset();native<void(__cdecl*)()>(0)();if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_load",&checkpoint_load_command);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&collisionCvar);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&extrasCvar);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_prepare",&checkpoint_prepare_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_door_music",&door_music_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_report",&model_report_send);qol_register_commands();qol2_register();relay_register();install_id_announce();steam_id_announce();log("[STORYCOOP_RC4] GameInit forwarded; checkpoint command registered\n");}
 // v0.3 audit: the main menu map (c_game_menu1) ends every game. Only the mod's
 // New Game/Load entries and cof_campaign_story4 reset the session, so a game
@@ -499,6 +502,7 @@ bool downpour_drop_spawn(Edict* e);   // downpour-runtime.hpp: a dark copy's 3D 
 int __cdecl spawn(Edict* e){
  const bool world=std::strcmp(classname(e),"worldspawn")==0;crumb("spawn",e);
  if(downpour_drop_spawn(e))return -1;   // the engine frees it (ED_LoadFromFile)
+ if(world)melee_damage_world();   // v0.14.2 (downpour-runtime.hpp)
  if(world)downpour_difficulty_world();   // v0.13: before the game rules read skill.cfg's values (downpour-runtime.hpp phase 4)
  if(world){camera_reset();netLogged.clear();openingThinks.clear();vehiclePackets.clear();openingViews.clear();openingTimeline=-1;checkpointMapTime=load<float>(globals,0);if(verified&&std::strcmp(map_name(),"cof_campaign_story4")==0)reset();else if(verified&&std::strcmp(map_name(),"c_game_menu1")==0){menu_reset();team_hud_reset();unstuckHinted.clear();}}
  const bool computer=scoped()&&std::strcmp(classname(e),"cof_computer")==0&&(std::strcmp(map_name(),"s4_start2")==0||std::strcmp(map_name(),"s2_start2")==0)&&puzzle_before_computer_spawn(e);
@@ -507,6 +511,7 @@ int __cdecl spawn(Edict* e){
  std::string stateKey;bool dm=false;if(scoped()){if(world)state_map_begin();stateKey=state_identity(e);auto p=vars(e);dm=p&&(load<unsigned>(p,0x1a4)&2048u);}
  int result=native<int(__cdecl*)(Edict*)>(1)(e);if(world)downpour_difficulty_spawned();if(world){checkpoint_world_ready();level_change_release();chapter_world_started();}
  if(world&&scoped()){deathmatch_open();groans_precache();spray_precache();qol2_world_spawned();}   // v0.5 RC-2048 (world-runtime.hpp); v0.9 revive groans
+ if(world)chair_world_spawned();
  if(world)held_world_spawned();   // v0.13.3: the models of a dual wielder's hands
  if(world)downpour_world_spawned();   // DownPour: on or off for this map, its sounds precached
  if(world)relay_world_spawned();   // v0.12.0: the host's friends-only lobby (relay-runtime.hpp)
@@ -544,6 +549,7 @@ void player_slot_fresh(Edict* e){
  if(!e)return;
  camera_forget(e);clientViews.erase(e);joinViews.erase(e);commandsSeen.erase(e);keypadSeen.erase(e);objectiveSeen.erase(e);quickNotices.erase(e);
  {const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index>0&&index<33){beamClients[index]=false;heldClients[index]=0;}}
+ score_forget(e);doorHides.erase(e);for(auto it=climbBodies.begin();it!=climbBodies.end();)it=it->first.first==e||it->first.second==e?climbBodies.erase(it):std::next(it);
  lightNotified.erase(e);coopLights.erase(e);lightSeen.erase(e);lightHudReset.erase(e);quickPresses.erase(e);poses.erase(e);storyApplied.erase(e);capSeen.erase(e);logos.erase(e);climbCameras.erase(e);ladderGuards.erase(e);
  carryDone.erase(e);carryNext.erase(e);carryStale.erase(e);equipWants.erase(e);morphineWatch.erase(e);lastPlaces.erase(e);sceneSeen.erase(e);sceneFollowers.erase(e);idleProbes.erase(e);
  fallBacks.erase(e);fallWatch.erase(e);skipJump.erase(e);stripClears.erase(e);staleCards.erase(e);climbFollows.erase(e);boxedPlayers.erase(e);spawnSlotTried.erase(e);lagAttack.erase(e);
@@ -586,6 +592,7 @@ void __cdecl activate(Edict* list,int count,int clients){
  if(opening())log("[STORYCOOP_RC4_HOTFIX] OPENING_PASSIVE native callbacks; journal/puzzle player writes disabled\n");
  keydoor_activate();ladder_activate();story_flags_activate();story_flags_repair();pp_activate();model_activate();pause_activate();story_door_report();if(scoped())checkpoint_world_activate();
  coop_version_redirect();story_entry_redirect();
+ downpour_activated();   // v0.14.1: no new precache from here on
  localServerActive=true;session_state("local");server_cfg_exec();language_activate();
  relay_level(false);   // last: the engine sends "reconnect" to each player after this
 }
@@ -612,7 +619,7 @@ void __cdecl command_start(const Edict* actor,const void* command,unsigned int s
 }
 // Ladder reservations are refreshed after each player's think as well as at
 // StartFrame, so a second player's Use later in the same frame sees the lock.
-void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);const int ladderHeld=ladder_keys(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e,ladderHeld);camera_frame(e);camera_join(e);ghost_twin_frame(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);spawn_slot_frame(e);objective_late_frame(e);unstuck_hint_frame(e);arrival_unstuck_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();ladder_guard_frame(e);boat_frame(e);idle_stage(e,2);collision_pre(e);}
+void __cdecl prethink(Edict* e){crumb("prethink",e);objective_share();deploy_guard(e);ladder_wait_frame(e);const int ladderHeld=ladder_keys(e);pickupActor=e;useTracePhase=true;native<void(__cdecl*)(Edict*)>(23)(e);useTracePhase=false;pickupActor=nullptr;collision_hold(e);strip_clear_frame(e);idle_stage(e,1);down_frame(e);fall_frame(e);scene_teleport_frame(e);model_frame(e);name_frame(e);light_frame(e);ladder_input_frame(e,ladderHeld);camera_frame(e);camera_join(e);ghost_twin_frame(e);checkpoint_player_frame(e);restore(e);quick_notice_frame(e);carry_frame(e);stale_cards_frame(e);arrival_frame(e);story_late_frame(e);spawn_box_frame(e);spawn_slot_frame(e);objective_late_frame(e);unstuck_hint_frame(e);arrival_unstuck_frame(e);qol2_player_frame(e);equip_frame(e);nightmare_frame(e);morphine_frame(e);limp_frame(e);screen_fx_frame(e);give_owed_frame(e);rejoin_frame(e);ladder_frame();ladder_guard_frame(e);boat_frame(e);idle_stage(e,2);collision_pre(e);}
 // v0.1: the inventory carry reads every player when a level change is asked
 // for (see carry_level_change), then the engine's own ChangeLevel runs.
 // v0.3: the Drowned's victim lookup (see drowned_index in coop-runtime.hpp).
@@ -627,7 +634,7 @@ void __cdecl server_command_hook(char* text){
  eng<void(__cdecl*)(char*)>(39)(routed.empty()?text:routed.data());
 }
 void __cdecl key_value(Edict* e,KeyValue* kv){if(extras_keyvalue_dropped(kv)){kv->handled=1;return;}native<void(__cdecl*)(Edict*,KeyValue*)>(6)(e,kv);pickup_keyvalue(e,kv);evidence_keyvalue(e,kv);ladder_keyvalue(e,kv);door_global_keyvalue(e,kv);state_keyvalue(e,kv);}
-void __cdecl postthink(Edict* e){crumb("postthink",e);collision_restore();idle_stage(e,-1);deploy_guard(e);pickupActor=e;const bool unlag=lag_rewind(e);native<void(__cdecl*)(Edict*)>(24)(e);if(unlag)lag_restore();pickupActor=nullptr;door_hide_frame(e);idle_stage(e,3);light_frame(e);pose_frame(e);ladder_frame();pp_frame();idle_stage(e,4);}
+void __cdecl postthink(Edict* e){crumb("postthink",e);collision_restore();idle_stage(e,-1);deploy_guard(e);pickupActor=e;const bool unlag=lag_rewind(e);native<void(__cdecl*)(Edict*)>(24)(e);if(unlag)lag_restore();pickupActor=nullptr;door_hide_frame(e);idle_stage(e,3);light_frame(e);pose_frame(e);second_weapon_frame(e);ladder_frame();pp_frame();idle_stage(e,4);}
 // v0.12.0 saves: ClientConnect (DLL slot 15) keeps each player's address; a relay friend is 127.0.0.1:<his local port>
 // (checkpoint-runtime.hpp relay_steam). Called again for every player at each level change.
 int __cdecl client_connect(Edict* e,const char* name,const char* address,char* reject){if(e)clientAddresses[e]=address?std::string(address).substr(0,63):std::string{};return native<int(__cdecl*)(Edict*,const char*,const char*,char*)>(15)(e,name,address,reject);}

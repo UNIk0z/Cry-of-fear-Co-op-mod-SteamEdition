@@ -14,7 +14,12 @@ std::unordered_map<Edict*,std::vector<unsigned char>> mem;
 std::array<unsigned char,0xa0> globalData{};
 std::vector<std::string> lines,argv;std::string gameDir;
 std::vector<std::array<int,3>> messages;
-const char* strings(int n){switch(n){case 99:return "trigger_camera";case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "weapon_dualweapon";case 5:return "models/player.mdl";case 6:return "weapon_switchblade";case 7:return "weapon_mobile";case 8:return "cof_giveitems";case 9:return "sc3_native_497";case 10:return "c_game_menu1";case 11:return "cof_campaign_story4";case 12:return "inventory/weapon_switchblade.txt";case 13:return "inventory/weapon_mobile.txt";case 14:return "inventory/weapon_glock.txt";case 20:return "camera_model";case 21:return "models/ladder_climb.mdl";case 22:return "cof_ladder_manager";case 23:return "models/mdl_camera.mdl";}return "";}
+const char* strings(int n){switch(n){case 970:return "s4_attic_e0";case 99:return "trigger_camera";case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "weapon_dualweapon";case 5:return "models/player.mdl";case 6:return "weapon_switchblade";case 7:return "weapon_mobile";case 8:return "cof_giveitems";case 9:return "sc3_native_497";case 10:return "c_game_menu1";case 11:return "cof_campaign_story4";case 12:return "inventory/weapon_switchblade.txt";case 13:return "inventory/weapon_mobile.txt";case 14:return "inventory/weapon_glock.txt";case 20:return "camera_model";case 21:return "models/ladder_climb.mdl";case 22:return "cof_ladder_manager";case 23:return "models/mdl_camera.mdl";case 24:return "weapon_lantern";case 25:return "weapon_flare";case 26:return "weapon_flashlight";case 27:return "models/weapons/glock/v_glock.mdl";case 28:return "models/null.mdl";}return "";}
+std::array<std::vector<unsigned char>,5> clientEntities;std::vector<unsigned char> clientModel(64);
+void* __cdecl client_entity(int i){return i>=0&&i<5&&!clientEntities[i].empty()?clientEntities[i].data():nullptr;}
+void* __cdecl client_local(){return client_entity(2);}
+float __cdecl client_clock(){return 42.f;}
+void* __cdecl client_model(int i){return i==9?clientModel.data():nullptr;}
 int index(Edict* e){for(int i=0;i<10;++i)if(e==&entities[i])return i;return -1;}
 Edict* byindex(int i){return i>=0&&i<10?&entities[i]:nullptr;}
 void* ev(Edict* e){return e->data.data()+0x80;}
@@ -70,6 +75,11 @@ void write_player(const std::string& model,bool withPoses,bool climbs=false){
  for(const auto& d:DualPoses){std::strcpy(reinterpret_cast<char*>(b.data())+200+d.from*176,d.name);if(withPoses)std::strcpy(reinterpret_cast<char*>(b.data())+200+d.to*176,d.dual);}
  if(climbs)for(int i=0;i<ClimbCount;++i)std::strcpy(reinterpret_cast<char*>(b.data())+200+(ClimbFirst+i)*176,ClimbNames[i]);
  const auto dir=std::filesystem::path(gameDir)/"models"/"player"/model;std::filesystem::create_directories(dir);std::ofstream f(dir/(model+".mdl"),std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
+}
+// A built weapon model as lights_in reads it: its last body part, with `lights` models.
+void write_lights(const std::string& file,int lights){
+ std::vector<char> b(244+2*76);std::memcpy(b.data(),"IDST",4);store(b.data(),4,10);store(b.data(),204,2);store(b.data(),208,244);std::strcpy(b.data()+244+76,"light");store(b.data(),244+76+64,lights);store(b.data(),244+76+68,2);
+ std::ofstream(std::filesystem::path(gameDir)/file,std::ios::binary).write(b.data(),static_cast<std::streamsize>(b.size()));
 }
 void touch(const std::string& file){const auto f=std::filesystem::path(gameDir)/file;std::filesystem::create_directories(f.parent_path());std::ofstream(f)<<"x";}
 std::vector<std::string> modelList;
@@ -177,6 +187,37 @@ int main(int argc,char** argv_){
  store(p,0x1e70,6);store(p,0x1e74,3);store(ev(e),0x12c,1);pose_frame(e);assert(load<int>(ev(e),0x12c)==4);
  store(globals,0x0c,3);store(ev(e),0x12c,1);pose_frame(e);assert(load<int>(ev(e),0x12c)==1);store(globals,0x0c,1);
 
+ // After v0.14.1: the gun beside the light. The server's record of it is put back when the player holds the light alone.
+ {reset_players();p=pd(e);auto dual=give_dual(e);store(p,0x1e70,3);store(p,0x1e74,2);store(ev(e),0xbc,13);store(dual,0x208,27);secondLines=0;
+  second_weapon_frame(e);assert(load<int>(p,0x624)==27&&logged("SECONDWEAPON player=1 held the light alone: models/weapons/glock/v_glock.mdl given back"));
+  store(p,0x624,5);second_weapon_frame(e);assert(load<int>(p,0x624)==5);                                              // it has one: left alone
+  const auto kept=[&]{store(p,0x624,0);second_weapon_frame(e);return load<int>(p,0x624)==0;};
+  store(dual,0x208,28);assert(kept());store(dual,0x208,0);assert(kept());store(dual,0x208,27);                        // none of its own
+  store(ev(e),0x174,1);assert(kept());store(ev(e),0x174,0);store(ev(e),0x164,0.f);assert(kept());store(ev(e),0x164,100.f);   // dead
+  store(ev(e),0xbc,0);assert(kept());store(ev(e),0xbc,13);                                                           // a scene hides the hands
+  store(ev(&entities[3]),0,7);assert(kept());store(ev(&entities[3]),0,4);                                            // the phone alone
+  store(globals,0x0c,3);assert(kept());store(globals,0x0c,1);assert(!kept());}
+ // The client's switch for it: off for half a second with the dual weapon in hand turns it on again; nothing else does.
+ {std::vector<unsigned char> image(0x560000),hud(0x100);clientImage=image.data();clientImageSize=image.size();secondWeapon={};
+  const auto at=[&](std::uint32_t va){return image.data()+(va-ClientPreferredBase);};
+  second_weapon_timer();                                                                                              // no engine table yet
+  store(image.data(),0x1b2608+53*4,&client_entity);store(image.data(),0x1b26d4,&client_local);store(image.data(),0x1b2608+54*4,&client_clock);store(at(ModelByIndexVa),0,&client_model);
+  second_weapon_timer();for(int i=1;i<3;++i){clientEntities[i].assign(0xc00,0);store(clientEntities[i].data(),0,i);store(clientEntities[i].data(),4,1);}
+  const auto set=[&](int id,const char* model,int type,int state){store(hud.data(),0x9c,id);store(at(HeldWeaponVa),0,hud.data());std::memset(at(SecondModelVa),0,64);std::strcpy(reinterpret_cast<char*>(at(SecondModelVa)),model);store(at(SecondTypeVa),0,type);store(at(SecondStateVa),0,state);store(at(SecondSequenceVa),0,8);};
+  const auto run=[&](int n){for(int i=0;i<n;++i)second_weapon_timer();return load<int>(at(SecondTypeVa),0)*10+load<int>(at(SecondStateVa),0);};
+  set(15,"models/weapons/glock/v_glock.mdl",0,1);assert(run(9)==1&&load<int>(at(SecondSequenceVa),0)==8);
+  assert(run(1)==30&&load<int>(at(SecondSequenceVa),0)==0&&load<float>(at(SecondTimeVa),0)==42.f&&run(1)==30);const int once=secondWeapon.lines;assert(run(30)==30&&secondWeapon.lines==once);
+  set(15,"models/weapons/glock/v_glock.mdl",2,1);assert(run(10)==30);
+  set(15,"models/null.mdl",0,1);assert(run(30)==1);set(15,"",0,1);assert(run(30)==1);                                 // no second weapon
+  set(2,"models/weapons/glock/v_glock.mdl",0,1);assert(run(30)==1);                                                   // the phone alone
+  set(15,"models/weapons/glock/v_glock.mdl",10,0);assert(run(30)==100);                                               // the gas mask is on
+  set(15,"models/weapons/glock/v_glock.mdl",0,1);run(9);store(hud.data(),0x9c,2);run(1);store(hud.data(),0x9c,15);assert(run(9)==1&&run(1)==30);   // half a second at a stretch
+  run(1);std::strcpy(reinterpret_cast<char*>(clientModel.data()),"models/storycoop/p_glock_phone.mdl");store(clientEntities[1].data(),0x2b0+0xb4,9);store(clientEntities[1].data(),0x2b0+0x2c,85);
+  const int before=secondWeapon.lines;run(5);assert(secondWeapon.lines==before+1&&secondWeapon.seen[1]==9&&!secondWeapon.seen[2]);
+  store(clientEntities[1].data(),0x2b0+0xb4,8);run(5);assert(secondWeapon.lines==before+1);                           // a number without a model
+  clientEntities[2].clear();run(1);assert(!secondWeapon.seen[1]);
+  clientImage=nullptr;clientImageSize=0;clientEntities={};}
+
  // A save while dual wielding keeps the two weapons and holds the weapon hand.
  {reset_players();p=pd(e);profileBindings[1]="profile:host";
   auto add=[&](int slot,int string,int id){auto w=&entities[slot];store(ev(w),0,string);allocate(w,0x300);store(pd(w),0x168,id);return pd(w);};
@@ -201,7 +242,8 @@ int main(int argc,char** argv_){
  // failed try (P345 given, the doctor's weapon) is undone; the flags carried in stay. A save of the map then wins.
  reset_players();story_reset();story_map_changed();store<unsigned char>(pd(e),0x4cd,1);story_frame();
  reset_players();story_map_changed();story_frame();assert(endingShared==1);
- store<unsigned char>(pd(e),0x4ce,1);store(pd(e),0x5b0,1);story_frame();assert(endingShared==3&&doctorShared==1);
+ store<unsigned char>(pd(e),0x4ce,1);{const int was=load<int>(globals,0x0c);doctorShared=0;store(globals,0x0c,970);story_frame();assert(doctorShared==1);doctorShared=0;store(globals,0x0c,was);}   // v0.14.2: no choice made: the P345
+ store(pd(e),0x5b0,1);story_frame();assert(endingShared==3&&doctorShared==1);
  lines.clear();gameOverMap="s4_asylum1";story_adopt();reset_players();story_map_changed();gameOverMap.clear();story_frame();
  assert(endingShared==1&&doctorShared==0&&load<unsigned char>(pd(e),0x4cd)==1&&!load<unsigned char>(pd(e),0x4ce)&&load<int>(pd(e),0x5b0)==0);
  assert(logged("ENDING game over on s4_asylum1: back to flags=1 doctor=0 as everyone entered the map"));
@@ -304,9 +346,12 @@ int main(int argc,char** argv_){
   assert(held_files()==0);for(const auto& m:HeldModels){touch(m.withPhone+1);if(m.alone)touch(m.alone);}assert(held_files()==HeldAll-HeldPosesBit);
   write_player("simon",true);assert(held_files()==HeldAll-HeldPosesBit);for(const auto& o:ModelOutfits)write_player(o.model,true);assert(held_files()==HeldAll&&HeldAll==511);
   write_player("simon_camo",false);assert(held_files()==HeldAll-HeldPosesBit);write_player("simon_camo",true);
+  // The lights: only when every built model has them (v0.13.3's files, same names, do not).
+  for(const auto& m:HeldModels)write_lights(m.withPhone+1,m.alone?4:3);assert(held_files()==HeldAll+LightsBit&&LightsBit==1024);
+  write_lights("models/storycoop/p_vp70_phone.mdl",1);assert(held_files()==HeldAll);touch("models/storycoop/p_vp70_phone.mdl");assert(held_files()==HeldAll);write_lights("models/storycoop/p_vp70_phone.mdl",4);
   // Off the story maps nothing is precached and nothing changes; at world spawn everything is, the built ones as optional.
   engine[0]=reinterpret_cast<void*>(&fake_precache);store(globals,0x0c,3);held_world_spawned();assert(modelList.empty()&&!heldIndex.empty);store(globals,0x0c,1);
-  std::filesystem::remove(std::filesystem::path(gameDir)/"models/storycoop/p_vp70_phone.mdl");held_world_spawned();touch("models/storycoop/p_vp70_phone.mdl");
+  std::filesystem::remove(std::filesystem::path(gameDir)/"models/storycoop/p_vp70_phone.mdl");held_world_spawned();write_lights("models/storycoop/p_vp70_phone.mdl",4);
   assert(modelList.size()==1+7+7&&logged("HELD 7 of 8 models with the phone ready")&&heldIndex.withPhone[3]==0&&heldIndex.alone[3]);
   for(const auto& m:HeldModels)assert(m.withPhone[0]=='!');
   std::vector<unsigned char> state(0x200);const int none=model_number("models/null.mdl");
@@ -318,12 +363,19 @@ int main(int argc,char** argv_){
   const int glock=model_number("models/storycoop/p_glock_phone.mdl"),knife=model_number("models/storycoop/p_switchblade_phone.mdl");assert(glock&&knife);
   // Glock and phone, either way round: one model, the phone held out while aiming and shooting.
   for(const bool swap:{false,true}){hands(swap?2:3,swap?3:2);assert(see(e,other,36)&&shows()==glock&&sequence()==85);assert(see(e,other,37)&&shows()==glock&&sequence()==86);}
-  assert(logged("HELD player=1 is seen by 2 with models/storycoop/p_glock_phone.mdl, the phone held out"));
+  assert(logged("HELD player=1 is seen by 2 with models/storycoop/p_glock_phone.mdl, phone held out"));
   // Another animation (a revive) stays; the knife keeps its own pose; an outfit has the poses too.
   assert(see(e,other,13)&&sequence()==13);hands(6,2);assert(see(e,other,45)&&shows()==knife&&sequence()==45);
   hands(3,2);modelStates[1].want="simon_camo";assert(see(e,other,36)&&sequence()==85);
   // A player model of his own has no such pose: the game's two-handed one, the phone still seen.
   modelStates[1].want="custom";assert(see(e,other,36)&&shows()==glock&&sequence()==36);modelStates[1].want="simon";
+  // The lantern, flare and Maglite, either way round: the same model, the body number picks the light; the lowest bit stays his.
+  report(other,"2047");auto body=[&]{return load<int>(state.data(),StateBody);};
+  {int k=0;for(const int light:HeldLights){hands(light,3);assert(see(e,other,36)&&shows()==glock&&sequence()==85&&body()==k*2);hands(16,light);assert(see(e,other,45)&&shows()==model_number("models/storycoop/p_branch_phone.mdl")&&sequence()==45&&body()==k*2);++k;}}
+  store(state.data(),StateWeaponModel,none);store(state.data(),StateBody,1);assert(held_state(state.data(),e,other)&&body()==7);
+  assert(logged("p_glock_phone.mdl, lantern held out")&&logged("p_branch_phone.mdl, lantern")&&logged("p_branch_phone.mdl, Maglite"));
+  // A game with v0.13.3's files: the weapon without the lantern, as before, never the phone in its place.
+  report(other,"1023");hands(16,10);assert(see(e,other,45)&&shows()==model_number("police/models/weapons/branch/p_branch.mdl")&&body()==0);hands(3,2);report(other,"511");
   // The viewer lacks the poses, that model, or never reported (an older game): never a number his game does not have.
   report(other,"255");assert(see(e,other,36)&&shows()==glock&&sequence()==36);
   for(const char* files:{"510","0","","99999","-1"}){report(other,files);assert(see(e,other,36)&&shows()==model_number("police/models/weapons/glock/p_glock.mdl")&&sequence()==36);}
@@ -332,7 +384,11 @@ int main(int argc,char** argv_){
   hands(3,6);assert(see(e,other,45)&&shows()==model_number("police/models/weapons/switchblade/p_switchblade.mdl")&&sequence()==45);
   // The phone alone; other items as before.
   store(ev(&entities[3]),0,7);assert(see(e,other,55)&&shows()==model_number("models/storycoop/p_phone.mdl")&&sequence()==55);
-  report(other,"0");assert(!see(e,other,55)&&shows()==none);report(other,"511");store(ev(&entities[3]),0,6);assert(!see(e,other,45)&&shows()==none);store(ev(&entities[3]),0,4);
+  report(other,"0");assert(!see(e,other,55)&&shows()==none);report(other,"511");
+  // The lantern and the flare alone (the Maglite alone is the game's own model); not for a game without them.
+  store(ev(&entities[3]),0,24);assert(!see(e,other,45)&&shows()==none);report(other,"2047");assert(see(e,other,45)&&shows()==model_number("models/storycoop/p_phone.mdl")&&body()==2);
+  store(ev(&entities[3]),0,25);assert(see(e,other,0)&&shows()==model_number("models/storycoop/p_phone.mdl")&&body()==4);store(ev(&entities[3]),0,26);assert(!see(e,other,0)&&shows()==none);
+  report(other,"511");store(ev(&entities[3]),0,6);assert(!see(e,other,45)&&shows()==none);store(ev(&entities[3]),0,4);
   // His own packet, a packet where the game shows a weapon or none, nothing in the hands, other maps: untouched.
   hands(3,2);assert(!see(e,e,36)&&shows()==none&&sequence()==36);
   see(e,other,36);store(state.data(),StateSequence,36);store(state.data(),StateWeaponModel,0);assert(!held_state(state.data(),e,other)&&sequence()==36);
@@ -345,7 +401,7 @@ int main(int argc,char** argv_){
  {const auto oldEngine=engine[0],oldPack=original[39];const auto oldActive=load<std::uint32_t>(pd(e),0x252c);original[39]=reinterpret_cast<void*>(&fake_pack);engine[0]=reinterpret_cast<void*>(&fake_precache);
   store(pd(e),0x252c,0u);clientViews.clear();modelStates.clear();modelReports.clear();
   // This game's own answer: only when Simon and every outfit have the climbs; the dual wield bits stay their own.
-  write_player("simon",true,true);for(const auto& o:ModelOutfits)write_player(o.model,true,true);assert((held_files()&ClimbBit)&&(held_files()&HeldPosesBit)&&ClimbBit==512&&held_files()<=1023);
+  write_player("simon",true,true);for(const auto& o:ModelOutfits)write_player(o.model,true,true);assert((held_files()&ClimbBit)&&(held_files()&HeldPosesBit)&&ClimbBit==512&&held_files()<=2047);
   write_player("simon_aom",true);assert(!(held_files()&ClimbBit)&&(held_files()&HeldPosesBit));write_player("simon_aom",true,true);
   // World spawn: Simon and the outfits already chosen become models of their own, optional ones.
   modelList.clear();modelReports[2].model="simon_camo";modelReports[1].model="gordon";held_world_spawned();

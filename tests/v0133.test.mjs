@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {dualExtras,V0132_PARENT,catalogExtra} from '../scripts/package-state-rc4.mjs';
-import {DUAL_SEQUENCES,DUAL_WEAPONS,PHONE,PHONE_TARGET,followRecipe,pairTarget,simonSequencesRecipe,weaponSource} from '../scripts/dual-models.mjs';
+import {DUAL_SEQUENCES,DUAL_WEAPONS,LIGHTS,PHONE,PHONE_TARGET,followRecipe,pairTarget,simonSequencesRecipe,weaponSource} from '../scripts/dual-models.mjs';
 import {checkModel,text} from './studio-check.mjs';
 import {OUTFITS,buildOutfitModel,simonModelFromGame} from '../scripts/simon-model.mjs';
 
@@ -33,6 +33,9 @@ test('the adapter, the packager and both installers name the same models and pos
  const target=String.raw`|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|`;
  assert.ok(ps.includes(target)&&py.includes(target)&&ps.includes("$extra.build -ceq 'story-recipe-model'")&&py.includes("extra.get('build') == 'story-recipe-model'"));
  for(const t of [...DUAL_WEAPONS.map(pairTarget),PHONE_TARGET])assert.match(t,/^models\/storycoop\/p_([a-z0-9]+_)?phone\.mdl$/);
+ // The lights by body part number, and the installers' list of files they may be built from.
+ assert.ok(story.includes('HeldLights[]={2,10,13,1}')&&story.includes('light*2'));assert.deepEqual(LIGHTS.map(l=>l[0]),['phone','lantern','flare','flashlight']);
+ const allowed=/\(mobile\/w_mobile[^)]*\)\\\.mdl/;assert.equal(ps.match(allowed)[0],py.match(allowed)[0]);const ok=new RegExp('^models/weapons/'+ps.match(allowed)[0]+'$');for(const [,p] of LIGHTS)assert.match(p,ok);
  // The packet of a teammate only, after the game filled it; the models are precached at world spawn.
  const adapter=read('native/rc4/adapter.cpp');assert.ok(adapter.includes('if(result&&player&&state&&!hide)held_state(state,e,host);')&&adapter.includes('if(world)held_world_spawned();'));
  // A model that could not be built does not fail the check after an install.
@@ -44,9 +47,16 @@ test('the models from the game files are whole and in the order the engine needs
  assert.deepEqual(extras.map(x=>x.target),[...DUAL_WEAPONS.map(pairTarget),PHONE_TARGET]);
  for(const x of extras){assert.equal(JSON.parse(JSON.stringify(catalogExtra(x))).recipe,x.recipe);const b=followRecipe(Buffer.from(x.recipe,'base64'),x.sources.map(s=>from(s.path)),x.fileBytes);checkModel(b);sizes.push(b.length);
   const I=o=>b.readInt32LE(o),bones=Array.from({length:I(140)},(_,i)=>text(b,I(144)+i*112,32));assert.equal(text(b,8,64),path.posix.basename(x.target));
-  if(x.target===PHONE_TARGET){assert.deepEqual(bones,['Bip01 R Hand']);continue;}
-  const w=from(x.sources[0].path);assert.equal(bones.at(-1),'Bip01 L Hand');assert.equal(I(212),w.readInt32LE(212));assert.equal(I(204),2);
-  const phone=I(I(208)+76+72);assert.ok([...b.subarray(I(phone+84),I(phone+84)+I(phone+80))].every(v=>v===bones.length-1));}
+  // The lights are the last body part, picked by body = light * 2; every other part has one model, whatever the body number.
+  const part=I(208)+(I(204)-1)*76,alone=x.target===PHONE_TARGET;assert.equal(text(b,part,64),'light');assert.deepEqual([I(part+64),I(part+68)],[alone?3:4,2]);
+  const names=new Set;for(let l=0;l<I(part+64);++l){const m=I(part+72)+l*112,used=new Set;assert.ok([...b.subarray(I(m+84),I(m+84)+I(m+80))].every(v=>v===bones.length-1));
+   for(let k=0;k<I(m+72);++k){const t=b.readInt16LE(I(200)+I(I(m+76)+k*20+8)*2);used.add(text(b,I(184)+t*80,64));}assert.ok([...used].every(n=>n.startsWith('sc_'+LIGHTS[l][0])));for(const n of used)names.add(n);
+   // in the hand: no point further from the wrist than the lantern's foot (it hangs 10 units below)
+   for(let v=0;v<I(m+80);++v)assert.ok(Math.hypot(...[0,4,8].map(k=>b.readFloatLE(I(m+88)+v*12+k)))<16,x.target+' '+LIGHTS[l][0]);
+   for(let v=0;v<I(m+92);++v)assert.ok(Math.abs(Math.hypot(...[0,4,8].map(k=>b.readFloatLE(I(m+100)+v*12+k)))-1)<.02,'normal');}
+  if(alone){assert.equal(I(204),1);assert.equal(bones.at(-1),'Bip01 R Hand');continue;}
+  for(let p=0;p<I(204)-1;++p)assert.equal(I(I(208)+p*76+64),1);
+  const w=from(x.sources[0].path);assert.equal(bones.at(-1),'Bip01 L Hand');assert.equal(I(212),w.readInt32LE(212));assert.equal(I(204),2);}
  const {police,model}=simonModelFromGame(game),{recipe,size}=simonSequencesRecipe(model,police),simon=followRecipe(recipe,[model],size),I=o=>simon.readInt32LE(o);
  checkModel(simon);assert.equal(simon.length,model.length);assert.equal(I(164),89);
  // Only the header's sequence table and the police model's unused texture pixels change.
@@ -90,5 +100,11 @@ test('v0.13.3 package: v0.13.2 is the parent, its own README and start page',()=
  assert.ok(pack.includes("v0132=args[6]==='v0132'||v0133,")&&pack.includes("id:'v0.13.3',version:'v0.13.3',parentCatalog:V0132_PARENT"));
  assert.equal(pack.split('v0133?V0132_PARENT:v0132?V0131_PARENT:').length,3);
  assert.ok(read('docs/V0133_RELEASE.md').startsWith('# Cry of Fear co-op v0.13.3')&&read('docs/V0133_START.md').includes('"Cry of Fear Co-op v0.13.3.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
+});
+
+test('the gun beside the light: both repairs are called, and the client logs what it draws', () => {
+ assert.ok(read('native/rc4/adapter.cpp').includes('pose_frame(e);second_weapon_frame(e);'));
+ assert.ok(read('native/rc4/client-menu.hpp').includes(' second_weapon_timer();\n qol_timer();'));
+ for(const line of ['was off in your hands','your hands: %s','player %d is drawn with'])assert.ok(read('native/rc4/client-menu.hpp').includes(line));
 });

@@ -35,9 +35,10 @@ std::array<float,3> origin(Edict* e){return {load<float>(ev(e),8),load<float>(ev
 // World: floor plane z=0 (a standing origin is z>=36, a crouched one z>=18), a wall at x>1000, a lake (water)
 // at y>5000 and a vent (v0.13) at -3000<y<-2600: roof at z=60, room for a crouched player only. Live players
 // are 32x32x72 boxes.
+float floorZ=0;   // the stub world is solid under it
 bool solid(const float* p,bool monsters,Edict* skip,int hullNumber=1){
  const float half=hullNumber==3?18.f:36.f;
- if(p[0]>1000||p[2]<half)return true;
+ if(p[0]>1000||p[2]-floorZ<half)return true;
  if(p[1]>-3000&&p[1]<-2600&&p[2]+half>60)return true;
  if(monsters)for(int i=1;i<=2;++i){auto e=&entities[i];if(e==skip||load<int>(e,0))continue;const auto o=origin(e);if(std::fabs(o[0]-p[0])<32&&std::fabs(o[1]-p[1])<32&&std::fabs(o[2]-p[2])<72)return true;}
  return false;
@@ -46,7 +47,7 @@ void hull(const float* a,const float* b,int noMonsters,int hullNumber,Edict* ski
  assert(hullNumber==1||hullNumber==3);*t={};const float half=hullNumber==3?18.f:36.f;
  if(solid(a,!noMonsters,skip,hullNumber)){t->startSolid=1;t->allSolid=solid(b,!noMonsters,skip,hullNumber);return;}
  t->fraction=1;
- if(b[2]<a[2]){if(b[2]<half){t->fraction=(a[2]-half)/(a[2]-b[2]);}return;}
+ if(b[2]<a[2]){if(b[2]<floorZ+half){t->fraction=(a[2]-floorZ-half)/(a[2]-b[2]);}return;}
  if((a[0]<=1000)!=(b[0]<=1000))t->fraction=0.5f;
 }
 int contents(const float* p){return p[1]>5000?-3:-1;}
@@ -63,7 +64,7 @@ void key_(Edict* e,KeyValue* kv){
 int cameraToggles=0;std::vector<std::string> fired;
 void use_(Edict* h,Edict* actor){
  if(!std::strcmp(classname(h),"trigger_camera")){store(ev(h),0x248,load<int>(ev(h),0x248)?0:1);++cameraToggles;return;}   // v0.4 skip: native toggle
- if(!std::strcmp(classname(h),"multi_manager")){fired.push_back(std::string("use ")+targetname(h));return;}   // v0.5 prologue skip
+ if(!std::strcmp(classname(h),"multi_manager")||!std::strcmp(classname(h),"monstermaker")){fired.push_back(std::string("use ")+targetname(h));return;}   // v0.5 prologue skip
  if(!std::strcmp(classname(h),"cof_teleport")&&std::strcmp(targetname(h),"")){fired.push_back(std::string("teleport ")+targetname(h));return;}   // v0.8: a map's own teleport
  // v0.8: the game's own card give (first free of six slots) and card clear.
  if(!std::strcmp(classname(h),"cof_giveitems")){const auto card=helpers[h]["message"];for(int i=0;i<6;++i)if(!load<int>(pd(actor),0x2200+i*4)){store(pd(actor),0x2200+i*4,intern(card.c_str()));return;}fired.push_back("FLOOR "+card);return;}
@@ -390,7 +391,26 @@ int main(int argc,char** argv){
   store(ev(&entities[2]),0x174,2);store(ev(&entities[2]),0x164,0.f);lines.clear();fall_frame(&entities[2]);
   assert(logged({"FALL player=2 died in a fall zone; body moved beside player=1"})&&origin(&entities[2])[2]>=36.f&&origin(&entities[1])[2]==36.f);
   place(&entities[2],0,0,-480);lines.clear();fall_frame(&entities[2]);assert(lines.empty()&&origin(&entities[2])[2]==-480.f);   // once per death
-  store(ev(&entities[2]),0x174,0);store(ev(&entities[2]),0x164,90.f);place(&entities[2],-3000,0,36);fallWatch.clear();store(&entities[13],0,1);}
+  store(ev(&entities[2]),0x174,0);store(ev(&entities[2]),0x164,90.f);place(&entities[2],-3000,0,36);fallWatch.clear();store(&entities[13],0,1);
+  // v0.14.2: a pit without a trigger_hurt (s4_forest6): dead 400 units under where he last stood is a fall; less is not.
+  const auto drop=[&](float from,int movetype,int flags){auto v=ev(&entities[2]);fallWatch.clear();fallBacks.clear();store(v,0x174,0);store(v,0x164,90.f);store(v,0x108,movetype);store(v,0x1a8,flags);place(&entities[2],0,0,from);fall_frame(&entities[2]);
+   store(v,0x1a8,0);store(v,0x108,3);place(&entities[2],0,0,-200);fall_frame(&entities[2]);place(&entities[2],0,0,-480);store(v,0x174,2);store(v,0x164,0.f);lines.clear();fall_frame(&entities[2]);};
+  drop(36.f,3,0x200);assert(logged({"FALL player=2 fell to his death; body moved beside player=1; respawns there in 2 s"})&&origin(&entities[2])[2]>=36.f&&fallBacks.count(&entities[2]));
+  drop(-200.f,3,0x200);assert(lines.empty()&&origin(&entities[2])[2]==-480.f&&!fallBacks.count(&entities[2]));
+  drop(36.f,5,0);assert(logged({"fell to his death"}));   // from a ladder
+  store(ev(&entities[2]),0x174,0);store(ev(&entities[2]),0x164,90.f);store(ev(&entities[2]),0x1a8,0);place(&entities[2],-3000,0,36);fallWatch.clear();fallBacks.clear();}
+ // --- v0.14.2: s4_forest6: the first player at the shaft's foot, below the last hatch and behind the exit door brings the others.
+ {const int map=load<int>(globals,0x0c);store(globals,0x0c,intern("s4_forest6_e1"));followDone=0;nextFree=20;auto a=&entities[1],b=&entities[2];
+  const auto stand=[&](Edict* e,float x,float y,float z,int flags){place(e,x,y,z);store(ev(e),0x1a8,flags);};
+  const auto beside=[&]{return std::fabs(origin(b)[0]-origin(a)[0])<260.f&&std::fabs(origin(b)[1]-origin(a)[1])<260.f&&std::fabs(origin(b)[2]-origin(a)[2])<60.f;};
+  stand(a,658,370,-1760,0);stand(b,658,380,-1560,0x200);lines.clear();floorZ=-1790.f;follow_frame();assert(lines.empty()&&!followDone);                  // still falling
+  stand(a,658,370,-1760,0x200);follow_frame();assert(beside()&&logged({"FOLLOW player=1 at the foot of the shaft: 1 partner(s)"}));
+  stand(b,658,380,-1560,0x200);lines.clear();follow_frame();assert(!beside()&&lines.empty());                                           // once
+  floorZ=-1954.f;stand(a,658,1840,-1916,0x200);stand(b,658,1000,-1780,0x200);follow_frame();assert(beside()&&logged({"below the last hatch: 1 partner(s)"}));
+  floorZ=-1691.f;stand(a,-1970,433,-1654,0x200);stand(b,-1970,700,-1654,0x200);lines.clear();follow_frame();assert(origin(b)[1]==700.f&&logged({"behind the exit door: 0 partner(s)"}));   // came along by himself
+  followDone=0;hostOptions.noteleports=1;stand(b,658,1000,-1780,0x200);follow_frame();assert(!followDone);hostOptions.noteleports=0;
+  follow_frame();assert(beside());followDone=0;store(globals,0x0c,intern("s4_forest5_e0"));stand(b,658,1000,-1780,0x200);follow_frame();assert(!followDone&&origin(b)[1]==1000.f);
+  floorZ=0;stand(a,0,40,36,0);stand(b,-3000,0,36,0);store(globals,0x0c,map);}
  // --- v0.7.2: a respawn during a revive leaves no mode behind; a knockdown and a revive in progress keep theirs.
  {auto v=ev(&entities[2]);fallWatch.clear();store(v,0x174,0);store(v,0x164,90.f);
   store(v,PlayerMode,3.f);store<unsigned char>(pd(&entities[2]),PlayerWaitingToFall,1);lines.clear();fall_frame(&entities[2]);
@@ -550,6 +570,52 @@ int main(int argc,char** argv){
   mapStates["s4_subway2st1"].removed={"item_key|ap1_key1|models/items/nyckel5.mdl|-1295 1494 -567#0"};
   start(false);lock(4,"citysewerkey",852);run();assert(holds_card(&entities[1],blue)&&holds_card(&entities[2],blue)&&card_count(team_cards_of(&entities[1]),blue)==1&&logged({"citysewerkey.txt from s4_subway2st1 was lost"}));
   start(false);lock(4,"citysewerkey",852);store<unsigned char>(pd(&entities[4]),0x180,0);run();assert(!holds_card(&entities[1],blue));mapStates.clear();
+  // --- v0.14.1 (Katz 2026-12-23: "in chapter 5 there should be 2 fuses always"): the sockets of the metro door.
+  {const std::string fuse="inventoryitems/fuse.txt";const auto world=state;float t=t0;minimal_globals();
+   const auto metro=[&](const char* map,bool begun,bool filled,bool shown){store(globals,0x0c,intern(map));start(false);
+    if(!begun){make(4,"inter_door","shitdoor",861);make(5,"trigger_once","",862);store(ev(&entities[5]),0x1cc,intern("multigrejer"));make(6,"multi_manager","multigrejer",863);}
+    if(!filled){make(7,"func_button","buttkuk1",864);make(8,"func_button","buttkuk2",865);}
+    make(9,"multi_manager","multiunlo",866);make(10,"multi_manager","2multiunlo",867);make(11,"env_model","fusemdl",868);make(12,"env_model","2fusemdl",869);
+    if(!shown)for(int i:{11,12})store(ev(&entities[i]),0x118,0x80u);fired.clear();lines.clear();};
+   const auto step=[&]{t+=1.f;store(globals,0,t);metro_fuses_frame();};using Fired=std::vector<std::string>;
+   // Chapter 4: the door is there, nothing is touched, on any way in.
+   for(const char* m:{"s4_subway2st1_e0","s4_subway2st1_e1","s4_subway2st1_e2","s4_subway2st1_e4"}){metro(m,false,false,false);step();assert(fired.empty()&&lines.empty()&&live(&entities[5]));}
+   // Chapter 5 with empty sockets (the door was skipped): both are filled, by the map's own managers. Once they are, nothing more.
+   metro("s4_subway2st1_e2",true,false,false);step();assert((fired==Fired{"use multiunlo","use 2multiunlo"})&&logged({"METROFUSES","first socket"})&&logged({"second socket"}));
+   fired.clear();for(int i:{7,8}){store(&entities[i],0,1);}step();assert(fired.empty());
+   metro("s4_subway2st1_e2",true,false,false);store(&entities[7],0,1);step();assert((fired==Fired{"use 2multiunlo"}));       // one was placed
+   metro("s4_subway2st1_e0",true,false,true);make(13,"trigger_once","",870);store(ev(&entities[13]),0x1cc,intern("spawnmulti"));make(14,"multi_manager","spawnmulti",871);
+   step();assert((fired==Fired{"use spawnmulti"}));fired.clear();step();assert((fired==Fired{"use multiunlo","use 2multiunlo"}));   // from the chapter list: the models are hidden first
+   metro("s4_subway2st1_e2",true,false,false);carryDone.clear();step();assert(fired.empty());                                    // nobody is settled yet
+   // The map started again in Chapter 5: from the gate's side its own event begins the chapter.
+   metro("s4_subway2st1_e3",false,false,false);step();assert((fired==Fired{"use multigrejer"})&&(load<unsigned>(ev(&entities[5]),0x1a8)&FlKillMe));
+   fired.clear();step();assert(fired.empty());
+   metro("s4_subway1st1_e0",true,false,false);step();assert(fired.empty());
+   // Taken out and lost: both back for everyone. Held, on the floor, or placed at the gate: nothing.
+   const auto count=[&](int e){return card_count(team_cards_of(&entities[e]),fuse);};
+   metro("s4_subway2st1_e4",true,true,false);run();assert(count(1)==2&&count(2)==2&&logged({"2 fuse(s) taken out in Chapter 5 were lost"}));
+   metro("s4_subway2st1_e4",true,true,true);run();assert(!count(1)&&!count(2));                                                  // still in their sockets
+   metro("s4_subway2st1_e4",false,true,false);run();assert(!count(1));                                                             // Chapter 4
+   metro("s4_subway2st1_e4",true,true,false);put(2,fuse);store(pd(&entities[2]),0x2204,intern(fuse.c_str()));run();assert(!count(1)&&count(2)==2);
+   metro("s4_subway2st1_e4",true,true,false);mapStates["s4_subway2st3"].removed={"func_button|buttkuk1|*28|0 0 0#0"};run();assert(count(1)==1&&count(2)==1);
+   metro("s4_subway2st1_e4",true,true,false);mapStates["s4_subway2st3"].removed={"func_button|buttkuk1|*28|0 0 0#0","func_button|buttkuk2|*33|0 0 0#0"};run();assert(!count(1));
+   mapStates.clear();state=world;fired.clear();store(globals,0,t0);}
+  // --- v0.14.2 (Katz 2026-12-23: "the plate doesnt spawn in after dying"): the number plate of s4_asylum1.
+  {const auto world=state;float t=t0;minimal_globals();const char *L="cof_numeralplate_left",*R="cof_numeralplate_right";
+   const auto maker=[&](int i,const char* type,int left,int id){make(i,"monstermaker",type==L?"spawnplate":"",id);mem[&entities[i]]=std::vector<unsigned char>(0x400);auto p=pd(&entities[i]);store(p,4,ev(&entities[i]));store(p,0x368,intern(type));store(p,0x36c,left);};
+   const auto asylum=[&](int left,int right,bool sobbed){store(globals,0x0c,intern("s4_asylum1_e1"));start(false);t+=100.f;make(4,"cof_telephone","telephoneent",880);maker(5,L,left,881);maker(6,R,right,882);place(&entities[6],591,213,12);
+    if(!sobbed){make(7,"trigger_once","",883);store(ev(&entities[7]),0x1cc,intern("sob_mm"));}fired.clear();lines.clear();};
+   const auto step=[&]{t+=1.f;store(globals,0,t);plates_frame();};
+   const auto made=[&](int i,const char* type){return live(&entities[i])&&!std::strcmp(classname(&entities[i]),type);};
+   asylum(1,1,false);step();step();assert(nextFree==20&&fired.empty());                                          // the map as it starts
+   asylum(1,0,false);make(8,R,"",884);step();step();assert(nextFree==20&&fired.empty()&&lines.empty());        // before the sobbing room, nothing lost
+   asylum(1,0,false);step();assert(nextFree==21&&made(20,R)&&helpers[&entities[20]]["origin"]=="591.0 213.0 12.0"&&logged({"PLATE cof_numeralplate_right was lost: made again"}));step();assert(nextFree==21);   // his restart
+   asylum(0,0,true);make(8,L,"",885);step();assert(made(20,R)&&(load<unsigned>(ev(&entities[8]),0x1a8)&FlKillMe));store(&entities[8],0,1);step();assert(nextFree==22&&made(21,L));step();assert(nextFree==22);   // the room was entered without it
+   asylum(0,0,true);store(ev(&entities[4]),0x1d8,intern("51173896"));step();assert(nextFree==20&&lines.empty());  // both halves came: never again
+   asylum(1,0,true);make(8,R,"",886);step();assert(fired.empty());for(int i=0;i<19;++i)step();assert(fired.empty());step();assert(fired==std::vector<std::string>{"use spawnplate"});step();assert(fired.size()==1);step();assert(fired.size()==2);   // someone stood under the maker
+   asylum(1,0,false);carryDone.clear();step();assert(nextFree==20);                                              // nobody is settled yet
+   make(9,L,"",887);assert(state_created(&entities[9],L));
+   state=world;fired.clear();store(globals,0,t0);}
   // A key a monster left, only from a save that does not know what became of it.
   store(globals,0x0c,intern("s4_hamn3_e1"));auto maker=[&](int left){make(7,"monstermaker","spdarkkey",855);place(&entities[7],59,233,-19);mem[&entities[7]]=std::vector<unsigned char>(0x400);store(pd(&entities[7]),4,ev(&entities[7]));store(pd(&entities[7]),0x36c,left);store(pd(&entities[7]),0x380,intern(cls.c_str()));};
   start(true);maker(0);run();assert(nextFree==21&&helpers[&entities[20]]["message"]==cls&&helpers[&entities[20]]["origin"]=="59.0 233.0 -19.0");

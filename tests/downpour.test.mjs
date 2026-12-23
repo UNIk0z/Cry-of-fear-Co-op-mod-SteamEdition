@@ -41,13 +41,28 @@ test('the adapter wiring: read at world spawn, a frame, HUD resets, map changes 
  assert.ok(adapter.includes('#include "qol2-runtime.hpp"\n#include "downpour-runtime.hpp"'));
  assert.ok(adapter.includes(' if(world)downpour_world_spawned();'));
  assert.ok(adapter.includes('qol2_frame();downpour_frame();'));
- assert.ok(adapter.includes('light_hud_reset(e);downpour_hud_reset(e);'));
+ assert.ok(adapter.includes('light_hud_reset(e);screen_hud_reset(e);downpour_hud_reset(e);'));
  assert.match(adapter,/void __cdecl deactivate\(\)\{relay_level\(true\);deathmatch_close\(\);checkpoint_game_over_check\(\);[^\n]*downpour_map_changed\(\);/);
  assert.ok(adapter.includes('qol2_disconnect(e);downpour_disconnect(e);'));
  assert.ok(adapter.includes('std::strcmp(name,"RainData")==0&&bytes==16)rainDataMessage=id;')&&adapter.includes('std::strcmp(name,"SetFog")==0&&bytes==9)setFogMessage=id;'));
  // The game's sounds only (the installed game has them), and no light style change (the renderer's bump lightmaps).
  for(const s of ['thunder1','thunder2','thunder3','thunder4','loud_thunder','rain_urban','raingarage'])assert.ok(runtime.includes(`"ambience/${s}.wav"`));
  assert.ok(!/eng<[^>]*>\(43\)/.test(runtime));
+});
+
+test('v0.14.1: no enemy model copy is precached after the map has loaded (a Host_Error, "server shutdown"); monster health is Hard\'s',()=>{
+ const adapter=read('native/rc4/adapter.cpp');
+ assert.ok(runtime.includes('if(!downpour.on||!downpourLoading||!engine[0])return;'));
+ assert.ok(runtime.includes('if(hunt.precached)downpour_precached("models/booksimon.mdl");'));
+ assert.match(adapter,/void __cdecl activate\([\s\S]*?downpour_activated\(\);[\s\S]*?\n relay_level\(false\);/);
+ assert.ok(adapter.indexOf('qol2_world_spawned();}')<adapter.indexOf(' if(world)downpour_world_spawned();'));   // hunt_precache first
+ const hits=runtime.match(/DownpourHits\[33\]=\{([\s\S]*?)\};/)[1].match(/"sk_[a-z0-9_]+"/g);
+ assert.equal(hits.length,33);assert.ok(!hits.some(h=>h.includes('health')));
+});
+
+test('v0.14.2: the teammate who is not there is never the police officer (models/player.mdl), only a model loaded with the map',()=>{
+ assert.ok(!/"models\/player\.mdl"/.test(runtime));
+ assert.ok(runtime.includes('if(!climbIndex.count(m))return nullptr;')&&runtime.includes('return path("simon");'));
 });
 
 test('phase 2, the haunting: sounds of the game only (enemy calls slowed instead of the laugh), the slower for the shape, the ScreenShake message',()=>{
@@ -63,7 +78,7 @@ test('phase 2, the haunting: sounds of the game only (enemy calls slowed instead
  assert.ok(runtime.includes('const char* const DownpourShape="models/slower3.mdl";'));   // W_Precache: monster_slower3
  assert.ok(runtime.includes('downpour_strikes(now,calm);downpour_cuts(now);downpour_haunt(now,calm);'));
  // The game's own fades are watched: no screen flash over a story blackout.
- assert.ok(adapter.includes('message_begin(int dest,int type,const float* origin,Edict* e){devdonator_begin(type);downpour_fade_begin(dest,type,e);')&&adapter.includes('write_short(int value){value=downpour_rain_short(value);downpour_fade_short(value);'));
+ assert.ok(adapter.includes('message_begin(int dest,int type,const float* origin,Edict* e){devdonator_begin(type);screen_wire_begin(dest,type);downpour_fade_begin(dest,type,e);')&&adapter.includes('write_short(int value){value=downpour_rain_short(value);downpour_fade_short(value);'));
 });
 
 test('phase 3, enemies and the balance: the game\'s own darkening, the shared kept list, restored monsters, drops',()=>{
@@ -74,7 +89,7 @@ test('phase 3, enemies and the balance: the game\'s own darkening, the shared ke
  assert.ok(runtime.includes('if(load<int>(v,0x160)==0)store(v,0x160,t.darkFx);'));   // only a monster with no render effect of its own
  assert.ok(runtime.includes('cls="weapon_syringe"')&&runtime.includes('for(const auto& b:AmmoBoxes)'));
  assert.ok(runtime.includes('downpour_haunt(now,calm);downpour_monsters(now,calm);'));
- assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','').replaceAll('"models/player.mdl"','').replaceAll('"models/booksimon.mdl"','')));   // v0.12.0: model copies only in the DownPour models table (v0.13: the twin and the Pursuer's warning show the game's own, precached)
+ assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','').replaceAll('p="models/player/"+m+"/"+m+".mdl"','').replaceAll('"models/booksimon.mdl"','')));   // v0.12.0: model copies only in the DownPour models table (v0.13: the Pursuer's warning shows the game's own, precached; v0.14.2: the twin wears an outfit loaded with the map)
 });
 
 test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
@@ -83,7 +98,7 @@ test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the 
  assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
  const pack=read('scripts/package-state-rc4.mjs');
  assert.ok(pack.includes("v0110=args[6]==='v0110'||v0111,v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.0 developed by'));   // v0.11.2 since 2026-12-04
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));   // v0.11.2 since 2026-12-04
 });
 
 test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{

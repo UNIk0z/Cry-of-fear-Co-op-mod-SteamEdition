@@ -56,7 +56,7 @@ test('MP9: no donator-only gate (Katz, second build): the flag after CmdStart an
  assert.ok(a.includes('constexpr std::size_t PlayerDonator=0xc4,PlayerAllowedTmp=0x3b4;')&&a.includes(' if(v==0)store<int>(p,PlayerDonator,1);else if(v==3)store<int>(p,PlayerDonator,2);\n store<int>(p,PlayerAllowedTmp,1);'));
  assert.ok(a.includes('native<void(__cdecl*)(Edict*)>(18)(e);if(verified)mp9_open(e,false);'));
  assert.ok(a.includes('native<void(__cdecl*)(const Edict*,const void*,unsigned int)>(43)(actor,command,seed);\n auto e=const_cast<Edict*>(actor);if(verified){command_tick(e);mp9_open(e,true);'));
- assert.ok(a.includes('if(name&&std::strcmp(name,"DevDonator")==0&&bytes==2)devDonatorMessage=id;')&&a.includes('{devdonator_begin(type);downpour_fade_begin(')&&a.includes('void __cdecl write_byte(int value){value=devdonator_byte(value);'));
+ assert.ok(a.includes('if(name&&std::strcmp(name,"DevDonator")==0&&bytes==2)devDonatorMessage=id;')&&a.includes('{devdonator_begin(type);screen_wire_begin(dest,type);downpour_fade_begin(')&&a.includes('void __cdecl write_byte(int value){screen_wire_byte(value);value=devdonator_byte(value);'));
 });
 test('level change: the host\'s relay leaves out a friend\'s packets from before the new map\'s first packet (second build)',()=>{
  const r=read('native/rc4/relay.hpp'),a=read('native/rc4/adapter.cpp');
@@ -73,7 +73,7 @@ test('v0.12.6 package: the delivered v0.12.5 third build is the parent, its own 
  const readme=read('docs/V0126_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.6')&&read('docs/V0126_START.md').includes('"Cry of Fear Co-op v0.12.6.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.6')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
 });
 
 test('v0.12.6 review: a departed player counts nowhere, and the next player in his slot starts fresh',()=>{

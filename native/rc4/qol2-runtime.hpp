@@ -268,6 +268,7 @@ void run_timer_credits(){if(!globals||!scoped())return;const float now=load<floa
 // strength (client gl_postprocess.cpp 45: grayscale = byte / 255; VidInit clears it each map): 255 = full.
 std::unordered_map<Edict*,int> noirSent;
 bool noir_for(Edict* e){if(!live(e))return false;auto it=playerPrefs.find(eng<int(__cdecl*)(Edict*)>(71)(e));return it!=playerPrefs.end()&&it->second.noir;}
+void noir_hud_reset(Edict* e){noirSent.erase(e);}   // v0.14.2: ResetHUD (a respawn) turns it off on his screen
 void noir_frame(Edict* e){
  if(blackWhiteMessage<=0||!(scoped()||opening())||!client_ready(e)||!noir_for(e)||!engine[46])return;auto& sent=noirSent[e];if(sent==serial(e))return;sent=serial(e);
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,blackWhiteMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(255);eng<void(__cdecl*)()>(47)();

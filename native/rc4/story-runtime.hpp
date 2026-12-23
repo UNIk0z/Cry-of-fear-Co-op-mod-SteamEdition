@@ -199,6 +199,20 @@ void pose_frame(Edict* e){
  play_sequence(p,v,m.list[idle],idle,s.since,now);
 }
 
+// After v0.14.1 (the same report): the server keeps the weapon beside the light apart as well, m_sDualWieldViewModel (player
+// +0x624, HasDualWeapon 10038DC0). SetDualWieldWeapon(0) (death, items taken) clears it and only CDualWeapon::Deploy sets it,
+// from the model it also keeps itself (m_sLeftHandWeaponModel, weapon +0x208, Deploy 100313B6). A living player who still holds
+// the dual weapon with a view model (the light) but without that one gets it back; UpdateClientData sends it to him.
+int secondLines=0;
+void second_weapon_frame(Edict* e){
+ void* p=nullptr;std::size_t n=0;auto v=vars(e);if(!scoped()||!v||load<int>(v,0x174)!=0||load<float>(v,0x164)<=0||!load<int>(v,0xbc)||!player_memory(e,p,n)||load<int>(p,0x624))return;
+ Edict* item=nullptr;void* weapon=nullptr;const auto bits=load<std::uint32_t>(p,0x252c);
+ if(!bits||!item_object(bits,item,weapon)||std::strcmp(classname(item),"weapon_dualweapon"))return;
+ const int left=load<int>(weapon,0x208);const char* model=left?string_at(left):nullptr;if(!model||std::strncmp(model,"models/",7)||!std::strcmp(model,"models/null.mdl"))return;
+ store(p,0x624,left);
+ if(secondLines<40){++secondLines;char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SECONDWEAPON player=%d held the light alone: %.80s given back\n",eng<int(__cdecl*)(Edict*)>(71)(e),model);log(line);}
+}
+
 // --- What a teammate sees in a dual wielder's hands (v0.13.3) -------------------------
 // Katz 2026-12-22: "there is no guns nor phone when dual weilding". CDualWeapon::Deploy and CMobile::Deploy give
 // models/null.mdl as the weapon other players see, and the client draws one weapon model per player, its bones on the
@@ -211,14 +225,21 @@ void pose_frame(Edict* e){
 // as optional (a leading '!', pr_cmds.c PF_precache_model_I), so a game without them can still join; only a game that
 // reported them (sc_mdl's 10th word, held_files) is sent them. entity_state_t in the pinned hl.dll's AddToFullPack:
 // sequence +0x2C (10018B11), weaponmodel +0xB4 (10018C42).
-constexpr std::size_t StateSequence=0x2c,StateWeaponModel=0xb4;
+// After v0.14.1 (Katz 2026-12-23: the lantern was not seen on the other player): each built model has the phone, lantern,
+// flare and Maglite as one body part (dual-models.mjs LIGHTS). The renderer picks a weapon model's parts by the player's own
+// body number (StudioSetupModel; entity_state_t body +0x64, 8 bits in delta.lst), so body = light * 2; the lowest bit stays
+// the player's, for the game's two police heads. No model more is precached than before. CLantern::Deploy and CFlare::Deploy
+// give models/null.mdl too, so those two are seen alone as well; the Maglite alone has the game's own p_flashlight.mdl.
+constexpr std::size_t StateSequence=0x2c,StateBody=0x64,StateWeaponModel=0xb4;
+constexpr int HeldLights[]={2,10,13,1};constexpr const char* HeldLightNames[]={"phone","lantern","flare","Maglite"};   // item ids by body part number
+int held_light(int id){for(int i=0;i<4;++i)if(HeldLights[i]==id)return i;return -1;}
 struct HeldModel {int weapon;const char* withPhone;const char* alone;};   // item id; bit n of held_files is entry n
 constexpr HeldModel HeldModels[]={
  {3,"!models/storycoop/p_glock_phone.mdl","police/models/weapons/glock/p_glock.mdl"},{7,"!models/storycoop/p_p345_phone.mdl","police/models/weapons/p345/p_p345.mdl"},
  {21,"!models/storycoop/p_revolver_phone.mdl","police/models/weapons/revolver/p_revolver.mdl"},{19,"!models/storycoop/p_vp70_phone.mdl","police/models/weapons/vp70/p_vp70.mdl"},
  {6,"!models/storycoop/p_switchblade_phone.mdl","police/models/weapons/switchblade/p_switchblade.mdl"},{12,"!models/storycoop/p_nightstick_phone.mdl","police/models/weapons/nightstick/p_nightstick.mdl"},
  {16,"!models/storycoop/p_branch_phone.mdl","police/models/weapons/branch/p_branch.mdl"},{2,"!models/storycoop/p_phone.mdl",nullptr}};
-constexpr std::size_t HeldCount=sizeof(HeldModels)/sizeof(HeldModels[0]);constexpr int HeldPosesBit=1<<HeldCount,HeldAll=HeldPosesBit*2-1,ClimbBit=HeldAll+1;   // ClimbBit: v0.13.4, climb_state below
+constexpr std::size_t HeldCount=sizeof(HeldModels)/sizeof(HeldModels[0]);constexpr int HeldPosesBit=1<<HeldCount,HeldAll=HeldPosesBit*2-1,ClimbBit=HeldAll+1,LightsBit=ClimbBit*2;   // ClimbBit: v0.13.4, climb_state below; LightsBit: every built model has all the lights
 // The poses by number: Simon's model has the police model's 85 sequences and then these four.
 struct DualPose {int from;const char* name;int to;const char* dual;};
 constexpr DualPose DualPoses[]={{36,"pistol_idle",85,"dual_pistol_idle"},{37,"pistol_shoot",86,"dual_pistol_shoot"},{61,"vp70_idle",87,"dual_vp70_idle"},{62,"vp70_shoot",88,"dual_vp70_shoot"}};
@@ -243,11 +264,20 @@ bool sequences_in(const std::string& model,const std::vector<std::pair<int,const
 }
 bool dual_poses_in(const std::string& model){std::vector<std::pair<int,const char*>> q;for(const auto& p:DualPoses){q.emplace_back(p.from,p.name);q.emplace_back(p.to,p.dual);}return sequences_in(model,q);}
 bool climb_poses_in(const std::string& model){std::vector<std::pair<int,const char*>> q;for(int i=0;i<ClimbCount;++i)q.emplace_back(ClimbFirst+i,ClimbNames[i]);return sequences_in(model,q);}
+// Whether a built model has the lights as its last body part (numbodyparts +204, bodypartindex +208; 76 bytes each, nummodels
+// +64): v0.13.3's files, of the same names, have only the phone.
+bool lights_in(const char* path){
+ const auto dir=game_dir_path();if(dir.empty())return false;std::ifstream f(dir/std::filesystem::path(path),std::ios::binary);unsigned char head[212]{},part[72]{};
+ if(!f.read(reinterpret_cast<char*>(head),sizeof(head))||std::memcmp(head,"IDST",4)||load<int>(head,4)!=10)return false;
+ const int count=load<int>(head,204),at=load<int>(head,208);if(count<1||count>32||at<0)return false;
+ return f.seekg(static_cast<std::streamoff>(at)+(count-1)*76)&&f.read(reinterpret_cast<char*>(part),sizeof(part))&&!std::strncmp(reinterpret_cast<const char*>(part),"light",64)&&load<int>(part,64)>=3&&load<int>(part,68)==2;
+}
 // This game's own answer: which of the models it has, and whether Simon and every outfit have the poses (and, v0.13.4, the climbs).
 int held_files(){
  int mask=0;for(std::size_t i=0;i<HeldCount;++i)if(held_file(HeldModels[i].withPhone+1))mask|=1<<i;
  bool posed=dual_poses_in("simon"),climbs=climb_poses_in("simon");for(const auto& o:ModelOutfits){posed=posed&&dual_poses_in(o.model);climbs=climbs&&climb_poses_in(o.model);}
- return mask|(posed?HeldPosesBit:0)|(climbs?ClimbBit:0);
+ const bool lights=std::all_of(std::begin(HeldModels),std::end(HeldModels),[](const HeldModel& m){return lights_in(m.withPhone+1);});
+ return mask|(posed?HeldPosesBit:0)|(climbs?ClimbBit:0)|(lights?LightsBit:0);
 }
 // World spawn, the precache window (adapter.cpp spawn).
 void held_world_spawned(){
@@ -265,20 +295,20 @@ bool held_state(void* state,Edict* e,Edict* host){
  if(!state||e==host||!heldIndex.empty||load<int>(state,StateWeaponModel)!=heldIndex.empty||!scoped()||!live(e)||!live(host)||std::strcmp(classname(host),"player"))return false;
  void* p=nullptr;std::size_t n=0;Edict* item=nullptr;void* weapon=nullptr;if(!player_memory(e,p,n))return false;
  const auto bits=load<std::uint32_t>(p,0x252c);if(!bits||!item_object(bits,item,weapon))return false;
- int held=0;bool phone=false;const std::string cls=classname(item);
- if(cls=="weapon_mobile"){held=2;phone=true;}
- else if(cls=="weapon_dualweapon"){const int a=load<int>(p,0x1e70),b=load<int>(p,0x1e74);held=pose_item(a,b);phone=a==2||b==2;}
+ int held=0,light=-1;const std::string cls=classname(item);   // light: which one, -1 for none
+ if(cls=="weapon_mobile"||cls=="weapon_lantern"||cls=="weapon_flare"){held=2;light=held_light(cls=="weapon_mobile"?2:cls=="weapon_lantern"?10:13);}
+ else if(cls=="weapon_dualweapon"){const int a=load<int>(p,0x1e70),b=load<int>(p,0x1e74);held=pose_item(a,b);light=(std::max)(held_light(a),held_light(b));}
  else return false;
  const auto* entry=std::find_if(std::begin(HeldModels),std::end(HeldModels),[&](const HeldModel& m){return m.weapon==held;});if(entry==std::end(HeldModels))return false;
  const auto i=static_cast<std::size_t>(entry-HeldModels);const int viewer=eng<int(__cdecl*)(Edict*)>(71)(host),player=eng<int(__cdecl*)(Edict*)>(71)(e);if(viewer<1||viewer>32)return false;
- const int has=heldClients[static_cast<std::size_t>(viewer)];const bool both=phone&&heldIndex.withPhone[i]&&(has&(1<<i));
+ const int has=heldClients[static_cast<std::size_t>(viewer)];const bool both=light>=0&&heldIndex.withPhone[i]&&(has&(1<<i))&&(light==0||(has&LightsBit));
  const int model=both?heldIndex.withPhone[i]:heldIndex.alone[i];if(!model)return false;
- store<int>(state,StateWeaponModel,model);bool posed=false;
+ store<int>(state,StateWeaponModel,model);if(both)store<int>(state,StateBody,(load<int>(state,StateBody)&1)|light*2);bool posed=false;
  if(both&&(has&HeldPosesBit)){const auto s=modelStates.find(player);const std::string shown=s==modelStates.end()?std::string{}:s->second.want;
   if(shown=="simon"||model_outfit(shown)){auto known=heldPoses.find(shown);if(known==heldPoses.end())known=heldPoses.emplace(shown,dual_poses_in(shown)).first;
    if(known->second){posed=true;const int sequence=load<int>(state,StateSequence);for(const auto& d:DualPoses)if(sequence==d.from)store<int>(state,StateSequence,d.to);}}}
- if(heldLogged.size()<60&&heldLogged.insert({viewer,player,model,posed?1:0}).second){char line[200]{};
-  std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HELD player=%d is seen by %d with %s%s\n",player,viewer,both?HeldModels[i].withPhone+1:HeldModels[i].alone,posed?", the phone held out":"");log(line);}
+ if(heldLogged.size()<60&&heldLogged.insert({viewer,player,model,(posed?1:0)|(both?light*2:8)}).second){char line[240]{};
+  std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HELD player=%d is seen by %d with %s%s%s%s\n",player,viewer,both?HeldModels[i].withPhone+1:HeldModels[i].alone,both?", ":"",both?HeldLightNames[light]:"",posed?" held out":"");log(line);}
  return true;
 }
 
@@ -297,7 +327,7 @@ bool held_state(void* state,Edict* e,Edict* host){
 //    after this map began. Also for a player model of the player's own, which has no such sequences.
 // The state is a still picture per packet (100 a second): movetype 0 takes the origin as sent, framerate 0 the frame as sent, and
 // an animtime 1 s back keeps the client from blending two sequences for 0.2 s (StudioSetupBones) while the camera steps 48 units.
-constexpr std::size_t StateModel=0x28,StateSolid=0x3a,StateRenderMode=0x48,StateRenderAmount=0x4c,StateRenderFx=0x54,StateMoveType=0x58,StateAnimTime=0x5c,StateFrameRate=0x60,StateBody=0x64,StateController=0x68;
+constexpr std::size_t StateModel=0x28,StateSolid=0x3a,StateRenderMode=0x48,StateRenderAmount=0x4c,StateRenderFx=0x54,StateMoveType=0x58,StateAnimTime=0x5c,StateFrameRate=0x60,StateController=0x68;
 constexpr int ClimbNone=0,ClimbAsPlayer=1,ClimbAsModel=2,ClimbDrop=-1,FxDeadPlayer=17;
 // The climb camera that holds a player now, from his own +0x5AC: right in the very frame a climb starts or ends.
 Edict* climb_camera_now(Edict* e){
@@ -376,6 +406,47 @@ void climb_state(void* state,Edict* climber,Edict* host,int how){
  if(climbLogged.size()<60&&climbLogged.insert({viewer,player,how}).second){char line[170]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CLIMB player=%d is seen climbing by %d (%s)\n",player,viewer,how==ClimbAsPlayer?"his own model":"a model of its own: the viewer's view is on a camera, or he has a player model of his own");log(line);}
 }
 
+// --- The final boss's wheelchairs, as teammates see and hear them (v0.14.2) -----------
+// Katz 2026-12-23: "the final boss the second player model doesnt have arm and head and the gunshots cannot be heard", "only
+// teammates". Every player rides a "wheelchair" (CoF_WheelchairPlayer.cpp), and its models/player_sick.mdl is made for the rider's
+// own eyes: no head, and no right arm, which his view model draws. In the packet a TEAMMATE gets, the chair is the map's own
+// models/cutscene/sicksimond.mdl: the same chair, the whole Simon and his pistol. Its sequence 5ending1 holds the pistol straight out
+// for the first 106 of 286 frames and comes back to where it began (15 a second); 5ending2 has the arm hanging, for a rider who is
+// dead (the chair's iuser2 1). Its root lies 40.2 units lower. His body, which waits where the ride began, is not shown.
+// A gunshot is a PlaySFX message to each player, for the others with the place of the shooter's body (util.cpp 126): the start of the
+// ride, out of earshot. They now get the place of his chair.
+constexpr const char* ChairModel="models/cutscene/sicksimond.mdl";constexpr int ChairAim=5,ChairDead=6;constexpr float ChairLift=40.2f;constexpr std::size_t StateFrame=0x30,PlayerChair=0x390;
+int chairModel=0;std::set<std::pair<int,int>> chairLogged;
+void chair_world_spawned(){
+ chairModel=0;chairLogged.clear();
+ if(scoped()&&engine[0]&&!std::strncmp(map_name(),"s4_ending4",10)&&held_file(ChairModel))chairModel=eng<int(__cdecl*)(const char*)>(0)(ChairModel);
+}
+Edict* chair_of(Edict* player){
+ void* p=nullptr;std::size_t n=0;if(!live(player)||!player_memory(player,p,n)||n<PlayerChair+8)return nullptr;const auto bits=load<std::uint32_t>(p,PlayerChair);
+ auto c=bits?resolve(bits,load<int>(p,PlayerChair+4)):nullptr;return c&&live(c)&&!std::strcmp(classname(c),"wheelchair")?c:nullptr;
+}
+bool chair_body_hidden(Edict* e,Edict* host){return chairModel&&e!=host&&chair_of(e);}
+bool chair_state(void* state,Edict* e,Edict* host){
+ if(!state||!chairModel||!scoped()||!live(e)||std::strcmp(classname(e),"wheelchair"))return false;
+ Edict* rider=nullptr;for(auto p:connected_players())if(chair_of(p)==e){rider=p;break;}
+ if(!rider||rider==host)return false;
+ const bool dead=load<int>(vars(e),0x24c)==1;const float at=std::fmod(load<float>(globals,0)*15.f,106.f);
+ store<int>(state,StateModel,chairModel);store<int>(state,StateSequence,dead?ChairDead:ChairAim);store<float>(state,StateFrame,dead?0.f:at*256.f/285.f);store<float>(state,StateFrameRate,0.f);
+ store<int>(state,StateBody,0);store<float>(state,StateOrigin+8,load<float>(state,StateOrigin+8)+ChairLift);
+ const int viewer=eng<int(__cdecl*)(Edict*)>(71)(host),player=eng<int(__cdecl*)(Edict*)>(71)(rider);
+ if(chairLogged.size()<40&&chairLogged.insert({viewer,player}).second){char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] WHEELCHAIR player=%d is seen whole by %d\n",player,viewer);log(line);}
+ return true;
+}
+struct ShotWire {bool on=false;Edict* to=nullptr;Edict* chair=nullptr;int coords=0;} shotWire;
+void shot_wire_begin(int dest,int type,Edict* e){shotWire={};shotWire.on=playSfxMessage>0&&type==playSfxMessage&&dest==1&&chairModel&&scoped()&&live(e);shotWire.to=e;}
+float shot_wire_coord(float value){
+ auto& w=shotWire;if(!w.on)return value;const int k=w.coords++;if(k>2)return value;
+ if(k==0){   // the player whose command this is, else the one whose body stands there (GetGunPosition: origin + view_ofs)
+  if(pickupActor&&chair_of(pickupActor)){w.chair=pickupActor==w.to?nullptr:chair_of(pickupActor);}
+  else for(auto p:connected_players())if(p!=w.to&&std::fabs(load<float>(vars(p),8)+load<float>(vars(p),0x178)-value)<1.f&&(w.chair=chair_of(p))!=nullptr)break;}
+ return w.chair?load<float>(vars(w.chair),8+static_cast<std::size_t>(k)*4)+(k==2?56.f:0.f):value;
+}
+
 // --- Ending choices and story wounds across co-op map changes ------------------------
 // endingcheck (the inter_door before the endings, 10048070) sends the door's
 // user to ending_exit1..5 by that player's +0x4CD roof boss killed, +0x4CE
@@ -435,6 +506,9 @@ void story_adopt(){
 }
 void story_frame(){
  if(!scoped()||!globals)return;story_adopt();
+ // v0.14.2 (Katz: "its impossible to beat the doctor", s4_attic reached with "changelevel"): his gun is chosen in s4_asylum1.
+ // Without a choice he never starts (CoF_DoctorBoss.cpp MonsterThink waits for it) and cannot be hurt: the P345 then.
+ if(!doctorShared&&!std::strncmp(map_name(),"s4_attic",8)){doctorShared=1;log("[STORYCOOP_RC4] DOCTOR no weapon was chosen before this map: the P345\n");}
  for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))continue;
   for(std::size_t bit=0;bit<3;++bit)if((endingShared>>bit)&1&&!load<unsigned char>(p,0x4cd+bit))store<unsigned char>(p,0x4cd+bit,1);
   if(doctorShared&&load<int>(p,0x5b0)!=doctorShared)store(p,0x5b0,doctorShared);
@@ -600,6 +674,9 @@ void rejoin_frame(Edict* e){
   else std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] REJOIN player=%d restore incomplete: %.120s\n",index,checkpointFailure.c_str());
   rejoin_log(line);
  }
+ // v0.14.2: what F and the collision go by, once per join, for reports of a rejoin.
+ {void* q=nullptr;std::size_t qn=0;auto v=vars(e);const bool memory=player_memory(e,q,qn);char line[220]{};
+  std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] REJOIN player=%d state: solid=%d effects=%x flags=%x attached=%d scene=%d collision=%s F=%s\n",index,load<int>(v,0x10c),load<unsigned>(v,0x118),load<unsigned>(v,0x1a8),memory&&load<std::uint32_t>(q,0x5ac)?1:0,in_scene(e)?1:0,collision_off()?"off":"on",coop_flashlight_on()?"on":"off");rejoin_log(line);}
  for(const auto& f:fanouts){
   if(born<=f.time||!live(f.entity)||serial(f.entity)!=f.serial||!original[3])continue;
   const bool has=owns_weapon(e,f.item);if(f.give==has)continue;
@@ -679,6 +756,10 @@ struct ScoreCapture {bool active=false;int dest=0,to=0,bytes=0,shorts=0,index=0;
 int scoreInfoMessage=0,scoreLines=0;
 extern std::map<std::pair<int,int>,float> playerPackets;
 void score_reset(){playerPackets.clear();scoreTable={};scoreSent.clear();scoreCapture={};scoreLines=0;}
+// v0.14.2: the slot's next player starts with no light and nothing "already sent" to him or about him.
+void score_forget(Edict* e){const int i=eng<int(__cdecl*)(Edict*)>(71)(e);if(i<1||i>32)return;scoreTable[i]={};
+ for(auto it=scoreSent.begin();it!=scoreSent.end();)it=it->first.first==i||it->first.second==i?scoreSent.erase(it):std::next(it);
+ for(auto it=playerPackets.begin();it!=playerPackets.end();)it=it->first.first==i||it->first.second==i?playerPackets.erase(it):std::next(it);}
 unsigned score_own_flags(Edict* e){void* p=nullptr;std::size_t n=0;return player_memory(e,p,n)?load<unsigned>(p,0x5d0)&0x3fu:0u;}
 int score_seen(int viewer,unsigned own,int index,int frags){
  if(frags<0||!(frags&0x29))return frags;
@@ -709,12 +790,14 @@ void coop_light_frags(Edict* e){
  const float f=load<float>(v,0x168);const int bits=std::isfinite(f)&&f>=0&&f<4096?static_cast<int>(f)&~0x20:0,want=bits|(coop_light(e)?0x20:0);
  if(f!=static_cast<float>(want))store(v,0x168,static_cast<float>(want));if(scoreTable[i].known)scoreTable[i].frags=want;
 }
-void score_sync();
+void score_sync();bool coop_light_seen(int viewer,Edict* e,unsigned own,int index);
 void coop_light_press(Edict* e){
- auto v=vars(e);if(!v||!original[19])return;const float before=load<float>(v,0x168);const bool was=coop_light(e);
+ auto v=vars(e);if(!v||!original[19])return;void* p=nullptr;std::size_t n=0;const bool memory=player_memory(e,p,n);if(memory)attached_stale_clear(e,p);const float before=load<float>(v,0x168);const bool was=coop_light(e);
  store(v,0x168,was?32.f:0.f);native<void(__cdecl*)(Edict*)>(19)(e);const bool now=load<float>(v,0x168)==32.f;
  store(v,0x168,before);if(now)coopLights[e]=serial(e);else coopLights.erase(e);coop_light_frags(e);score_sync();
  if(now!=was&&scoreLines<120){++scoreLines;char line[100]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d co-op flashlight %s (F)\n",eng<int(__cdecl*)(Edict*)>(71)(e),now?"on":"off");log(line);}
+ // v0.14.2: a press the game refused, or a light he is not shown, says why (the reports come from joiners, whose own log has nothing).
+ else if((!now&&!was)||(now&&!coop_light_seen(eng<int(__cdecl*)(Edict*)>(71)(e),e,score_own_flags(e),eng<int(__cdecl*)(Edict*)>(71)(e)))){if(scoreLines<120){++scoreLines;char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LIGHT player=%d F %s: alive=%d memory=%d attached=%d scene=%d view=%d\n",eng<int(__cdecl*)(Edict*)>(71)(e),now?"on but not shown to him":"refused by the game",view_alive(e)?1:0,memory?1:0,memory&&load<std::uint32_t>(p,0x5ac)?1:0,in_scene(e)?1:0,camera_view(e)?1:0);log(line);}}
 }
 // Each frame (light_frame): kept beside the other lights' bits; out when he is down or the host turns the option off.
 bool coop_light_frame(Edict* e){

@@ -77,6 +77,9 @@ int main(int argc,char** argv_){
   assert(light_command(e,"flashlight")&&!coop_light(e)&&load<float>(ev(e),0x168)==1.f&&logged("co-op flashlight off (F)"));
   refuse=true;assert(light_command(e,"flashlight")&&!coop_light(e)&&load<float>(ev(e),0x168)==1.f);refuse=false;
   light_command(e,"flashlight");assert(coop_light(e));store(ev(e),0x174,2);light_frame(e);assert(!coop_light(e));store(ev(e),0x174,0);
+  // v0.14.2: a leftover pointer to a scene camera that is gone refuses neither F nor the collision; a refusal says why.
+  store<std::uint32_t>(p,0x5ac,0x12345678u);lines.clear();light_command(e,"flashlight");assert(coop_light(e)&&load<std::uint32_t>(p,0x5ac)==0&&logged("is gone, let go"));light_command(e,"flashlight");assert(!coop_light(e));
+  refuse=true;lines.clear();light_command(e,"flashlight");assert(logged("F refused by the game: alive=1"));refuse=false;
   light_command(e,"flashlight");assert(coop_light(e));hostOptions.flashlight=0;light_frame(e);assert(!coop_light(e)&&load<int>(p,0x5d4)==-1);
   original[19]=oldCommand;light_reset();lines.clear();}
  // The phone light alone is never touched.
@@ -162,7 +165,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.

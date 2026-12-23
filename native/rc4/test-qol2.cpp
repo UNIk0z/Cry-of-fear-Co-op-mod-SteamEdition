@@ -191,6 +191,7 @@ int main(int argc,char** argv_){
 
  // --- #35 Black and white for the player who chose it: sent once per map, and kept on.
  sent.clear();noir_frame(p2);noir_frame(p2);noir_frame(p1);assert(count_type(81)==1&&last_type(81)->to==p2&&last_type(81)->bytes==std::vector<int>{255});   // full strength
+ sent.clear();noir_hud_reset(p2);noir_frame(p2);noir_frame(p2);assert(count_type(81)==1&&last_type(81)->to==p2);   // v0.14.2: again after a respawn
  message_begin(1,81,nullptr,p2);write_byte(0);message_end();assert(last_type(81)->bytes==std::vector<int>{255});   // a scene's "off" stays on for him
  message_begin(1,81,nullptr,p1);write_byte(0);message_end();assert(last_type(81)->bytes==std::vector<int>{0});   // the others as the game says
 
@@ -633,6 +634,18 @@ int main(int argc,char** argv_){
   auto doc=monster(21,"monster_doctorboss",400.f);allocate(doc,0x3a8);store(ev(doc),8,150.f);store(ev(doc),12,300.f);store(ev(doc),16,36.f);store(pd(doc),0x368,pd(p1));
   store(ev(p1),0x174,2);store(ev(p1),0x164,0.f);run(doc,320.f);assert(load<void*>(pd(doc),0x368)==pd(p2)&&seenAs==p2);
   store(ev(p1),0x174,0);store(ev(p1),0x164,100.f);
+  // v0.14.2: his sight and his line start at his right arm (bone 9), not at his entity; the player his line meets takes
+  // the shot; he lets go after 1 s without a line and takes turns after 5 s.
+  {void* const traceBefore=engine[31];void* const boneBefore=engine[77];static std::array<float,3> arm{};static float walls=1e9f;static Edict* inLine=nullptr;static bool fromArm=true;
+   engine[77]=reinterpret_cast<void*>(+[](const Edict*,int bone,float* at,float*){assert(bone==9);for(int k=0;k<3;++k)at[k]=arm[static_cast<std::size_t>(k)];});
+   engine[31]=reinterpret_cast<void*>(+[](const float* a,const float* b,int noMonsters,Edict*,Trace* t){fromArm=fromArm&&a[0]==arm[0];t->fraction=b[0]>walls?.5f:1.f;t->hit=noMonsters?nullptr:inLine;});
+   arm={77.f,300.f,40.f};walls=100.f;inLine=nullptr;bossTargets.clear();store(ev(p1),8,0.f);store(ev(p2),8,200.f);
+   run(doc,330.f);assert(fromArm&&load<void*>(pd(doc),0x368)==pd(p1));                                                              // p2 is behind the wall
+   walls=1e9f;run(doc,331.f);assert(seenAs==p1);lines.clear();run(doc,335.5f);assert(seenAs==p2&&logged("player=1 had his turn"));    // both in line: turns
+   run(doc,340.f);assert(seenAs==p2);run(doc,341.f);assert(seenAs==p1);
+   inLine=p2;run(doc,342.f);assert(load<void*>(pd(doc),0x368)==pd(p2)&&seenAs==p2);inLine=nullptr;run(doc,342.1f);assert(seenAs==p1);   // p2 in the line to p1 takes it
+   walls=-50.f;store(ev(p2),8,-100.f);run(doc,342.5f);assert(seenAs==p1);run(doc,343.6f);assert(seenAs==p2);                          // 1 s without a line
+   engine[31]=traceBefore;engine[77]=boneBefore;store(ev(p1),8,150.f);store(ev(p2),8,200.f);bossTargets.clear();}
   // Ending 4b: the wheelchair Simon keeps the host in +0x38c and aims only at that player's chair (player+0x390). The
   // target is put there when it has a chair; a target without one leaves it as it was.
   auto chair=monster(23,"wheelchair",100.f);auto simon=monster(24,"monster_booksimon",300.f);allocate(simon,0x390);
@@ -641,6 +654,16 @@ int main(int argc,char** argv_){
   store(ev(p1),0x174,2);store(ev(p1),0x164,0.f);run(simon,323.f);assert(load<void*>(pd(simon),0x38c)==pd(p2));
   store(ev(p1),0x174,0);store(ev(p1),0x164,100.f);
   store(pd(p2),0x390,0u);store(pd(simon),0x38c,pd(p1));run(simon,324.f);assert(load<void*>(pd(simon),0x38c)==pd(p1));
+  // v0.14.2: his teammates see him whole in the chair (the map's own sicksimond.mdl), and hear his shots from there.
+  {chairModel=77;playSfxMessage=93;const auto put=[&](bool on){store(pd(p2),0x390,on?static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(chair)):0u);store(pd(p2),0x394,323);};
+   std::array<unsigned char,0x200> st{};const auto see=[&](Edict* viewer){st.fill(0);store(st.data(),StateModel,5);store<float>(st.data(),StateOrigin+8,-120.f);return chair_state(st.data(),chair,viewer);};
+   put(true);lines.clear();assert(see(p1)&&load<int>(st.data(),StateModel)==77&&load<int>(st.data(),StateSequence)==5&&load<float>(st.data(),StateFrame)<=95.3f&&std::fabs(load<float>(st.data(),StateOrigin+8)+79.8f)<.01f&&logged("WHEELCHAIR player=2 is seen whole by 1"));
+   assert(!see(p2)&&load<int>(st.data(),StateModel)==5&&chair_body_hidden(p2,p1)&&!chair_body_hidden(p2,p2)&&!chair_body_hidden(p1,p2));
+   store(ev(chair),0x24c,1);assert(see(p1)&&load<int>(st.data(),StateSequence)==6&&load<float>(st.data(),StateFrame)==0.f);store(ev(chair),0x24c,0);
+   store(ev(chair),8,900.f);store(ev(chair),12,-40.f);store(ev(chair),16,-120.f);const float gx=load<float>(ev(p2),8)+load<float>(ev(p2),0x178);
+   const auto shot=[&](Edict* to,Edict* actor){pickupActor=actor;shot_wire_begin(1,93,to);const std::array<float,3> r{shot_wire_coord(gx),shot_wire_coord(5.f),shot_wire_coord(6.f)};pickupActor=nullptr;return r;};
+   assert((shot(p1,p2)==std::array<float,3>{900.f,-40.f,-64.f})&&(shot(p2,p2)==std::array<float,3>{gx,5.f,6.f})&&(shot(p1,nullptr)==std::array<float,3>{900.f,-40.f,-64.f}));
+   shot_wire_begin(1,94,p1);assert(shot_wire_coord(gx)==gx);put(false);assert(!see(p1)&&!chair_body_hidden(p2,p1)&&(shot(p1,p2)==std::array<float,3>{gx,5.f,6.f}));chairModel=0;playSfxMessage=0;shotWire={};}
   store(chair,0,1);store(simon,0,1);
   // Alone, or a monster that is no boss: the game's own way.
   store(p2,0,1);store(pd(doc),0x368,pd(p1));run(doc,321.f);assert(load<void*>(pd(doc),0x368)==pd(p1)&&!hid1);store(p2,0,0);
@@ -779,7 +802,7 @@ int main(int argc,char** argv_){
   assert(std::fabs(downpour.tension-0.25f)<0.001f);
   // A HUD reset (respawn): rain and fog again, the bed restarted.
   sent.clear();sounds.clear();downpour_hud_reset(p1);now(load<float>(globals,0)+0.1f);downpour_frame();
-  assert(rains()==1&&fogs()==1&&last_type(91)->to==p1&&heard("1:6:ambience/rain_urban.wav"));
+  assert(count_type(81)==1&&last_type(81)->to==p1&&rains()==1&&fogs()==1&&last_type(91)->to==p1&&heard("1:6:ambience/rain_urban.wav"));
   // A fade of the game's own (a story blackout that stays, FFADE_STAYOUT): no screen flash for that player until a
   // later fade that does not stay is over; the light still flashes. The other player is not held.
   message_begin(1,94,nullptr,p1);for(int x:{1024,0,5})write_short(x);for(int c:{0,0,0,255})write_byte(c);message_end();
@@ -1005,7 +1028,27 @@ int main(int argc,char** argv_){
    set_model_hook(slow,"models/faster.mdl");assert(set=="models/faster.mdl");   // not installed here
    cvars["sc_downpour"]=0;downpour_map_changed();downpour_world_spawned();models.clear();precache_model_hook(const_cast<char*>("models/slower.mdl"));set_model_hook(slow,"models/slower.mdl");
    assert((models==std::vector<std::string>{"models/slower.mdl"})&&set=="models/slower.mdl");cvars["sc_downpour"]=1;
-   for(auto m:{slow,saw,prop,doc,head})store(m,0,1);engine[2]=setBefore;}
+   for(auto m:{slow,saw,prop,doc,head})store(m,0,1);
+   // v0.14.1: "server shutdown" on DownPour. After the map has loaded the engine refuses a model it does not know
+   // (Host_Error: the host's server shuts down). The Pursuer is made in play and his Spawn asks for booksimon.mdl again.
+   {static std::set<std::string> loaded;static bool loading;static int refused;loaded.clear();loading=true;refused=0;
+    using PrecacheFn=int(*)(const char*);PrecacheFn strict=[](const char* s){if(loading)loaded.insert(s);else if(!loaded.count(s))++refused;return 1;};
+    void* precacheBefore=engine[0];void* spawnBefore=original[1];engine[0]=reinterpret_cast<void*>(strict);
+    using SpawnFn=int(*)(Edict*);SpawnFn native_=[](Edict* e){precache_model_hook(const_cast<char*>("models/booksimon.mdl"));set_model_hook(e,"models/booksimon.mdl");return spawn_(e);};
+    original[1]=reinterpret_cast<void*>(native_);
+    std::vector<Edict*> team{&entities[1]};const std::array<float,3> at{1200.f,0.f,36.f};
+    const auto map_starts=[&]{loaded.clear();loading=true;qol2_map_changed();downpour_map_changed();loaded.insert("models/booksimon.mdl");   // worldspawn's own Precache (world.cpp 875)
+     qol2_world_spawned();downpour_world_spawned();downpour_activated();loading=false;};
+    assert(std::filesystem::is_regular_file(gd/"models"/"booksimon.mdl"));std::ofstream(gd/"models/booksimon_dp.mdl",std::ios::binary)<<"IDST";
+    cvars["sc_downpour"]=1;cvars["sc_pursuer"]=1;map_starts();assert(hunt.precached&&loaded.count("models/booksimon_dp.mdl"));
+    set.clear();assert(hunt_spawn(at,team)&&refused==0&&set=="models/booksimon_dp.mdl");store(hunt.who,0,1);hunt.who=nullptr;
+    // A copy that was not loaded with the map (he is off, or the file came later): the game's own model, never a late precache.
+    cvars["sc_pursuer"]=0;map_starts();assert(!hunt.precached&&!loaded.count("models/booksimon_dp.mdl"));
+    set.clear();assert(hunt_spawn(at,team)&&refused==0&&set=="models/booksimon.mdl");store(hunt.who,0,1);hunt.who=nullptr;
+    precache_model_hook(const_cast<char*>("models/slower.mdl"));assert(refused==1);refused=0;   // only the game's own request, no copy
+    loaded.insert("models/slower.mdl");precache_model_hook(const_cast<char*>("models/slower.mdl"));assert(refused==0);
+    cvars["sc_pursuer"]=1;engine[0]=precacheBefore;original[1]=spawnBefore;std::filesystem::remove(gd/"models/booksimon_dp.mdl");qol2_map_changed();downpour_map_changed();}
+   engine[2]=setBefore;}
   for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=40;
   downpour_map_changed();cvars["sc_downpour"]=0;store(globals,0x0c,mapBefore);downpour_world_spawned();assert(!downpour.on);
   engine[31]=lineBefore;engine[45]=contentsBefore;engine[28]=originBefore;rainDataMessage=0;setFogMessage=0;screenFadeMessage=fadeBefore;}
@@ -1022,12 +1065,12 @@ int main(int argc,char** argv_){
   client.has={"SteamUser020"};assert(!steam_user_interface(&client,1,1));assert(wine_version().empty());}
 
  // v0.13 (Katz 2026-12-21): the DownPour difficulty. Before a DownPour map's worldspawn: difficulty 3 whatever the host
- // chose, Hard's column holds Nightmare's monster health and hits; at the first map without DownPour all goes back.
+ // chose, Hard's column holds Nightmare's monster hits (health stays Hard's since v0.14.1); at the first map without DownPour all goes back.
  {static std::map<std::string,float>* sets=&cvars;engine[59]=reinterpret_cast<void*>(static_cast<void(__cdecl*)(const char*,float)>([](const char* n,float v){(*sets)[n]=v;}));
   store(globals,0x0c,intern("s4_apartment1_e0"));cvars["sc_downpour"]=1;cvars["difficulty"]=4;
   cvars["sk_zombie_dmg_one_slash3"]=13;cvars["sk_zombie_dmg_one_slash4"]=25;cvars["sk_zombie_health3"]=70;cvars["sk_zombie_health4"]=110;cvars["sk_taller_dmg_punch3"]=40;cvars["sk_taller_dmg_punch4"]=60;
   lines.clear();downpour_difficulty_world();
-  assert(cvars["difficulty"]==3&&cvars["sk_zombie_dmg_one_slash3"]==25&&cvars["sk_taller_dmg_punch3"]==60&&cvars["sk_zombie_health3"]==110&&logged("DOWNPOUR difficulty: Nightmare's monsters (54 values)")&&logged("the host chose 4"));
+  assert(cvars["difficulty"]==3&&cvars["sk_zombie_dmg_one_slash3"]==25&&cvars["sk_taller_dmg_punch3"]==60&&cvars["sk_zombie_health3"]==70&&logged("DOWNPOUR difficulty: Nightmare's hits (33 values), monster health,")&&logged("the host chose 4"));
   downpour_difficulty_spawned();assert(cvars["difficulty"]==3);downpour_difficulty_deactivate();assert(cvars["difficulty"]==4);   // review: a Nightmare host keeps 3 for the map (no tape cost), his 4 back at its end (config.cfg)
   lines.clear();downpour_difficulty_world();assert(cvars["difficulty"]==3&&cvars["sk_zombie_dmg_one_slash3"]==25&&!logged("DOWNPOUR difficulty"));   // the next map: once
   cvars["difficulty"]=2;downpour_difficulty_world();assert(cvars["difficulty"]==3);   // a load or the menu page chose Normal since: kept for later
@@ -1036,6 +1079,12 @@ int main(int argc,char** argv_){
   cvars["sc_downpour"]=0;lines.clear();downpour_difficulty_world();
   assert(cvars["difficulty"]==2&&cvars["sk_zombie_dmg_one_slash3"]==13&&cvars["sk_zombie_health3"]==70&&cvars["sk_taller_dmg_punch3"]==40&&logged("DOWNPOUR difficulty off: the host's difficulty 2"));
   lines.clear();downpour_difficulty_world();assert(lines.empty());
+  // v0.14.2 (Katz 2026-12-23): melee weapons hit half as hard again on campaign maps, once, and the game's values come back.
+  cvars["sk_cof_nightstick1"]=cvars["sk_cof_nightstick4"]=11;cvars["sk_cof_axe3"]=55;cvars["sk_cof_weapon_melee4"]=5;
+  lines.clear();melee_damage_world();melee_damage_world();
+  assert(cvars["sk_cof_nightstick1"]==16.5f&&cvars["sk_cof_nightstick4"]==16.5f&&cvars["sk_cof_axe3"]==82.5f&&cvars["sk_cof_weapon_melee4"]==7.5f&&logged("MELEE damage x1.5"));
+  store(globals,0x0c,intern("c_game_menu1"));melee_damage_world();assert(cvars["sk_cof_nightstick1"]==11&&cvars["sk_cof_axe3"]==55&&logged("own values back"));
+  store(globals,0x0c,intern("s4_apartment1_e0"));lines.clear();
   // Nightmare stamina on a DownPour map at difficulty 3.
   {downpour.on=true;cvars["difficulty"]=3;void* p=nullptr;std::size_t n=0;if(player_memory(p1,p,n)){store<unsigned char>(p,PlayerNightmare,0);nightmare_frame(p1);assert(load<unsigned char>(p,PlayerNightmare)==1);}downpour.on=false;}
   // Bonus health: 150 with two players (a respawn's 100 raised, a hurt player keeps his wound), never above the maximum.
@@ -1066,6 +1115,20 @@ int main(int argc,char** argv_){
    downpour_fear(p1,s,100.f,both,true);assert(s.fear==0.f&&!downpour_most_afraid());   // the calm
    downpourTwin.e=&entities[30];downpourTwin.serial=serial(&entities[30]);downpourTwin.viewer=p1;
    assert(downpour_twin_skip(&entities[30],p2)&&!downpour_twin_skip(&entities[30],p1)&&!downpour_twin_skip(&entities[31],p2));downpourTwin={};
+   // v0.14.2: the figure is Simon or the teammate's outfit, a model loaded with the map, never the game's police officer.
+   {const auto indexBefore=climbIndex;const auto statesBefore=modelStates;const int freeBefore=nextFree;const float t0=load<float>(globals,0);
+    static std::string set;set.clear();
+    using SetFn=void(*)(Edict*,const char*);SetFn setModel=[](Edict*,const char* m){set=m;};void* setBefore=engine[2];engine[2]=reinterpret_cast<void*>(setModel);
+    using OriginFn=void(*)(Edict*,const float*);OriginFn origin=[](Edict* e,const float* p){for(int k=0;k<3;++k)store(ev(e),8+k*4,p[k]);};void* originNow=engine[28];engine[28]=reinterpret_cast<void*>(origin);
+    using TraceFn=void(*)(const float*,const float*,int,Edict*,Trace*);TraceFn open=[](const float* a,const float* b,int,Edict*,Trace* t){*t={};const bool down=b[2]<a[2]-100.f;t->fraction=down?0.1f:1.f;for(int k=0;k<3;++k)t->end[k]=down?a[k]+(b[k]-a[k])*0.1f:b[k];};
+    void* lineNow=engine[31];engine[31]=reinterpret_cast<void*>(open);
+    const auto shows=[&](const std::vector<Edict*>& who){downpourTwin={};nextFree=40;for(int i=40;i<48;++i)store(&entities[i],0,1);set.clear();downpour.players[p1].fear=0.9f;downpour_twin(t0,false,who);return downpourTwin.viewer==p1;};
+    climbIndex.clear();modelStates.clear();assert(!shows(both)&&set.empty()&&nextFree==40);   // nothing loaded: no figure, no entity
+    climbIndex={{"simon",7}};assert(shows(both)&&set=="models/player/simon/simon.mdl"&&load<int>(ev(downpourTwin.e),0x12c)==1&&load<unsigned>(ev(downpourTwin.e),0x140)==0x7f7f7f7fu&&!(load<unsigned>(ev(downpourTwin.e),0x118)&0x80u));
+    modelStates[1].want="simon_camo";modelStates[2].want="simon_sick";assert(shows(both)&&set=="models/player/simon/simon.mdl");   // his outfit came after the map was loaded
+    climbIndex["simon_sick"]=8;climbIndex["simon_camo"]=9;assert(shows(both)&&set=="models/player/simon_sick/simon_sick.mdl");   // the teammate's
+    assert(shows({p1})&&set=="models/player/simon_camo/simon_camo.mdl");   // alone in the game: his own
+    downpourTwin={};for(int i=40;i<48;++i)store(&entities[i],0,1);nextFree=freeBefore;engine[2]=setBefore;engine[28]=originNow;engine[31]=lineNow;climbIndex=indexBefore;modelStates=statesBefore;}
    if(haveMem)store<int>(m,0x1ea8,light);store(v1,0x164,h1);store(v1,0x1b4,m1);for(int k=0;k<3;++k){store(v1,8+k*4,before[k]);store(v2,8+k*4,before[3+k]);}
    downpour.players.clear();downpour.on=false;}
   else std::puts("note: fear skipped (players not ready here)");

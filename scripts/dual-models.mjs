@@ -2,8 +2,11 @@
 // no guns nor phone when dual weilding ... atleast seen the phone in one hand and whatever gun or melee in the other").
 // The game sends models/null.mdl for both (CDualWeapon::Deploy, CMobile::Deploy), and its renderer draws ONE weapon
 // model per player, whose bones follow the player's bones of the same name. So each pair is one model:
-//  - models/storycoop/p_<weapon>_phone.mdl: the game's p_<weapon>.mdl with the phone (w_mobile.mdl) on "Bip01 L Hand";
-//  - models/storycoop/p_phone.mdl: the phone alone, in the hand that holds the radio in radio_idle;
+//  - models/storycoop/p_<weapon>_phone.mdl: the game's p_<weapon>.mdl with the light sources on "Bip01 L Hand";
+//  - models/storycoop/p_phone.mdl: the phone, lantern or flare alone, in the right hand;
+//    Each holds the lights as one body part (LIGHTS, in this order), and the player's own body number in the packet picks
+//    one: body = light * 2, because the game's police models use the lowest bit (Katz 2026-12-23: the lantern was not
+//    seen). The names are v0.13.3's, whose files had the phone only: an older host sends body 0, the phone, as before.
 //  - four sequences more in Simon's model, and so in every outfit: the one-handed gun poses with the left arm of
 //    nightstick_idle, which holds the phone (DUAL_SEQUENCES; native/rc4/story-runtime.hpp held_look picks them).
 // No game data is shipped. The packager works out a recipe (copy this range of that file, write these offsets, move
@@ -14,6 +17,9 @@
 // graphics card (decomp engine_hw/l_studio.c Mod_LoadStudioModel). Everything but texture pixels must be before it.
 
 export const PHONE='models/weapons/mobile/w_mobile.mdl';
+// The light sources (CBasePlayer::IsAFlashlight ids 2, 10, 13, 1). The Maglite alone has its own p_ model in the game.
+export const LIGHTS=[['phone',PHONE],['lantern','models/weapons/lantern/w_lantern.mdl'],['flare','models/weapons/flare/w_flare.mdl'],['flashlight','models/weapons/flashlight/p_flashlight.mdl']];
+export const LIGHT_BASE=2;
 export const DUAL_WEAPONS=['glock','p345','revolver','vp70','switchblade','nightstick','branch'];
 export const weaponSource=w=>`police/models/weapons/${w}/p_${w}.mdl`;
 export const pairTarget=w=>`models/storycoop/p_${w}_phone.mdl`;
@@ -44,6 +50,12 @@ export class Studio{
   let o=at+off,n=0;while(n<frames){if(!this.b[o+1])throw Error('Animation run');n+=this.b[o+1];o+=(this.b[o]+1)*2;}return {at:at+off,bytes:o-at-off};
  }
  value(s,bone,k,scale,base){const r=this.stream(s,bone,k,1);return r?base+this.b.readInt16LE(r.at+2)*scale:base;}   // frame 0
+ // Where each bone is in frame 0 of the first sequence.
+ pose(){
+  const T=[],F=o=>this.b.readFloatLE(o);
+  for(let i=0;i<this.bones.length;++i){const o=this.I(144)+i*112,parent=this.I(o+32),v=[0,1,2,3,4,5].map(k=>this.value(this.seqs[0],i,k,F(o+88+k*4),F(o+64+k*4))),m=rotation(v.slice(3),v.slice(0,3));T.push(parent<0?m:mul(T[parent],m));}
+  return T;
+ }
 }
 
 // --- The recipe: 32-bit little-endian words, each step checked against the file sizes by whoever follows it.
@@ -82,65 +94,80 @@ export function followRecipe(recipe,sources,size){
  return out;
 }
 
-// Where the phone sits in a hand (hand bone's axes, game units). Left: approved on Katz's previews 2026-12-22.
+// Where a light sits in a hand (hand bone's axes, game units). The phone: approved on Katz's previews 2026-12-22.
 const S=PHONE_SCALE;
-const LEFT_HAND=[[0,S,0,2.4],[0,0,S,1.1],[S,0,0,-2.6]];
-const RIGHT_HAND=[[0,-S,0,2.4],[0,0,S,1.1],[-S,0,0,2.4]];
-function phoneMatrix(phone,hand){
- if(phone.bones.length!==1)throw Error('Phone skeleton');const s=phone.seqs[0],o=phone.I(144);
- const v=[0,1,2,3,4,5].map(k=>phone.value(s,0,k,phone.b.readFloatLE(o+88+k*4),phone.b.readFloatLE(o+64+k*4)));
- const points=mul(hand,rotation(v.slice(3),v.slice(0,3)));
- return {points,normals:points.map(r=>[...r.slice(0,3).map(x=>x/S),0])};
+const LEFT_PHONE=[[0,S,0,2.4],[0,0,S,1.1],[S,0,0,-2.6]];
+const RIGHT_PHONE=[[0,-S,0,2.4],[0,0,S,1.1],[-S,0,0,2.4]];
+// The player's forward and up directions in the axes of the hand, in the pose that is shown with it (frame 0).
+const LEFT_HANDS={pistol:[[.36,-.89,.27],[-.08,-.32,-.94]],vp70:[[.31,-.86,.4],[-.05,-.44,-.9]],stick:[[.74,-.56,.37],[.08,-.48,-.87]],switchblade:[[.98,.12,.14],[.18,-.63,-.75]]};
+const POSE_OF={vp70:'vp70',switchblade:'switchblade',nightstick:'stick',branch:'stick'};   // the others: pistol
+const LANTERN_HAND=[[.33,-.4,-.86],[.74,-.45,.5]],FLARE_HAND=[[.4,-.01,.92],[-.91,-.05,.4]];   // branch_idle and idle, right hand
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],unit=v=>{const l=Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);return v.map(x=>x/l);};
+// The model's axes x, y, z in the hand, and its point `own` at the hand's point `grip`.
+const placed=(x,y,z,scale,own,grip)=>[0,1,2].map(i=>{const r=[x[i],y[i],z[i]].map(v=>v*scale);return [...r,grip[i]-r[0]*own[0]-r[1]*own[1]-r[2]*own[2]];});
+function lightInHand(kind,[forward,up],right){
+ const z=right?1.3:-1.3;
+ if(kind==='lantern'){const u=unit(up),bar=unit(cross([1,0,0],u));return {scale:.55,hand:placed(bar,cross(u,bar),u,.55,[0,0,18.6],[3.2,.9,z])};}   // hangs by its handle, which lies across the fingers
+ if(kind==='flare'){const y=unit(forward.map((v,i)=>-(v+.45*up[i]))),x=unit(cross(up,y));return {scale:1,hand:placed(x,y,cross(x,y),1,[0,1.4,.6],[3.2,.9,z])};}   // the burning end is at -y
+ const f=unit(forward),x=unit(cross(up,f));return {scale:1,bone:true,hand:placed(x,cross(f,x),f,1,[.1,.4,-1],[3.2,.9,z])};   // the Maglite in its bone's axes: the lens at +z
 }
+const phoneInHand=right=>({scale:S,hand:right?RIGHT_PHONE:LEFT_PHONE});
 export const align=n=>(n+3)&~3;
 
-// The phone's only mesh as one more body part of a model: written at `at`, everything before the pixels.
-// Returns the end, the body part's model offset, and the phone's texture and skin sizes.
-function phoneMesh(r,at,source,phone,bone,skinBase,matrix){
- const I=phone.I,b=phone.b,bp=I(208);if(I(204)!==1||I(bp+64)!==1||I(196)!==1)throw Error('Phone parts');
- const m=I(bp+72),meshes=I(m+72),nv=I(m+80),nn=I(m+92);
- const model=at;at=align(at+112);const meshAt=at;at+=meshes*20;const vinfo=at;at=align(at+nv);const ninfo=at;at=align(at+nn);const verts=at;at+=nv*12;const norms=at;at+=nn*12;
- r.copy(model,source,m,112);
- r.int(model+72,meshes,meshAt,nv,vinfo,verts,nn,ninfo,norms,0,0);
- r.copy(meshAt,source,I(m+76),meshes*20);
- for(let j=0;j<meshes;++j){const q=I(m+76)+j*20,from=I(q+4);let o=from,c;while((c=b.readInt16LE(o)))o+=2+Math.abs(c)*8;r.copy(at,source,from,o+2-from);r.int(meshAt+j*20+4,at,skinBase+I(q+8));at=align(at+o+2-from);}
- r.write(vinfo,Buffer.alloc(nv,bone));r.write(ninfo,Buffer.alloc(nn,bone));
- r.points(verts,source,I(m+88),nv,matrix.points);r.points(norms,source,I(m+100),nn,matrix.normals);
- return {end:at,model};
+// The lights as one more body part of a model: written at `at`, everything before the pixels. `lights`: {m, source, skin,
+// place}, skin being its first number in the new skin table. Returns the end.
+function lightPart(r,at,part,lights,bone){
+ const models=at;at+=lights.length*112;r.write(part,fileName('light',64));r.int(part+64,lights.length,LIGHT_BASE,models);
+ lights.forEach(({m:light,source,skin,place},index)=>{
+  const I=light.I,b=light.b,bp=I(208);if(I(204)!==1||I(bp+64)!==1||I(196)!==1)throw Error('Light parts');
+  const m=I(bp+72),meshes=I(m+72),nv=I(m+80),nn=I(m+92),model=models+index*112,pose=light.pose();
+  const meshAt=at;at+=meshes*20;const vinfo=at;at=align(at+nv);const ninfo=at;at=align(at+nn);const verts=at;at+=nv*12;const norms=at;at+=nn*12;
+  r.copy(model,source,m,112);
+  r.int(model+72,meshes,meshAt,nv,vinfo,verts,nn,ninfo,norms,0,0);
+  r.copy(meshAt,source,I(m+76),meshes*20);
+  for(let j=0;j<meshes;++j){const q=I(m+76)+j*20,from=I(q+4);let o=from,c;while((c=b.readInt16LE(o)))o+=2+Math.abs(c)*8;r.copy(at,source,from,o+2-from);r.int(meshAt+j*20+4,at,skin+I(q+8));at=align(at+o+2-from);}
+  r.write(vinfo,Buffer.alloc(nv,bone));r.write(ninfo,Buffer.alloc(nn,bone));
+  // points of one bone in a row are moved together
+  const move=(to,from,bones,count,matrix)=>{for(let i=0,n;i<count;i+=n){n=1;while(i+n<count&&b[bones+i+n]===b[bones+i])++n;r.points(to+i*12,source,from+i*12,n,matrix(b[bones+i]));}};
+  const points=i=>place.bone?place.hand:mul(place.hand,pose[i]);
+  move(verts,I(m+88),I(m+84),nv,points);move(norms,I(m+100),I(m+96),nn,i=>points(i).map(row=>[...row.slice(0,3).map(x=>x/place.scale),0]));
+ });
+ return at;
 }
 export const fileName=(name,n)=>{const b=Buffer.alloc(n);b.write(name,'latin1');return b;};
 
-// p_<weapon>.mdl (source 0) + w_mobile.mdl (source 1).
-export function pairRecipe(weaponBytes,phoneBytes,name){
- const w=new Studio(weaponBytes),phone=new Studio(phoneBytes),r=new Recipe(),I=w.I,b=w.b,n=w.bones.length;
- if(w.seqs.length!==1||w.seqs[0].blends!==1||I(196)!==1||w.bones.includes('Bip01 L Hand'))throw Error('Unexpected weapon model '+name);
- const pictures=(m,limit)=>{const list=Array.from({length:m.I(180)},(_,i)=>{const o=m.I(184)+i*80;return {o,at:m.I(o+76),bytes:m.I(o+68)*m.I(o+72)+768};});if(list.some(t=>t.at<limit||t.at+t.bytes>m.b.length))throw Error('Texture layout '+name);return list;};
- const wt=pictures(w,w.pixels),pt=pictures(phone,phone.pixels);
+// p_<weapon>.mdl (source 0) + the lights (sources 1 to 4) in the left hand. Without a weapon: the phone, lantern and flare
+// (sources 0 to 2) in the right hand, on the phone's file, whose own mesh is no longer a part.
+export function pairRecipe(weaponBytes,lightBytes,name){
+ const lights=lightBytes.map(b=>new Studio(b)),hands=LEFT_HANDS[POSE_OF[/^p_([a-z0-9]+)_phone/.exec(name)[1]]||'pistol'];
+ return lightsRecipe(new Studio(weaponBytes),lights.map((m,i)=>({m,source:i+1,place:i?lightInHand(LIGHTS[i][0],hands,false):phoneInHand(false)})),name,'Bip01 L Hand',true);
+}
+export function aloneRecipe(lightBytes,name){
+ const lights=lightBytes.map(b=>new Studio(b));
+ return lightsRecipe(lights[0],lights.map((m,i)=>({m,source:i,place:[phoneInHand(true),lightInHand('lantern',LANTERN_HAND,true),lightInHand('flare',FLARE_HAND,true)][i]})),name,'Bip01 R Hand',false);
+}
+function lightsRecipe(w,lights,name,hand,weapon){
+ const r=new Recipe(),I=w.I,n=w.bones.length,parts=weapon?I(204):0,skins=weapon?I(192):0;
+ if(w.seqs.length!==1||w.seqs[0].blends!==1||I(196)!==1||w.bones.includes(hand))throw Error('Unexpected weapon model '+name);
+ for(let i=0;i<parts;++i)if(I(I(208)+i*76+64)!==1)throw Error('Body parts '+name);   // the body number is the light's
+ const pictures=(m,source,label)=>{const list=Array.from({length:m.I(180)},(_,i)=>{const o=m.I(184)+i*80;return {source,o,at:m.I(o+76),bytes:m.I(o+68)*m.I(o+72)+768,name:label&&`sc_${label}${i+1}.bmp`};});if(list.some(t=>t.at<m.pixels||t.at+t.bytes>m.b.length))throw Error('Texture layout '+name);return list;};
+ const textures=weapon?pictures(w,0):[],skinTable=Array.from({length:skins},(_,i)=>w.b.readInt16LE(I(200)+i*2));
+ lights.forEach((l,i)=>{l.skin=skinTable.length;for(let k=0;k<l.m.I(192);++k)skinTable.push(textures.length+l.m.b.readInt16LE(l.m.I(200)+k*2));textures.push(...pictures(l.m,l.source,LIGHTS[i][0]));});
  r.copy(0,0,0,w.pixels);let at=align(w.pixels);
- // the left hand's bone: no parent, because the player's own bone of that name always places it
- const bones=at;at+=(n+1)*112;r.copy(bones,0,I(144),n*112);{const x=Buffer.alloc(112);x.write('Bip01 L Hand',0,'latin1');x.writeInt32LE(-1,32);for(let k=0;k<6;++k){x.writeInt32LE(-1,40+k*4);x.writeFloatLE(1/256,88+k*4);}r.write(bones+n*112,x);}
+ // the hand's bone: no parent, because the player's own bone of that name always places it
+ const bones=at;at+=(n+1)*112;r.copy(bones,0,I(144),n*112);{const x=Buffer.alloc(112);x.write(hand,0,'latin1');x.writeInt32LE(-1,32);for(let k=0;k<6;++k){x.writeInt32LE(-1,40+k*4);x.writeFloatLE(1/256,88+k*4);}r.write(bones+n*112,x);}
  // the only sequence once more, with room for that bone in its table
  const s=w.seqs[0],anim=at,table=Buffer.alloc((n+1)*12);at+=table.length;
  for(let i=0;i<n;++i)for(let k=0;k<6;++k){const q=w.stream(s,i,k);if(!q)continue;table.writeUInt16LE(at-(anim+i*12),i*12+k*2);r.copy(at,0,q.at,q.bytes);at+=q.bytes;}
  r.write(anim,table);at=align(at);r.int(I(168)+124,anim);
- const parts=I(204),bp=at;at+=(parts+1)*76;r.copy(bp,0,I(208),parts*76);
- const mesh=phoneMesh(r,at,1,phone,n,I(192),phoneMatrix(phone,LEFT_HAND));at=mesh.end;
- r.write(bp+parts*76,fileName('phone',64));r.int(bp+parts*76+64,1,1,mesh.model);
- const textures=at;at+=(wt.length+pt.length)*80;const skin=at;at=align(at+(I(192)+phone.I(192))*2);
- r.copy(skin,0,I(200),I(192)*2);{const x=Buffer.alloc(phone.I(192)*2);for(let i=0;i<phone.I(192);++i)x.writeInt16LE(wt.length+phoneBytes.readInt16LE(phone.I(200)+i*2),i*2);r.write(skin+I(192)*2,x);}
+ const bp=at;at+=(parts+1)*76;r.copy(bp,0,I(208),parts*76);
+ at=lightPart(r,at,bp+parts*76,lights,n);
+ const list=at;at+=textures.length*80;const skin=at;at=align(at+skinTable.length*2);
+ {const x=Buffer.alloc(skinTable.length*2);skinTable.forEach((v,i)=>x.writeInt16LE(v,i*2));r.write(skin,x);}
  const pixels=at;
- [...wt.map(t=>({...t,source:0})),...pt.map((t,i)=>({...t,source:1,name:`sc_phone${i+1}.bmp`}))].forEach((t,i)=>{
-  const o=textures+i*80;r.copy(o,t.source,t.o,80);if(t.name)r.write(o,fileName(t.name,64));r.int(o+76,at);r.copy(at,t.source,t.at,t.bytes);at+=t.bytes;});
- r.write(8,fileName(name,64));r.int(72,at);r.int(140,n+1,bones);r.int(180,wt.length+pt.length,textures,pixels,I(192)+phone.I(192),1,skin,parts+1,bp);
+ textures.forEach((t,i)=>{const o=list+i*80;r.copy(o,t.source,t.o,80);if(t.name)r.write(o,fileName(t.name,64));r.int(o+76,at);r.copy(at,t.source,t.at,t.bytes);at+=t.bytes;});
+ r.write(8,fileName(name,64));r.int(72,at);r.int(140,n+1,bones);r.int(180,textures.length,list,pixels,skinTable.length,1,skin,parts+1,bp);
  return {recipe:r.done(),size:at};
-}
-
-// The phone alone: w_mobile.mdl (source 0) with its one bone named after the hand and its points moved into it.
-export function phoneRecipe(phoneBytes,name){
- const phone=new Studio(phoneBytes),r=new Recipe(),I=phone.I,m=I(I(208)+72),matrix=phoneMatrix(phone,RIGHT_HAND);
- r.copy(0,0,0,phoneBytes.length);r.write(8,fileName(name,64));r.write(I(144),fileName('Bip01 R Hand',32));
- r.points(I(m+88),0,I(m+88),I(m+80),matrix.points);r.points(I(m+100),0,I(m+100),I(m+92),matrix.normals);
- return {recipe:r.done(),size:phoneBytes.length};
 }
 
 // Simon's model as built so far (source 0): four sequences more. They go where the police model's own texture pixels

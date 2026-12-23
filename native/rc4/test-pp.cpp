@@ -36,6 +36,7 @@ int spawn_(Edict*){return 0;}
 void use(Edict* used,Edict* other){uses.emplace_back(used,other);}
 void make(int i,const char* type,const char* name){auto e=&entities[i];*e={};store(e,0,0);store(e,4,100+i);store(ev(e),0,intern(type));store(ev(e),0x1d0,intern(name));}
 void fixture_reset(){pp_reset();uses.clear();lines.clear();nextFree=12;for(auto& e:entities){e={};store(&e,0,1);}make(1,"player","");make(2,"player","");}
+std::vector<int> sent;void msg_begin(int,int type,const float*,Edict* to){sent.push_back(-type);sent.push_back(index(to));}void msg_end(){}void msg_value(int v){sent.push_back(v);}
 void no_sound(Edict*,int,const char*,float,float,int,int){}void no_ambient(Edict*,float*,const char*,float,float,int,int){}int thinks=0;void count_think(Edict*){++thinks;}
 Edict* counter_named(const char* name){for(int i=12;i<24;++i)if(load<int>(&entities[i],0)==0&&std::strcmp(str(load<int>(ev(&entities[i]),0x1d0)),name)==0)return &entities[i];return nullptr;}
 }
@@ -80,7 +81,29 @@ int main(){
   assert(thinks==1&&load<float>(ev(&entities[4]),0x104)==0.f&&uses.size()==2&&uses[0].first==&entities[5]&&uses[1].first==&entities[5]);
   skipScene={};uses.clear();store(ev(z),0x168,2.f);pp_frame();assert(uses.size()==2&&uses[0].first==&entities[4]);   // fired again later, in play: it runs
   engine[29]=nullptr;engine[30]=nullptr;original[2]=nullptr;}
+ // v0.14.2: a respawn or a rejoin gets the map's fog, switched rain and grey again; one blur state for everybody.
+ fixture_reset();make(3,"cof_blur","blurre");make(7,"rain_modify","rain");make(8,"env_fog","fog");make(9,"env_fog","off");for(int i=1;i<=2;++i){allocate(&entities[i],PlayerBytes);store(ev(&entities[i]),0x164,100.f);}
+ {engine[46]=reinterpret_cast<void*>(&msg_begin);engine[47]=reinterpret_cast<void*>(&msg_end);engine[48]=reinterpret_cast<void*>(&msg_value);engine[50]=reinterpret_cast<void*>(&msg_value);
+  resetHud=70;setFogMessage=71;blackWhiteMessage=72;auto fog=[&](int i,int from,int to){auto m=static_cast<unsigned char*>(alloc(&entities[i],0x100));store(m,4,ev(&entities[i]));store(m,0xdc,from);store(m,0xe0,to);};
+  fog(8,500,1500);fog(9,1,99);store(ev(&entities[8]),0x1a4,1);store(ev(&entities[8]),0x158,7.f);
+  auto rain=static_cast<unsigned char*>(alloc(&entities[7],0x100));store(rain,4,ev(&entities[7]));store(rain,0xdc,300);store(rain,0xf0,5.f);
+  pp_activate();store(globals,0,10.f);
+  store(ev(counter_named("rain")),0x168,1.f);pp_frame();message_begin(1,72,nullptr,&entities[1]);write_byte(200);message_end();
+  auto blurOf=[&](int i){return load<int>(pd(&entities[i]),PlayerBlur);};
+  store(ev(counter_named("blurre")),0x168,1.f);pp_frame();assert(blurOf(1)==1&&blurOf(2)==1);
+  // Player 2 comes back as a new player: no blur, no rain; his game's HUD is reset.
+  allocate(&entities[2],PlayerBytes);allocations[&entities[2]].commands=true;message_begin(1,70,nullptr,&entities[2]);write_byte(0);message_end();sent.clear();
+  screen_fx_frame(&entities[2]);assert(blurOf(2)==1&&sent.empty());   // the HUD needs its second
+  store(globals,0,12.f);screen_fx_frame(&entities[2]);
+  const std::vector<int> want{-71,2,0,7,0,0,500,1500,-72,2,200};assert(sent==want&&load<int>(pd(&entities[2]),0x27dc)==300&&load<int>(pd(&entities[2]),0x280c)==1);
+  sent.clear();screen_fx_frame(&entities[2]);assert(sent.empty());   // once
+  // The map's blur goes off for both, also when one of them is on a morphine trip (his own blur ends with it).
+  store<unsigned char>(pd(&entities[1]),PlayerTripping,1);store(ev(counter_named("blurre")),0x168,2.f);pp_frame();assert(blurOf(1)==1&&blurOf(2)==0);
+  store<unsigned char>(pd(&entities[1]),PlayerTripping,0);screen_fx_frame(&entities[1]);assert(blurOf(1)==0);
+  // A fog switched off since is not sent.
+  store(ev(&entities[8]),0x1a4,0);store(ev(&entities[8]),0x158,7.f);screenFx.grey=0;screenFx.rain=nullptr;screen_hud_reset(&entities[2]);screen_fx_frame(&entities[2]);assert(sent.empty());
+  resetHud=setFogMessage=blackWhiteMessage=0;engine[46]=engine[47]=engine[48]=engine[50]=nullptr;store(globals,0,0.f);}
  // Unscoped maps are left completely untouched.
  fixture_reset();store(globals,0x0c,2);make(3,"cof_blur","blurrr");pp_activate();assert(postProcesses.empty()&&std::string(targetname(&entities[3]))=="blurrr");
- std::puts("PASS post-process fan-out fixtures: authored name handed to a native counter, effect used once per connected player per fire, repeated/off fires counted, unnamed/unrelated effects and unscoped maps untouched, disconnected players skipped");
+ std::puts("PASS post-process fan-out fixtures: authored name handed to a native counter, effect used once per connected player per fire, repeated/off fires counted, unnamed/unrelated effects and unscoped maps untouched, disconnected players skipped, fog/rain/grey given again after a respawn or rejoin, one blur state for everybody");
 }

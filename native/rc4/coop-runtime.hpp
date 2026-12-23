@@ -628,8 +628,15 @@ void fall_back_frame(Edict* e){
  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FALL player=%d back: inventory %s, %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),restored?"restored":b.have?"restore FAILED":"no record",moved?"beside the partner":"at the map's spawn");log(line);
  fallBacks.erase(it);
 }
-struct FallWatch {int serial=-1;bool dead=false;};
+struct FallWatch {int serial=-1;bool dead=false,stood=false;float ground=0;};   // ground: where his feet last held (origin z)
 std::unordered_map<Edict*,FallWatch> fallWatch;
+// v0.14.2 (Katz 2026-12-23: "cant respawn on s4_forest6_e0 ... if you fall down"): the crouch tunnel there (y 352..1900, z -1786)
+// has five hatches over 830-unit pits with no trigger_hurt in them, so the rule above did not see the fall: the body lay
+// at the bottom where nobody can revive it, and the player waited 30 s for the usual respawn. A player who dies 400
+// units or more below where his feet last held (ground, ladder or water) has fallen to his death, whatever the map
+// put down there.
+constexpr float DeadlyDrop=400.f;
+bool fell_to_death(Edict* e,const float* o){auto it=fallWatch.find(e);return it!=fallWatch.end()&&it->second.serial==serial(e)&&it->second.stood&&it->second.ground-o[2]>=DeadlyDrop;}
 bool in_fatal_zone(const float* o){
  Edict* h=nullptr;
  for(int n=0;n<256;++n){h=find_next(h,"classname","trigger_hurt");if(!h)break;auto q=vars(h);if(!q||load<float>(q,0x1e4)<100.f)continue;
@@ -655,8 +662,8 @@ void respawn_mode_clear(Edict* e,void* v,bool wasDead){
 void fall_frame(Edict* e){
  auto v=vars(e);if(!scoped()||!globals||!v||std::strcmp(classname(e),"player"))return;
  auto& w=fallWatch[e];if(w.serial!=serial(e))w={serial(e),false};
- const bool dead=load<int>(v,0x174)!=0||load<float>(v,0x164)<=0;if(!dead){respawn_mode_clear(e,v,w.dead);w.dead=false;fall_back_frame(e);return;}if(w.dead)return;w.dead=true;
- const float o[3]={load<float>(v,8),load<float>(v,12),load<float>(v,16)};if(!in_fatal_zone(o))return;
+ const bool dead=load<int>(v,0x174)!=0||load<float>(v,0x164)<=0;if(!dead){if((load<unsigned>(v,0x1a8)&0x200u)||load<int>(v,0x108)!=3||w.dead){w.stood=true;w.ground=load<float>(v,16);}respawn_mode_clear(e,v,w.dead);w.dead=false;fall_back_frame(e);return;}if(w.dead)return;w.dead=true;
+ const float o[3]={load<float>(v,8),load<float>(v,12),load<float>(v,16)};const bool zone=in_fatal_zone(o);if(!zone&&!fell_to_death(e,o))return;
  Edict* partner=nullptr;float best=0;
  for(int i=1;i<=load<int>(globals,0x90);++i){auto p=eng<Edict*(__cdecl*)(int)>(72)(i);if(p==e||!player_ready_for_move(p))continue;auto q=vars(p);
   float d=0;for(int k=0;k<3;++k){const float x=load<float>(q,8+k*4)-o[k];d+=x*x;}if(!partner||d<best){partner=p;best=d;}}
@@ -671,7 +678,7 @@ void fall_frame(Edict* e){
  if(moved&&!bossOver&&!boss_fight()&&player_memory(e,p,n)&&n>PlayerAutoRevive+4){   // v0.10.1: before a boss fight's bar, a fall respawns as anywhere else
   FallBack b;b.serial=serial(e);b.partner=partner;b.partnerSerial=serial(partner);b.fellAt=load<float>(globals,0);if(auto r=carry_record(e)){b.record=*r;b.have=true;}
   fallBacks[e]=std::move(b);store(p,PlayerAutoRevive,load<float>(globals,0)+2.f);respawn=true;}
- char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FALL player=%d died in a fall zone; body %s player=%d%s\n",eng<int(__cdecl*)(Edict*)>(71)(e),moved?"moved beside":"could not reach",eng<int(__cdecl*)(Edict*)>(71)(partner),respawn?"; respawns there in 2 s":"");log(line);
+ char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FALL player=%d %s; body %s player=%d%s\n",eng<int(__cdecl*)(Edict*)>(71)(e),zone?"died in a fall zone":"fell to his death",moved?"moved beside":"could not reach",eng<int(__cdecl*)(Edict*)>(71)(partner),respawn?"; respawns there in 2 s":"");log(line);
 }
 
 // --- No wall after a floor breaks (v0.5.7) ----------------------------------------------
@@ -1174,6 +1181,32 @@ void train_escape_frame(){
   auto ground=load<Edict*>(b,0x1a0);const bool onWorld=ground&&eng<int(__cdecl*)(Edict*)>(71)(ground)==0;if(onWorld&&d<160.f*160.f)continue;move_beside_ground(o,t.who)?++moved:++failed;}
  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] TRAIN player=%d reached safety: %d partner(s) moved beside them, %d without a free spot\n",eng<int(__cdecl*)(Edict*)>(71)(t.who),moved,failed);log(line);
 }
+// --- One goes ahead, the others follow (v0.14.2) ----------------------------------------
+// Katz 2026-12-23: "once the door closes all players should be tped to the one that triggered it s4_forest6_e0 at: 651 x,
+// 1462 y, -1768 z". That spot is the crouch tunnel of five hatches that open and close by themselves. Its trigger_once
+// *11 (target dooropenso) starts them at the foot of the shaft; the way out is the last hatch (*32 at y 1816, open one
+// second in three), and the exit door *25 is a converted one that takes only whoever used it. The first living player at
+// each of these spots gets the others beside him: at the start (they are still up the shaft), below the last hatch
+// (they are still in the tunnel) and behind the exit door. Once per spot and visit, only those who are still behind
+// (the side of the plane he has left). sc_noteleports 1 leaves everyone where he is.
+struct FollowPoint {const char* map;const char* name;float box[6];int axis;float plane;bool above;};   // behind: above or under plane on the axis
+constexpr FollowPoint FollowPoints[]={
+ {"s4_forest6","the foot of the shaft",{610.f,330.f,-1800.f,706.f,395.f,-1700.f},2,-1700.f,true},
+ {"s4_forest6","below the last hatch",{590.f,1800.f,-1960.f,900.f,1900.f,-1860.f},2,-1850.f,true},
+ {"s4_forest6","behind the exit door",{-2070.f,380.f,-1700.f,-1870.f,560.f,-1600.f},0,0.f,true},
+};
+unsigned followDone=0;
+bool follow_behind(const FollowPoint& f,Edict* e){const float at=load<float>(vars(e),8+static_cast<std::size_t>(f.axis)*4);return f.above?at>f.plane:at<f.plane;}
+void follow_frame(){
+ if(!scoped()||!globals||teleports_off())return;
+ for(std::size_t i=0;i<std::size(FollowPoints);++i){const auto& f=FollowPoints[i];if((followDone&(1u<<i))||std::strncmp(map_name(),f.map,std::strlen(f.map)))continue;
+  Edict* first=nullptr;for(auto p:connected_players()){auto v=vars(p);if(!v||!player_ready_for_move(p)||!(load<unsigned>(v,0x1a8)&0x200u))continue;
+   bool in=true;for(std::size_t k=0;k<3;++k){const float x=load<float>(v,8+k*4);if(x<f.box[k]||x>f.box[3+k])in=false;}if(in){first=p;break;}}
+  if(!first)continue;followDone|=1u<<i;int moved=0,failed=0;
+  for(auto p:connected_players()){if(p==first||!player_ready_for_move(p)||!follow_behind(f,p))continue;ladder_let_go(p,"follow",true);
+   if(move_beside(p,first)){++moved;if(engine[80])eng<void(__cdecl*)(Edict*,int,const char*)>(80)(p,1,"Moved to your partner.\n");}else ++failed;}
+  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FOLLOW player=%d at %s: %d partner(s) moved beside him, %d without a free spot\n",eng<int(__cdecl*)(Edict*)>(71)(first),f.name,moved,failed);log(line);}
+}
 // --- A death in a boss fight is a game over (v0.5.7) -----------------------------------
 // Katz 2026-10-25: "if the sawer first boss kills the player, the player can no
 // longer be revived and it crashes the game, so ... if 1 of the players dies in
@@ -1501,8 +1534,27 @@ std::unordered_map<Edict*,BossTarget> bossTargets;std::vector<std::pair<Edict*,i
 bool boss_target_class(const char* cls){if(!std::strcmp(cls,"monster_booksimonsledgehammer"))return true;for(const char* b:BossClasses)if(!std::strcmp(cls,b))return true;return false;}
 bool boss_target_valid(Edict* p){return live(p)&&!std::strcmp(classname(p),"player")&&view_alive(p)&&client_ready(p);}
 std::array<float,3> eye_of(Edict* e){auto v=vars(e);return {load<float>(v,8)+load<float>(v,0x178),load<float>(v,12)+load<float>(v,0x17c),load<float>(v,16)+load<float>(v,0x180)};}
+// v0.14.2 (Katz 2026-12-23: "doctor fight is broken it aims only at the host and kills him behind the wall"). Two faults:
+//  - The Doctor's model runs between four boxes 30 to 190 units from his entity, which stays on one spot. Sight was asked
+//    from that spot, which has the crates in front of it: whoever stood on the left half of the room was never "in sight"
+//    while his gun, at box 2, covers just that half. It is asked from his right arm now (bone 9, where the game's own
+//    shot starts), he lets go after 1 s without a line, and with several players in his line he takes turns, 5 s each.
+//  - The game fires when the line to its target meets ANY player and then hurts the target (CoF_DoctorBoss.cpp: pHit is a
+//    player, pPlayer->TakeDamage): a partner in the line killed the host behind the wall. The player his line meets is
+//    the target for that think now, so whoever is hit takes the damage.
+bool doctor_boss(Edict* e){return !std::strcmp(classname(e),"monster_doctorboss");}
+constexpr float DoctorUnseen=1.f,DoctorTurn=5.f;
+std::array<float,3> boss_eye(Edict* boss){
+ std::array<float,3> at{},angles{};if(!doctor_boss(boss)||!engine[77])return eye_of(boss);
+ eng<void(__cdecl*)(const Edict*,int,float*,float*)>(77)(boss,9,at.data(),angles.data());
+ return std::isfinite(at[0])&&std::isfinite(at[1])&&std::isfinite(at[2])&&(at[0]!=0||at[1]!=0||at[2]!=0)?at:eye_of(boss);
+}
+Edict* doctor_line(Edict* boss,Edict* target){
+ if(!engine[31])return target;const auto a=boss_eye(boss),b=eye_of(target);Trace t{};
+ eng<void(__cdecl*)(const float*,const float*,int,Edict*,Trace*)>(31)(a.data(),b.data(),0,boss,&t);return t.hit&&t.hit!=target&&boss_target_valid(t.hit)?t.hit:target;
+}
 bool boss_sees(Edict* boss,Edict* p){
- if(!engine[31])return true;const auto a=eye_of(boss),b=eye_of(p);Trace t{};
+ if(!engine[31])return true;const auto a=boss_eye(boss),b=eye_of(p);Trace t{};
  eng<void(__cdecl*)(const float*,const float*,int,Edict*,Trace*)>(31)(a.data(),b.data(),1,boss,&t);return t.fraction>=1.f;   // walls only
 }
 float boss_distance(Edict* boss,Edict* p){auto a=vars(boss),b=vars(p);float d=0;for(int k=0;k<3;++k){const float x=load<float>(a,8+k*4)-load<float>(b,8+k*4);d+=x*x;}return std::sqrt(d);}
@@ -1513,11 +1565,16 @@ Edict* boss_target_pick(Edict* boss){
  Edict* best=nullptr;bool bestSeen=false;float bestDistance=0;
  for(auto p:players){if(!boss_target_valid(p))continue;const bool seen=boss_sees(boss,p);const float d=boss_distance(boss,p);
   if(!best||(seen&&!bestSeen)||(seen==bestSeen&&d<bestDistance)){best=p;bestSeen=seen;bestDistance=d;}}
+ const bool doctor=doctor_boss(boss);
+ if(doctor&&best&&best==t.who&&now-t.since>DoctorTurn){const int me=eng<int(__cdecl*)(Edict*)>(71)(best);Edict* next=nullptr;int nextGap=99;   // the next one in slot order whom he can hit
+  for(auto p:players){if(p==t.who||!boss_target_valid(p)||!boss_sees(boss,p))continue;const int gap=(eng<int(__cdecl*)(Edict*)>(71)(p)-me+32)%32;if(gap<nextGap){next=p;nextGap=gap;}}
+  if(next){best=next;bestSeen=true;bestDistance=boss_distance(boss,next);}}
  const bool had=t.who&&serial(t.who)==t.whoSerial;bool keep=had&&boss_target_valid(t.who);const int old=had?eng<int(__cdecl*)(Edict*)>(71)(t.who):0;char why[96]{};
  if(keep&&boss_sees(boss,t.who))t.seen=now;
  if(keep&&bestSeen&&best!=t.who){
-  if(now-t.seen>BossTargetUnseen){keep=false;std::snprintf(why,sizeof(why),"lost sight of player=%d",old);}
-  else if(now-t.since>BossTargetHold&&boss_distance(boss,t.who)>bestDistance+BossTargetNearer){keep=false;std::snprintf(why,sizeof(why),"held player=%d 10 s, player=%d is nearer",old,eng<int(__cdecl*)(Edict*)>(71)(best));}}
+  if(now-t.seen>(doctor?DoctorUnseen:BossTargetUnseen)){keep=false;std::snprintf(why,sizeof(why),"lost sight of player=%d",old);}
+  else if(now-t.since>BossTargetHold&&boss_distance(boss,t.who)>bestDistance+BossTargetNearer){keep=false;std::snprintf(why,sizeof(why),"held player=%d 10 s, player=%d is nearer",old,eng<int(__cdecl*)(Edict*)>(71)(best));}
+  else if(doctor&&now-t.since>DoctorTurn){keep=false;std::snprintf(why,sizeof(why),"player=%d had his turn",old);}}
  else if(!keep&&had)std::snprintf(why,sizeof(why),"player=%d is down or gone",old);
  if(keep)return t.who;
  if(!had){Edict* own=drowned_enemy(boss);if(own&&boss_target_valid(own)&&boss_sees(boss,own)){best=own;bestSeen=true;std::snprintf(why,sizeof(why),"its own enemy");}}
@@ -1532,7 +1589,7 @@ Edict* boss_think_begin(Edict* boss){
  bossHidden.clear();if(!scoped()||!globals||!live(boss)||!boss_target_class(classname(boss)))return nullptr;
  Edict* target=boss_target_pick(boss);if(!target)return nullptr;
  for(auto p:connected_players()){if(p==target)continue;auto v=vars(p);if(!v)continue;const unsigned f=load<unsigned>(v,0x1a8);if(f&FlNotarget)continue;store(v,0x1a8,f|FlNotarget);bossHidden.push_back({p,serial(p)});}
- if(!std::strcmp(classname(boss),"monster_doctorboss")){void* d=eng<void*(__cdecl*)(Edict*)>(64)(boss);void* p=eng<void*(__cdecl*)(Edict*)>(64)(target);if(d&&p)store(d,0x368,p);}
+ if(!std::strcmp(classname(boss),"monster_doctorboss")){void* d=eng<void*(__cdecl*)(Edict*)>(64)(boss);target=doctor_line(boss,target);void* p=eng<void*(__cdecl*)(Edict*)>(64)(target);if(d&&p)store(d,0x368,p);}
  // Ending 4b: the wheelchair Simon (CBookSimon, decomp CoF_SickSimon.cpp MonsterThink) caches the first player in
  // pPlayer (+0x38c in the 1.6a hl.dll: one write, after the first-player lookup; Killed's pPlayerWhoKilledMe is +0x388)
  // and turns to, traces to and shoots only that player's chair (player+0x390 m_pWheelchair). Every player rides one
@@ -2149,7 +2206,7 @@ void deploy_guard(Edict* e){
 bool collision_touch_blocked(Edict* e,Edict* other){return scoped()&&!collision_off()&&e!=other&&live(e)&&live(other)&&!std::strcmp(classname(e),"player")&&!std::strcmp(classname(other),"player");}
 void collision_hold(Edict* e){
  void* p=nullptr;std::size_t n=0;auto v=vars(e);
- if(!scoped()||collision_off()||!globals||!v||!view_alive(e)||load<int>(v,0x10c)!=0||!player_memory(e,p,n)||load<std::uint32_t>(p,0x5ac)||load<int>(v,0xb4)==0||(load<unsigned>(v,0x118)&0x80u)||(load<unsigned>(v,0x1a8)&FlFrozen))return;
+ if(!scoped()||collision_off()||!globals||!v||!view_alive(e)||load<int>(v,0x10c)!=0||!player_memory(e,p,n)||(load<std::uint32_t>(p,0x5ac)&&!attached_stale_clear(e,p))||load<int>(v,0xb4)==0||(load<unsigned>(v,0x118)&0x80u)||(load<unsigned>(v,0x1a8)&FlFrozen))return;
  for(int i=1;i<=load<int>(globals,0x90);++i){auto o=eng<Edict*(__cdecl*)(int)>(72)(i);auto q=vars(o);if(o==e||!q||!live(o)||std::strcmp(classname(o),"player")||!view_alive(o))continue;
   bool deep=true;for(int k=0;k<3;++k){const float overlap=(std::min)(load<float>(v,0xd0+k*4),load<float>(q,0xd0+k*4))-(std::max)(load<float>(v,0xc4+k*4),load<float>(q,0xc4+k*4));if(overlap<=4.f)deep=false;}
   if(deep)return;}
@@ -2294,6 +2351,17 @@ constexpr KeyTrip KeyTrips[]={{"inventoryitems/ladder1.txt","s4_apartment4sick",
 // arrival: an alias that is only entered from behind the door. None for s4_park3_e2: Chapter 4 starts there without the roofs.
 struct PassedDoor {const char *map,*key,*beyond,*arrival;};
 constexpr PassedDoor PassedDoors[]={{"s4_park","gatekey1","s4_park2","s4_park_e1"},{"s4_city","citysewerkey","s4_avlopp","s4_city_e2"},{"s4_park3","entrancekey","s4_roofs",nullptr}};
+// v0.14.1 (Katz 2026-12-23, s4_buscity_e1 at -1084 -7 199: "after going back for second fuse the train window is no longer broken
+// and we cant go back"): the tram is the only way between the two halves of the bus map. The first time through, the one-shot
+// trigger in its aisle runs multiattack1: a Slower breaks the window (t_fonster4, only a trigger breaks it) and an unseen wall
+// (wallremove1) goes. His city and bus map had started again (a save older than the v0.13 fifth build lost them), and players who come
+// back from the city stand on the window's side, where that trigger is out of reach. Same on s4_apartment3: the door doorhe, broken
+// by a Faster, shuts off players who come back from the lower floor of s4_apartment4.
+// Each file named here is only entered by players who have been through, so the event is over: what it broke or opened goes, with
+// its trigger. Found by walking all 80 story maps from every arrival (scripts/audit-v0141.mjs): these two are the only ones whose
+// opener is out of reach on the way back, besides the doors of PassedDoors, the bus door and KeyTrips.
+struct PassedEvent {const char *map,*event;};
+constexpr PassedEvent PassedEvents[]={{"s4_buscity_e1","multiattack1"},{"s4_apartment3_e2","multidorbrk"}};
 bool lock_shut(Edict* ent,const LockRecord& r){
   if(serial(ent)!=r.serial)return false;
   // CBaseButton::m_isLocked (+0x180, the pinned hl.dll's save table entry at 102116C0) is cleared by UnlockDoor.
@@ -2897,4 +2965,4 @@ void lag_restore(){
  lagMoved.clear();
 }
 void lag_reset(){lagTracks.clear();lagMoved.clear();lagAttack.clear();lagLogged.clear();}
-void coop_map_changed(){lag_reset();bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void coop_map_changed(){lag_reset();followDone=0;bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

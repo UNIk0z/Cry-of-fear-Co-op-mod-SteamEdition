@@ -26,7 +26,7 @@ test('v0.12.8 package: v0.12.7 is the parent, its own README and start page, ver
  assert.ok(pack.includes("v0128=args[6]==='v0128'||v013dp,")&&pack.includes("id:'v0.12.8',version:'v0.12.8',parentCatalog:V0127_PARENT"));
  assert.equal(pack.split(':v0128?V0127_PARENT:v0127?V0126C_PARENT:').length,3);   // the parent check and the known builds
  assert.ok(pack.includes("v0128&&target==='README.md'?'docs/V0128_RELEASE.md'")&&pack.includes("v0128?'docs/V0128_START.md'"));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
  const readme=read('docs/V0128_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.8')&&read('docs/V0128_START.md').includes('"Cry of Fear Co-op v0.12.8.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.8')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));

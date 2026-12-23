@@ -156,6 +156,15 @@ std::vector<ClientPatch> teammate_light_patches(){
   {0x10065598,client_dword(0xB54),client_dword(0xBA0),false},{0x100655A0,client_dword(0x1013E428),client_dword(0x1013EFA4),true}};
 }
 bool teammateLights=false;
+// v0.14.1 (Katz 2026-12-23: "coop flashlight on F on turning on has massive fps drop"): work the client does for each light
+// and never uses. The picture stays the same.
+//  - 10065260 runs once for EVERY model drawn, and for each player whose bit 0x20 is on it traces a line through all the
+//    solid entities (PM_TraceLine, 10065571). The other two lights use the result, this one does not. "call [addr]"
+//    becomes "mov ecx,[addr]" (same length, the address stays relocated; the five arguments are still taken off the stack).
+//  - DrawDynamicLights (1005B300) sets every spot light's stencil volume up twice (keys -666 and -665, which no light has):
+//    two stencil clears, two volumes and two driver queries per light. The second is skipped. Helps the phone, the
+//    Maglite, the Glock light and the teammates' beams too.
+std::vector<ClientPatch> light_cost_patches(){return {{0x10065571,{0xff,0x15},{0x8b,0x0d},false},{0x1005B44E,{0x74},{0xeb},false}};}
 bool clientMenuTried=false;unsigned char* clientImage=nullptr;std::size_t clientImageSize=0;
 // on: the join box texts and picture; off: the game's own again. Each site must
 // hold one of the two values; anything else changes nothing.
@@ -240,11 +249,48 @@ void climb_keys_timer(){
  const char* command=climb_key_command(climbKeys,*reinterpret_cast<const std::uint32_t*>(at(ClientAttachCamVa)),*reinterpret_cast<const int*>(at(ClientForwardStateVa)),*reinterpret_cast<const int*>(at(ClientBackStateVa)));
  if(command)eng<void(__cdecl*)(const char*)>(39)(command);
 }
+// After v0.14.1 (Katz 2026-12-22: "i can see the phone but not the pistol"; 2026-12-23: "any pistol was missing"; whose hands
+// is not known). In a player's own hands a light is the view model and the gun or melee weapon beside it is drawn apart
+// (StudioDrawHeadShield 1008C7E0), only while the "head shield" is of type 3 and on. The HeadShield message (death, a camera's
+// tv frame, the gas mask) uses the same type and state, and only the next DualWield or DualAnim turns the weapon on again. The
+// idle animation that does so comes from one server record all players share (gDualWeapon 102118C0), so a partner who dual
+// wields too can take it. This timer turns it on again when the game holds the dual weapon (id 15) with a second model but has
+// had the shield off for half a second, and logs what this game draws, own hands and teammates', for the next report.
+// client.dll: type 105458B0, state 1054586C (0 on, 1 off; HeadShieldThink 1008BAB0), model 10545870 (char[64], DualWield 10090780),
+// sequence 10550624, animtime 10550654, the held weapon 1018D578 (its id +0x9C), HideHUD 1018D1DC, GetModelByIndex 105457C4.
+constexpr std::uint32_t SecondTypeVa=0x105458B0,SecondStateVa=0x1054586C,SecondModelVa=0x10545870,SecondSequenceVa=0x10550624,SecondTimeVa=0x10550654,HeldWeaponVa=0x1018D578,HideHudVa=0x1018D1DC,ModelByIndexVa=0x105457C4;
+bool spray_readable(const void* p,std::size_t n);   // spray-runtime.hpp
+struct SecondWeapon {int off=0,lines=0;std::set<std::string> said;std::string last;std::array<int,33> seen{};};SecondWeapon secondWeapon;
+bool second_model(const char* m){return !std::strncmp(m,"models/",7)&&std::strcmp(m,"models/null.mdl")!=0;}
+// A repair is logged every time, what is drawn once: ordinary weapon switches must not use the lines up.
+void second_weapon_line(const char* line,bool once=true){if(secondWeapon.lines<200&&(!once||secondWeapon.said.insert(line).second)){++secondWeapon.lines;session_log(line);}}
+void second_weapon_timer(){
+ if(!clientImage||clientImageSize<=SecondTimeVa-ClientPreferredBase+4)return;
+ const auto at=[](std::uint32_t va){return clientImage+(va-ClientPreferredBase);};
+ const auto byIndex=load<void*(__cdecl*)(int)>(clientImage,0x1b2608+53*4);const auto local=load<void*(__cdecl*)()>(clientImage,0x1b26d4);const auto clock=load<float(__cdecl*)()>(clientImage,0x1b2608+54*4);
+ if(!byIndex||!local||!clock)return;const auto me=local();if(!spray_readable(me,0x404)){secondWeapon.off=0;secondWeapon.last.clear();secondWeapon.seen.fill(0);return;}
+ const auto weapon=load<void*>(at(HeldWeaponVa),0);const int id=spray_readable(weapon,0xa0)?load<int>(weapon,0x9c):0;
+ char model[65]{};std::memcpy(model,at(SecondModelVa),64);int type=load<int>(at(SecondTypeVa),0),state=load<int>(at(SecondStateVa),0);
+ if(id!=15){secondWeapon.off=0;secondWeapon.last.clear();}
+ else {
+  const bool off=second_model(model)&&state==1;secondWeapon.off=off?secondWeapon.off+1:0;
+  if(secondWeapon.off>=10){secondWeapon.off=0;store<int>(at(SecondSequenceVa),0,0);store<float>(at(SecondTimeVa),0,clock());store<int>(at(SecondTypeVa),0,3);store<int>(at(SecondStateVa),0,0);
+   char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SECONDWEAPON %s was off in your hands (type %d): shown again\n",model,type);second_weapon_line(line,false);type=3;state=0;}
+  if(!off){char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SECONDWEAPON your hands: %s, type %d, state %d, hidehud %d\n",model[0]?model:"none",type,state,load<int>(at(HideHudVa),0)&1);if(secondWeapon.last!=line){secondWeapon.last=line;second_weapon_line(line);}}
+ }
+ // cl_entity_t: index +0, player +4, curstate +0x2B0 (entity_state_t weaponmodel +0xB4, body +0x64, sequence +0x2C).
+ const auto modelByIndex=load<void*(__cdecl*)(int)>(at(ModelByIndexVa),0);if(!modelByIndex)return;const int mine=load<int>(me,0);
+ for(int i=1;i<=4;++i){if(i==mine)continue;const auto e=byIndex(i);if(!spray_readable(e,0x404)||!load<int>(e,4))continue;
+  const auto cur=static_cast<const unsigned char*>(e)+0x2b0;const int held=load<int>(cur,0xb4);if(held<=0||held==secondWeapon.seen[static_cast<std::size_t>(i)])continue;
+  const auto m=static_cast<const char*>(modelByIndex(held));if(!spray_readable(m,64))continue;secondWeapon.seen[static_cast<std::size_t>(i)]=held;
+  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SECONDWEAPON player %d is drawn with %.63s, body %d, sequence %d\n",i,m,load<int>(cur,0x64),load<int>(cur,0x2c));second_weapon_line(line);}
+}
 void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
  // v0.7.1: R does not depend on the pause guard. A game whose engine or GameUI build is
  // not the pinned one had no R at all, and its player's missing vote blocked everybody.
  pause_probe();const bool active=pauseProbe.ready&&reinterpret_cast<bool(__thiscall*)(void*)>((*reinterpret_cast<void***>(pauseProbe.ui))[11])(pauseProbe.ui);
  skip_key_poll(active);if(pauseProbe.ready)menu_hold(active);
+ second_weapon_timer();
  qol_timer();
  climb_keys_timer();
  relay_run_frame();
@@ -547,6 +593,8 @@ void client_menu_patch(){
  std::string why;const int result=client_menu_apply(base,nt->OptionalHeader.SizeOfImage,reinterpret_cast<std::uint32_t>(base),why);
  if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();
   std::string light;teammateLights=patch_apply(teammate_light_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),light)!=0;
+  std::string cost;const int cheap=patch_apply(light_cost_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),cost);
+  log(cheap?"[STORYCOOP_RC4] LIGHT flashlight extra work off (unused traces, doubled setup)\n":("[STORYCOOP_RC4] LIGHT flashlight extra work stays: "+cost+"\n").c_str());
   log(teammateLights?"[STORYCOOP_RC4] LIGHT teammates' flashlights drawn as beams\n":("[STORYCOOP_RC4] LIGHT teammates' flashlights stay plain: "+light+"\n").c_str());}
  if(result==1)log("[STORYCOOP_RC4] MENU co-op main menu set up in memory (the client.dll file is not changed)\n");
  else if(result==2)log("[STORYCOOP_RC4] MENU co-op main menu already in place\n");

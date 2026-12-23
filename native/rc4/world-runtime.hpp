@@ -183,6 +183,7 @@ bool landing_clear(const std::array<float,3>& anchor,const std::array<float,3>& 
  const auto here=hull_trace(at,at,true,skip,hull);if(here.allSolid||here.startSolid)return false;
  if(eng<int(__cdecl*)(const float*)>(45)(at.data())!=-1)return false;
  const auto floor=hull_trace(at,{at[0],at[1],at[2]-160},false,skip,hull);if(floor.allSolid||floor.fraction>=1.0f)return false;if(worldFloor&&floor.hit&&eng<int(__cdecl*)(Edict*)>(71)(floor.hit)!=0)return false;
+ if(floor.hit&&eng<int(__cdecl*)(Edict*)>(71)(floor.hit)!=0&&!std::strcmp(classname(floor.hit),"func_door_rotating"))return false;   // v0.14.2: a hatch (s4_forest6's open over a pit)
  if(at!=anchor){const auto path=hull_trace({anchor[0],anchor[1],at[2]},at,false,skip,hull);if(path.allSolid||path.startSolid||path.fraction<1.0f)return false;}
  return true;
 }
