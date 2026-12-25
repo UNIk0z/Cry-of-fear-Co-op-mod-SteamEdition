@@ -348,7 +348,8 @@ int main(int argc,char** argv_){
   write_player("simon_camo",false);assert(held_files()==HeldAll-HeldPosesBit);write_player("simon_camo",true);
   // The lights: only when every built model has them (v0.13.3's files, same names, do not).
   for(const auto& m:HeldModels)write_lights(m.withPhone+1,m.alone?4:3);assert(held_files()==HeldAll+LightsBit&&LightsBit==1024);
-  write_lights("models/storycoop/p_vp70_phone.mdl",1);assert(held_files()==HeldAll);touch("models/storycoop/p_vp70_phone.mdl");assert(held_files()==HeldAll);write_lights("models/storycoop/p_vp70_phone.mdl",4);
+  lanternDrawn=true;assert(held_files()==HeldAll+LightsBit+LanternBit&&held_files()==2047-ClimbBit+2048);
+  write_lights("models/storycoop/p_vp70_phone.mdl",1);assert(held_files()==HeldAll);lanternDrawn=false;touch("models/storycoop/p_vp70_phone.mdl");assert(held_files()==HeldAll);write_lights("models/storycoop/p_vp70_phone.mdl",4);
   // Off the story maps nothing is precached and nothing changes; at world spawn everything is, the built ones as optional.
   engine[0]=reinterpret_cast<void*>(&fake_precache);store(globals,0x0c,3);held_world_spawned();assert(modelList.empty()&&!heldIndex.empty);store(globals,0x0c,1);
   std::filesystem::remove(std::filesystem::path(gameDir)/"models/storycoop/p_vp70_phone.mdl");held_world_spawned();write_lights("models/storycoop/p_vp70_phone.mdl",4);
@@ -370,12 +371,12 @@ int main(int argc,char** argv_){
   // A player model of his own has no such pose: the game's two-handed one, the phone still seen.
   modelStates[1].want="custom";assert(see(e,other,36)&&shows()==glock&&sequence()==36);modelStates[1].want="simon";
   // The lantern, flare and Maglite, either way round: the same model, the body number picks the light; the lowest bit stays his.
-  report(other,"2047");auto body=[&]{return load<int>(state.data(),StateBody);};
+  report(other,"4095");auto body=[&]{return load<int>(state.data(),StateBody);};
   {int k=0;for(const int light:HeldLights){hands(light,3);assert(see(e,other,36)&&shows()==glock&&sequence()==85&&body()==k*2);hands(16,light);assert(see(e,other,45)&&shows()==model_number("models/storycoop/p_branch_phone.mdl")&&sequence()==45&&body()==k*2);++k;}}
   store(state.data(),StateWeaponModel,none);store(state.data(),StateBody,1);assert(held_state(state.data(),e,other)&&body()==7);
   assert(logged("p_glock_phone.mdl, lantern held out")&&logged("p_branch_phone.mdl, lantern")&&logged("p_branch_phone.mdl, Maglite"));
   // A game with v0.13.3's files: the weapon without the lantern, as before, never the phone in its place.
-  report(other,"1023");hands(16,10);assert(see(e,other,45)&&shows()==model_number("police/models/weapons/branch/p_branch.mdl")&&body()==0);hands(3,2);report(other,"511");
+  for(const char* files:{"1023","2047"}){report(other,files);hands(16,10);assert(see(e,other,45)&&shows()==model_number("police/models/weapons/branch/p_branch.mdl")&&body()==0);}hands(3,2);report(other,"511");   // 2047: v0.14.1, which draws the phone for it
   // The viewer lacks the poses, that model, or never reported (an older game): never a number his game does not have.
   report(other,"255");assert(see(e,other,36)&&shows()==glock&&sequence()==36);
   for(const char* files:{"510","0","","99999","-1"}){report(other,files);assert(see(e,other,36)&&shows()==model_number("police/models/weapons/glock/p_glock.mdl")&&sequence()==36);}
@@ -386,9 +387,16 @@ int main(int argc,char** argv_){
   store(ev(&entities[3]),0,7);assert(see(e,other,55)&&shows()==model_number("models/storycoop/p_phone.mdl")&&sequence()==55);
   report(other,"0");assert(!see(e,other,55)&&shows()==none);report(other,"511");
   // The lantern and the flare alone (the Maglite alone is the game's own model); not for a game without them.
-  store(ev(&entities[3]),0,24);assert(!see(e,other,45)&&shows()==none);report(other,"2047");assert(see(e,other,45)&&shows()==model_number("models/storycoop/p_phone.mdl")&&body()==2);
+  store(ev(&entities[3]),0,24);assert(!see(e,other,45)&&shows()==none);report(other,"4095");assert(see(e,other,45)&&shows()==model_number("models/storycoop/p_phone.mdl")&&body()==2);
   store(ev(&entities[3]),0,25);assert(see(e,other,0)&&shows()==model_number("models/storycoop/p_phone.mdl")&&body()==4);store(ev(&entities[3]),0,26);assert(!see(e,other,0)&&shows()==none);
   report(other,"511");store(ev(&entities[3]),0,6);assert(!see(e,other,45)&&shows()==none);store(ev(&entities[3]),0,4);
+  // The lantern's light around a teammate: alone and in either hand, for a game that can draw it, never in his own packet.
+  {auto lit=[&](Edict* who,Edict* viewer,int fx=0){std::fill(state.begin(),state.end(),static_cast<unsigned char>(0));store(state.data(),0x54,fx);const bool r=lantern_state(state.data(),who,viewer);assert(load<int>(state.data(),0x54)==(r?LanternFx:fx)&&LanternFx==73);return r;};
+   report(other,"4095");hands(3,2);assert(!lit(e,other));for(const bool swap:{false,true}){hands(swap?10:16,swap?16:10);assert(lit(e,other)&&!lit(e,e));}
+   assert(logged("LANTERN player=1 lights the place around him for 2")&&lit(e,other,19)&&!lit(e,other,68)&&!lit(e,other,5));   // over the far outline, not over a flare or a game effect
+   report(other,"2047");assert(!lit(e,other));report(other,"4095");store(ev(e),0x174,2);assert(!lit(e,other));store(ev(e),0x174,0);
+   store(ev(&entities[3]),0,24);hands(3,2);assert(lit(e,other));store(ev(&entities[3]),0,25);assert(!lit(e,other));store(ev(&entities[3]),0,4);
+   store(globals,0x0c,3);hands(16,10);assert(!lit(e,other)&&!lantern_state(nullptr,e,other));store(globals,0x0c,1);assert(lit(e,other));report(other,"511");}
   // His own packet, a packet where the game shows a weapon or none, nothing in the hands, other maps: untouched.
   hands(3,2);assert(!see(e,e,36)&&shows()==none&&sequence()==36);
   see(e,other,36);store(state.data(),StateSequence,36);store(state.data(),StateWeaponModel,0);assert(!held_state(state.data(),e,other)&&sequence()==36);
@@ -510,6 +518,12 @@ int main(int argc,char** argv_){
  engine[41]=reinterpret_cast<void*>(&stuff_);engine[115]=reinterpret_cast<void*>(&listen_);reset_players();netTuned.clear();
  net_tune(e);net_tune(e);net_tune(other);
  assert(stuffed.size()==2&&stuffed[0]=="1:cl_updaterate 100\nex_interp 0.01\nsc_report\n"&&stuffed[1]=="2:rate 100000\ncl_updaterate 100\ncl_cmdrate 100\nex_interp 0.06\nsc_report\n"&&logged("NET tuned player=1"));
+ // The host's walking speed goes to the partner, never to the host; nothing if it cannot be read (a dedicated server).
+ {auto before=engine[57];float (*speeds)(const char*)=[](const char* n){return !std::strcmp(n,"cl_forwardspeed")?300.f:!std::strcmp(n,"cl_backspeed")?200.f:!std::strcmp(n,"cl_sidespeed")?210.f:0.f;};
+  engine[57]=reinterpret_cast<void*>(speeds);stuffed.clear();netTuned.clear();lines.clear();net_tune(e);net_tune(other);
+  assert(stuffed.size()==3&&stuffed[2]=="2:sc_speed 300 200 210\n"&&logged("SPEED player=2 walks with the host's cl_forwardspeed 300")&&!logged("SPEED player=1"));
+  float (*none)(const char*)=[](const char*){return 0.f;};engine[57]=reinterpret_cast<void*>(none);stuffed.clear();netTuned.clear();net_tune(other);assert(stuffed.size()==1);
+  engine[57]=before;stuffed.resize(2);}
  netTuned.clear();store(globals,0x0c,10);net_tune(e);assert(stuffed.size()==2);store(globals,0x0c,1);engine[41]=nullptr;
  // v0.12.6 second build (Katz: no donator-only MP9): after CmdStart (and after ClientPutInServer) every player passes
  // IsDonator (+0xC4 not 0/3/4) and +0x3B4 is set; a developer's 4 and a donator's 1/2 stay. The team list's DevDonator

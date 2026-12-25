@@ -73,7 +73,7 @@ test('v0.12.6 package: the delivered v0.12.5 third build is the parent, its own 
  const readme=read('docs/V0126_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.6')&&read('docs/V0126_START.md').includes('"Cry of Fear Co-op v0.12.6.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.6')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.1 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
 });
 
 test('v0.12.6 review: a departed player counts nowhere, and the next player in his slot starts fresh',()=>{

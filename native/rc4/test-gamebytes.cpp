@@ -32,7 +32,7 @@ void* __cdecl light_entity(int i){return i>=0&&i<33&&!lightEntities[i].empty()?l
 void __cdecl light_vectors(const float* a,float* f,float*,float*){const float r=3.14159265f/180;f[0]=std::cos(a[0]*r)*std::cos(a[1]*r);f[1]=std::cos(a[0]*r)*std::sin(a[1]*r);f[2]=-std::sin(a[0]*r);}
 void* __cdecl light_trace(float*,float*,int,int,int){++lightTraces;return &lightTrace;}
 float __cdecl light_clock(){return 12.5f;}
-std::vector<unsigned char> light_frame_of(const std::vector<unsigned char>& image,int flags){
+std::vector<unsigned char> light_frame_of(const std::vector<unsigned char>& image,int flags,unsigned char body=0){
  auto at=reinterpret_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(ClientPreferredBase),image.size(),MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE));
  if(at!=reinterpret_cast<unsigned char*>(ClientPreferredBase)){std::puts("FAIL no room for client.dll at its base");std::exit(1);}
  std::memcpy(at,image.data(),image.size());
@@ -40,12 +40,23 @@ std::vector<unsigned char> light_frame_of(const std::vector<unsigned char>& imag
  put(0x101B26D4,&light_local);put(0x101B26DC,&light_entity);put(0x101B2668,&light_vectors);put(0x101B26F4,&light_trace);put(0x101B26E0,&light_clock);
  for(int i=0;i<33;++i){lightEntities[i].assign(0xC00,0);put(0x10556CB0+i*0x14,i==1||i==2?"player":nullptr);}   // g_PlayerInfoList[i].name
  for(int i=1;i<3;++i){put(0x105571C8+i*0x1A,static_cast<short>(flags));   // g_PlayerExtraInfo[i].frags
-  for(int k=0;k<3;++k){store(lightEntities[i].data(),0xB54+k*4,10.f*i+k);store(lightEntities[i].data(),0xB84+k*4,100.f*i+k);}}
+  for(int k=0;k<3;++k){store(lightEntities[i].data(),0xB54+k*4,10.f*i+k);store(lightEntities[i].data(),0xB84+k*4,100.f*i+k);}lightEntities[i][0x314]=body;}
  const float eyes[3]{7,8,9},look[3]{5,45,0};std::memcpy(reinterpret_cast<void*>(0x10559638),eyes,12);std::memcpy(reinterpret_cast<void*>(0x1055962C),look,12);
  static unsigned char low[32]{};put(0x105433E0,&low[0]);   // cl_lowflashlight 0
  lightTraces=0;for(int model=0;model<50;++model)reinterpret_cast<void(__cdecl*)()>(0x10065260)();
  std::vector<unsigned char> lights(at+0x4CC550,at+0x4CC550+32*0x7C);for(int i=1;i<3;++i)lights.push_back(lightEntities[i][0x314]);
  VirtualFree(at,0,MEM_RELEASE);return lights;
+}
+// The game's own RendererFilterEntities (10060000) run for real on a player sent with one renderfx: the lights it makes.
+std::vector<unsigned char> effect_light_of(const std::vector<unsigned char>& image,int fx){
+ auto at=reinterpret_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(ClientPreferredBase),image.size(),MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE));
+ if(at!=reinterpret_cast<unsigned char*>(ClientPreferredBase)){std::puts("FAIL no room for client.dll at its base");std::exit(1);}
+ std::memcpy(at,image.data(),image.size());
+ const auto put=[](std::uint32_t va,auto v){std::memcpy(reinterpret_cast<void*>(va),&v,sizeof(v));};
+ static unsigned char off[32]{};put(0x101B26E0,&light_clock);put(0x104CD508,&off[0]);put(0x104CDD88,&off[0]);   // the two renderer cvars at 0
+ std::vector<unsigned char> entity(0xC00,0);store(entity.data(),0,2);store(entity.data(),0x304,fx);for(int k=0;k<3;++k)store(entity.data(),0xB60+k*4,200.f+k);
+ const int drawn=reinterpret_cast<int(__cdecl*)(int,void*,const char*)>(0x10060000)(0,entity.data(),"models/player/simon/simon.mdl");assert(drawn==1);
+ std::vector<unsigned char> lights(at+0x4CC550,at+0x4CC550+32*0x7C);VirtualFree(at,0,MEM_RELEASE);return lights;
 }
 }
 int main(int argc,char** argv){
@@ -72,6 +83,16 @@ int main(int argc,char** argv){
     assert((key==-101||key==-102)&&load<float>(d,0xC)==700.f&&load<float>(d,0x34)==50.f&&!std::strcmp(reinterpret_cast<const char*>(d)+0x3C,"gfx/flashlight2.tga")&&load<float>(d,0)==(key==-101?7.f:200.f));}
    assert(lit==2);}
   std::puts("PASS flashlight work: same lights for both players, 0 instead of 100 traces for 50 models");}
+ // A teammate's lantern: the light function keeps the part his body number picks (the game's own wrote 0 over it: the phone),
+ // and renderfx 73 is the lantern's light at the player, while he is still drawn.
+ {auto before=client;apply("teammate_light_patches",teammate_light_patches(),before);apply("light_cost_patches",light_cost_patches(),before);auto after=before;apply("lantern_patches",lantern_patches(),after);
+  for(const int flags:{0,1,8,0x20,0x29})for(const int light:{0,1,2,3})for(const int own:{0,1}){
+   const auto was=light_frame_of(before,flags,static_cast<unsigned char>(light*2+own)),now=light_frame_of(after,flags,static_cast<unsigned char>(light*2+own));
+   const int head=flags&0x20?1:flags?own:0;assert(now.back()==light*2+head&&now[now.size()-2]==now.back());assert(was.back()==(flags&0x20?1:flags?light*2+own:0));
+   assert(std::equal(was.begin(),was.end()-2,now.begin()));}
+  const auto lights=effect_light_of(after,73);int lit=0;for(int l=0;l<32;++l){const auto* d=lights.data()+l*0x7C;if(!load<int>(d,0x24))continue;++lit;
+   assert(load<int>(d,0x24)==2&&load<float>(d,0xC)==220.f&&load<float>(d,0x34)==0.f&&load<float>(d,0x1C)>12.5f);for(int k=0;k<3;++k)assert(load<float>(d,k*4)==200.f+k&&load<float>(d,0x10+k*4)==0.4f);}
+  assert(lit==1);std::puts("PASS lantern: its own part and its light on a teammate");}
  // In the order the game runs them: the co-op menu first, then each box and the hold on top of it.
  apply("client_patches",client_patches(),client);
  for(const auto& [name,list]:std::vector<std::pair<const char*,std::vector<ClientPatch>>>{{"join_box_patches",join_box_patches()},{"model_box_patches",model_box_patches()},{"menu_hold_patches",menu_hold_patches()}}){apply(name,list,client);apply(name,list,client,true);}
@@ -146,6 +167,17 @@ int main(int argc,char** argv){
   assert(connect_address("203.0.113.34:27016",ip,port)&&ip==0xCB007122u&&port==27016);
   assert(connect_address(" \"10.0.0.2\" ",ip,port)&&ip==0x0A000002u&&port==27015);
   for(const char* bad:{"host.example:27015","1.2.3","1.2.3.4.5","256.1.1.1","1.2.3.4:","1.2.3.4:70000","1..3.4","","1.2.3.4x"})assert(!connect_address(bad,ip,port));}
+ // parity-runtime.hpp: CL_Move's frame time (the patched read, its x1000 and the byte it ends in), the engine's movement slot
+ // and frame time address; hl.dll's one record of the left weapon and the stamina timer.
+ {const auto hw=[&](std::uint32_t va,const std::vector<unsigned char>& want){return std::equal(want.begin(),want.end(),hardware.begin()+(va-SprayHwBase));};
+  const auto hl=[&](std::uint32_t va,const std::vector<unsigned char>& want){return std::equal(want.begin(),want.end(),server.begin()+(va-ClientPreferredBase));};
+  assert(hw(MoveMsecVa,{0xdd,0x05,0x08,0xc1,0x7f,0x02,0xdc,0x0d,0x28,0xcb,0xe8,0x01})&&load<double>(hardware.data(),0x01E8CB28-SprayHwBase)==1000.0&&hw(0x01D33149,{0x88,0x48,0x02}));
+  assert(hw(0x01D22FF5,{0xff,0x15,0x18,0x9c,0xfb,0x02}));   // CL_Move's CL_CreateMove call
+  auto moved=hardware;apply("move_msec_patches",move_msec_patches(SprayHwBase,0x12345678),moved);assert(load<std::uint32_t>(moved.data(),MoveMsecVa+2-SprayHwBase)==0x12345678u);
+  apply("move_msec_patches",move_msec_patches(SprayHwBase,0x12345678),moved,true);assert(moved==hardware);
+  assert(DualRecordRva+DualThinkState==0x2119D8&&hl(0x10038FF8,{0x8b,0x8e,0x18,0x01,0x00,0x00})&&hl(0x10038FCA,{0x89,0xbe,0xe8,0x00,0x00,0x00}));   // WeaponThink: m_iThinkState +0x118, m_pPlayer +0xE8
+  assert(hl(0x100F55CD,{0xf3,0x0f,0x11,0x86,0xf4,0x21,0x00,0x00}));}   // StaminaThink: m_fStaminaChargeCyle +0x21F4
+ std::puts("PASS same rules for host and joiner: the engine's frame time read, movement slot, dual wield record and stamina timer");
  std::puts("PASS engine connect command: handler, name and list layout as the connect hook expects");
  const std::vector<unsigned char> passGuard{0x83,0x3d,0x48,0x6b,0x55,0x10,0};
  assert(std::equal(passGuard.begin(),passGuard.end(),shipped.begin()+0x93cf0));

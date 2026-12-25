@@ -693,6 +693,16 @@ void fall_frame(Edict* e){
 // down too.
 struct FloorWall {const char* map;const char* wall;};
 const FloorWall FloorWalls[]={{"s4_down","spawnm2s"},{"s4_fsewer1","blockstairs"}};
+// v0.14.2 (Katz 2026-12-25, the metro where the sledgehammer lies: "an enemy should spawn when going back, but ... its blocked by
+// invisible wall until i triggered it"): where a monster climbs in with a short animation, the maps hold the player behind an unseen
+// func_wall_toggle until it is there (0.6 to 3.2 s after a one-shot trigger). In co-op a teammate on the wall's other side stood
+// against it until somebody touched that trigger. Every such wall goes when the map starts (scripts/audit-appear-walls.mjs lists them from the maps);
+// the scene still plays, and a monstermaker with a player on its spot asks again by itself until he has stepped away (decomp
+// monstermaker.cpp MakerThink). Left alone: walls that are only up during the second of the scene itself (s4_city2 wall_appear,
+// s4_park2 sc2wall), the sawrunner's own (blocksawrunner) and the one in the visible door of the sobbing room (sob_block).
+const FloorWall AppearWalls[]={{"s4_apartment1","kalseo"},{"s4_apartment1","ss1fwt"},{"s4_apartment1","ss2fwt"},{"s4_apartment2","sc1fwt"},{"s4_apartment3","bannemig"},{"s4_basement","crabwall"},
+ {"s4_buscity","wallremove1"},{"s4_city","walleees"},{"s4_city","plslower1fwt"},{"s4_city","danderss"},{"s4_hamn2","slowerwall"},{"s4_park3","slower1fwt"},{"s4_start","sc1wall"},{"s4_start","sc2wall"},
+ {"s4_subtunnel2","apperwallw"},{"s4_subway2st3","slowerwall"},{"s4_trainride2","wallremove1"}};
 bool floorWallsDone=false;
 std::vector<Edict*> skip_named(const std::string& name);   // below
 void floor_walls_frame(){
@@ -701,6 +711,10 @@ void floor_walls_frame(){
  for(const auto& w:FloorWalls){if(m.rfind(w.map,0)!=0)continue;int n=0;
   for(auto e:skip_named(w.wall))if(!std::strcmp(classname(e),"func_wall_toggle")){entity_retire(e);++n;}
   char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FLOORWALL %s: %d wall(s) %s removed (partners can follow down)\n",m.c_str(),n,w.wall);log(line);}
+ std::string source=m;if(const auto at=m.rfind("_e");at!=std::string::npos&&at+2<m.size()&&m.find_first_not_of("0123456789",at+2)==std::string::npos)source=m.substr(0,at);
+ for(const auto& w:AppearWalls){if(source!=w.map)continue;int n=0;
+  for(auto e:skip_named(w.wall))if(!std::strcmp(classname(e),"func_wall_toggle")){entity_retire(e);++n;}
+  if(!n)continue;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] APPEARWALL %s: %d unseen wall(s) %s removed (a teammate is not held behind a monster's entrance)\n",m.c_str(),n,w.wall);log(line);}
 }
 // --- A pickup for each player (v0.8, Katz's item 1) ----------------------------------
 // Playtest 3000 (more.txt): "theres like 5 billion of everything everywhere". The v0.6.1
@@ -2965,4 +2979,5 @@ void lag_restore(){
  lagMoved.clear();
 }
 void lag_reset(){lagTracks.clear();lagMoved.clear();lagAttack.clear();lagLogged.clear();}
-void coop_map_changed(){lag_reset();followDone=0;bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void parity_map_changed();   // parity-runtime.hpp
+void coop_map_changed(){lag_reset();parity_map_changed();followDone=0;bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

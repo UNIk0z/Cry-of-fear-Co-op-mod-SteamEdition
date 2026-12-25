@@ -165,6 +165,19 @@ bool teammateLights=false;
 //    two stencil clears, two volumes and two driver queries per light. The second is skipped. Helps the phone, the
 //    Maglite, the Glock light and the teammates' beams too.
 std::vector<ClientPatch> light_cost_patches(){return {{0x10065571,{0xff,0x15},{0x8b,0x0d},false},{0x1005B44E,{0x74},{0xeb},false}};}
+// Katz 2026-12-25: a teammate's lantern was drawn as the phone and gave no light (story-runtime.hpp held_state, lantern_state).
+//  - 10065260 writes every player's body number, 1 with the F light on and 0 without (100652C2, 10065535), for every model
+//    drawn. That number is also what picks the lantern, flare or Maglite in the built weapon models, so they were always part 0,
+//    the phone. Only the lowest bit is written now, the one the game means (the police head with the lamp).
+//  - Renderfx 73 (1006026F, RendererFilterEntities), a light that no map and no game code uses: radius 100 and an overbright
+//    colour become the lantern's own 220 and 0.4 0.4 0.4 (view.cpp).
+std::vector<ClientPatch> lantern_patches(){
+ const std::vector<unsigned char> grey{0xcd,0xcc,0xcc,0x3e};
+ return {{0x100652C2,{0xc7,0x83,0x14,0x03,0x00,0x00,0x00,0x00,0x00,0x00},{0x83,0xa3,0x14,0x03,0x00,0x00,0xfe,0x0f,0x1f,0x00},false},
+  {0x10065535,{0xc7,0x83,0x14,0x03,0x00,0x00,0x01,0x00,0x00,0x00},{0x83,0x8b,0x14,0x03,0x00,0x00,0x01,0x0f,0x1f,0x00},false},
+  {0x100602AE,{0x00,0x00,0xc8,0x42},{0x00,0x00,0x5c,0x43},false},{0x100602B5,{0x00,0x00,0x7e,0x43},grey,false},
+  {0x100602BC,{0x00,0x00,0x72,0x43},grey,false},{0x100602C3,{0x00,0x00,0x40,0x43},grey,false}};
+}
 bool clientMenuTried=false;unsigned char* clientImage=nullptr;std::size_t clientImageSize=0;
 // on: the join box texts and picture; off: the game's own again. Each site must
 // hold one of the two values; anything else changes nothing.
@@ -537,7 +550,9 @@ bool model_box_command(Edict* e,const char* command){
  return true;
 }
 // "sc_report", stuffed by the server of the game this player is in: runs in this player's own game, whoever hosts.
+void speed_own();   // parity-runtime.hpp
 void __cdecl model_report_send(){
+ speed_own();
  const auto dir=game_dir_path();std::string model;if(!dir.empty()){std::ifstream f(dir/L"storycoop_model.txt",std::ios::binary);if(f)f>>model;}for(auto& c:model)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
  if(!model_name_ok(model))model="simon";
  // v0.9 (item 9): this game's own subtitle language goes with it (qol-runtime.hpp); older hosts read two words only.
@@ -593,6 +608,8 @@ void client_menu_patch(){
  std::string why;const int result=client_menu_apply(base,nt->OptionalHeader.SizeOfImage,reinterpret_cast<std::uint32_t>(base),why);
  if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();
   std::string light;teammateLights=patch_apply(teammate_light_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),light)!=0;
+  std::string lamp;lanternDrawn=patch_apply(lantern_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),lamp)!=0;
+  log(lanternDrawn?"[STORYCOOP_RC4] LIGHT teammates' lanterns drawn and lit\n":("[STORYCOOP_RC4] LIGHT teammates' lanterns not drawn: "+lamp+"\n").c_str());
   std::string cost;const int cheap=patch_apply(light_cost_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),cost);
   log(cheap?"[STORYCOOP_RC4] LIGHT flashlight extra work off (unused traces, doubled setup)\n":("[STORYCOOP_RC4] LIGHT flashlight extra work stays: "+cost+"\n").c_str());
   log(teammateLights?"[STORYCOOP_RC4] LIGHT teammates' flashlights drawn as beams\n":("[STORYCOOP_RC4] LIGHT teammates' flashlights stay plain: "+light+"\n").c_str());}

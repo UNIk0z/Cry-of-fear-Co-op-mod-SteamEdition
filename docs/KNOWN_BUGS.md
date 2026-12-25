@@ -2,6 +2,8 @@
 
 Canonical issue history: [BUG_TRACKER.md](BUG_TRACKER.md), newest section first.
 
+**v0.14.2 (2026-12-25, Claude), Katz: the park cabins on the way back for the first fuse shut after a save and load; unseen walls at monster entrances; host faster than the joiner; branch swings that miss; the lantern drawn as a phone without light; fixed in code by fixture only, not run in game:** see [V0142_RELEASE.md](V0142_RELEASE.md) and NEXT_SESSION.md.
+
 **v0.14.1 (2026-12-23, Claude), Katz: the tram's window on s4_buscity whole again on the way back for the second fuse; no fuses at the metro door in Chapter 5; the FPS drop with Flashlight on F; "server shutdown" with DownPour on; fixed in code by fixture only, not run in game:** see [V0141_RELEASE.md](V0141_RELEASE.md) and NEXT_SESSION.md.
 
 **v0.13.2 (2026-12-22, Claude), Katz: locked in the statue park (s4_park) on the way back for the fuses; fixed in code by fixture only, not run in game:** the gate was as on a first visit while its key belongs to Chapter 3. Key doors stay open once the map behind them was visited. See [V0132_RELEASE.md](V0132_RELEASE.md).

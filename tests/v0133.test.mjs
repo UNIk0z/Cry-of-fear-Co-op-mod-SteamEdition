@@ -42,6 +42,13 @@ test('the adapter, the packager and both installers name the same models and pos
  assert.ok(read('scripts/setup-coop.ps1').includes('$_.optional -and $_.build'));
 });
 
+test("a teammate's lantern: his own body number, the light around him, only for a game with both",()=>{
+ const story=read('native/rc4/story-runtime.hpp'),menu=read('native/rc4/client-menu.hpp'),adapter=read('native/rc4/adapter.cpp');
+ assert.ok(story.includes('(light==0||(has&LanternBit))')&&story.includes('(lights&&lanternDrawn?LanternBit:0)')&&menu.includes('lanternDrawn=patch_apply(lantern_patches(),'));
+ // A burning flare wins over the lantern's light; no story map uses the light code that carries it.
+ assert.ok(adapter.indexOf(')flare_state(state,e,host);')>0&&adapter.indexOf(')flare_state(state,e,host);')<adapter.indexOf(')lantern_state(state,e,host);')&&story.includes('LanternFx=73'));
+});
+
 test('the models from the game files are whole and in the order the engine needs',{skip:!haveGame&&'needs COF_GAME_DIRECTORY'},()=>{
  const from=p=>fs.readFileSync(path.join(game,p)),extras=dualExtras(from),sizes=[];
  assert.deepEqual(extras.map(x=>x.target),[...DUAL_WEAPONS.map(pairTarget),PHONE_TARGET]);
@@ -100,7 +107,7 @@ test('v0.13.3 package: v0.13.2 is the parent, its own README and start page',()=
  assert.ok(pack.includes("v0132=args[6]==='v0132'||v0133,")&&pack.includes("id:'v0.13.3',version:'v0.13.3',parentCatalog:V0132_PARENT"));
  assert.equal(pack.split('v0133?V0132_PARENT:v0132?V0131_PARENT:').length,3);
  assert.ok(read('docs/V0133_RELEASE.md').startsWith('# Cry of Fear co-op v0.13.3')&&read('docs/V0133_START.md').includes('"Cry of Fear Co-op v0.13.3.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.1 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.2 developed by'));
 });
 
 test('the gun beside the light: both repairs are called, and the client logs what it draws', () => {

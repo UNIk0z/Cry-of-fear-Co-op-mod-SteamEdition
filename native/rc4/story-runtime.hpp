@@ -49,7 +49,9 @@ bool dual_command(Edict* e,const char* command){
 
 // v0.5: the same call for a restored dual wield (the two weapons' inventory slots).
 int weapon_card_slot(void* p,const std::string& weapon);
+void dual_owner(Edict* e);   // parity-runtime.hpp: the shared record of the left weapon
 bool dual_rebuild(Edict* e,void* p,const std::string& a,const std::string& b){
+ dual_owner(e);
  const int sa=weapon_card_slot(p,a),sb=weapon_card_slot(p,b);const auto call=dual_target();auto v=vars(e);
  if(!sa||!sb||sa==sb||!call||!v||load<int>(v,0x174)!=0||load<float>(v,0x164)<=0)return false;
  int* weight=dual_weight();const int savedWeight=weight?*weight:0;if(weight)*weight=1000000;call(p,sa,sb);if(weight)*weight=savedWeight;return true;
@@ -239,7 +241,8 @@ constexpr HeldModel HeldModels[]={
  {21,"!models/storycoop/p_revolver_phone.mdl","police/models/weapons/revolver/p_revolver.mdl"},{19,"!models/storycoop/p_vp70_phone.mdl","police/models/weapons/vp70/p_vp70.mdl"},
  {6,"!models/storycoop/p_switchblade_phone.mdl","police/models/weapons/switchblade/p_switchblade.mdl"},{12,"!models/storycoop/p_nightstick_phone.mdl","police/models/weapons/nightstick/p_nightstick.mdl"},
  {16,"!models/storycoop/p_branch_phone.mdl","police/models/weapons/branch/p_branch.mdl"},{2,"!models/storycoop/p_phone.mdl",nullptr}};
-constexpr std::size_t HeldCount=sizeof(HeldModels)/sizeof(HeldModels[0]);constexpr int HeldPosesBit=1<<HeldCount,HeldAll=HeldPosesBit*2-1,ClimbBit=HeldAll+1,LightsBit=ClimbBit*2;   // ClimbBit: v0.13.4, climb_state below; LightsBit: every built model has all the lights
+constexpr std::size_t HeldCount=sizeof(HeldModels)/sizeof(HeldModels[0]);constexpr int HeldPosesBit=1<<HeldCount,HeldAll=HeldPosesBit*2-1,ClimbBit=HeldAll+1,LightsBit=ClimbBit*2,LanternBit=LightsBit*2;   // ClimbBit: v0.13.4, climb_state below; LightsBit: every built model has all the lights; LanternBit: and this game draws them (lantern_patches)
+bool lanternDrawn=false;   // client-menu.hpp lantern_patches are in place
 // The poses by number: Simon's model has the police model's 85 sequences and then these four.
 struct DualPose {int from;const char* name;int to;const char* dual;};
 constexpr DualPose DualPoses[]={{36,"pistol_idle",85,"dual_pistol_idle"},{37,"pistol_shoot",86,"dual_pistol_shoot"},{61,"vp70_idle",87,"dual_vp70_idle"},{62,"vp70_shoot",88,"dual_vp70_shoot"}};
@@ -277,7 +280,7 @@ int held_files(){
  int mask=0;for(std::size_t i=0;i<HeldCount;++i)if(held_file(HeldModels[i].withPhone+1))mask|=1<<i;
  bool posed=dual_poses_in("simon"),climbs=climb_poses_in("simon");for(const auto& o:ModelOutfits){posed=posed&&dual_poses_in(o.model);climbs=climbs&&climb_poses_in(o.model);}
  const bool lights=std::all_of(std::begin(HeldModels),std::end(HeldModels),[](const HeldModel& m){return lights_in(m.withPhone+1);});
- return mask|(posed?HeldPosesBit:0)|(climbs?ClimbBit:0)|(lights?LightsBit:0);
+ return mask|(posed?HeldPosesBit:0)|(climbs?ClimbBit:0)|(lights?LightsBit:0)|(lights&&lanternDrawn?LanternBit:0);
 }
 // World spawn, the precache window (adapter.cpp spawn).
 void held_world_spawned(){
@@ -301,7 +304,7 @@ bool held_state(void* state,Edict* e,Edict* host){
  else return false;
  const auto* entry=std::find_if(std::begin(HeldModels),std::end(HeldModels),[&](const HeldModel& m){return m.weapon==held;});if(entry==std::end(HeldModels))return false;
  const auto i=static_cast<std::size_t>(entry-HeldModels);const int viewer=eng<int(__cdecl*)(Edict*)>(71)(host),player=eng<int(__cdecl*)(Edict*)>(71)(e);if(viewer<1||viewer>32)return false;
- const int has=heldClients[static_cast<std::size_t>(viewer)];const bool both=light>=0&&heldIndex.withPhone[i]&&(has&(1<<i))&&(light==0||(has&LightsBit));
+ const int has=heldClients[static_cast<std::size_t>(viewer)];const bool both=light>=0&&heldIndex.withPhone[i]&&(has&(1<<i))&&(light==0||(has&LanternBit));   // v0.14.1 games set LightsBit but always draw part 0, the phone
  const int model=both?heldIndex.withPhone[i]:heldIndex.alone[i];if(!model)return false;
  store<int>(state,StateWeaponModel,model);if(both)store<int>(state,StateBody,(load<int>(state,StateBody)&1)|light*2);bool posed=false;
  if(both&&(has&HeldPosesBit)){const auto s=modelStates.find(player);const std::string shown=s==modelStates.end()?std::string{}:s->second.want;
@@ -309,6 +312,26 @@ bool held_state(void* state,Edict* e,Edict* host){
    if(known->second){posed=true;const int sequence=load<int>(state,StateSequence);for(const auto& d:DualPoses)if(sequence==d.from)store<int>(state,StateSequence,d.to);}}}
  if(heldLogged.size()<60&&heldLogged.insert({viewer,player,model,(posed?1:0)|(both?light*2:8)}).second){char line[240]{};
   std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HELD player=%d is seen by %d with %s%s%s%s\n",player,viewer,both?HeldModels[i].withPhone+1:HeldModels[i].alone,both?", ":"",both?HeldLightNames[light]:"",posed?" held out":"");log(line);}
+ return true;
+}
+
+// Katz 2026-12-25: "the light in the forest section when held shows the phone and doesnt show the surrounding light of the
+// other player". The phone is lantern_patches' first half (client-menu.hpp). The light: the holder's own client makes it from
+// his view model (decomp cl_dll/view.cpp 1178 and 1213, item 10 in either hand), and nothing makes it for a teammate. The client
+// has the same light for a lantern lying in the world (renderfx 245), but 245 also makes the model pulse red like an item to
+// pick up (gl_studiomodel.cpp 1239). Renderfx 73 is a plain light at the entity that no map and no game code uses:
+// lantern_patches give it the lantern's radius and colour, and a teammate who holds one is sent with it, only to a game that
+// reported the patches. A burning flare in the other hand wins (flare_state runs first).
+constexpr int LanternFx=73;bool in_scene(Edict* e);   // qol-runtime.hpp
+bool lantern_state(void* state,Edict* e,Edict* host){
+ if(!state||e==host||!scoped()||!live(e)||!live(host)||std::strcmp(classname(e),"player")||std::strcmp(classname(host),"player"))return false;
+ const int viewer=eng<int(__cdecl*)(Edict*)>(71)(host),player=eng<int(__cdecl*)(Edict*)>(71)(e);if(viewer<1||viewer>32||!(heldClients[static_cast<std::size_t>(viewer)]&LanternBit))return false;
+ void* p=nullptr;std::size_t n=0;Edict* item=nullptr;void* weapon=nullptr;if(!player_memory(e,p,n))return false;
+ const auto bits=load<std::uint32_t>(p,0x252c);if(!bits||!item_object(bits,item,weapon))return false;
+ const std::string cls=classname(item);if(cls!="weapon_lantern"&&!(cls=="weapon_dualweapon"&&(load<int>(p,0x1e70)==10||load<int>(p,0x1e74)==10)))return false;
+ const int fx=load<int>(state,0x54);if((fx!=0&&fx!=19)||!view_alive(e)||in_scene(e)||in_scene(host))return false;   // 19: the far outline, as for the flare
+ store<int>(state,0x54,LanternFx);
+ if(heldLogged.size()<60&&heldLogged.insert({viewer,player,-LanternFx,0}).second){char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LANTERN player=%d lights the place around him for %d\n",player,viewer);log(line);}
  return true;
 }
 
@@ -858,6 +881,7 @@ bool score_end(){
 // client is asked for 100 updates a second and a matching interpolation
 // window: 0.01 s for the host (local), 0.03 s for the partner (network).
 std::set<int> netTuned;
+constexpr const char* SpeedCvars[3]={"cl_forwardspeed","cl_backspeed","cl_sidespeed"};
 void net_tune(Edict* e){
  if(!campaign_map()||!live(e)||!engine[41]||std::strcmp(classname(e),"player"))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
  if(!netTuned.insert(index).second)return;const bool host=index==1&&engine[115]&&eng<int(__cdecl*)()>(115)()==0;
@@ -872,5 +896,9 @@ void net_tune(Edict* e){
  // cl_cmdrate 100 (capped by their frame rate: one packet per frame). The
  // host's own commands go over loopback every frame (CL_MAIN.C CL_SendCmd).
  eng<void(__cdecl*)(Edict*,const char*,...)>(41)(e,"%s",host?"cl_updaterate 100\nex_interp 0.01\nsc_report\n":"rate 100000\ncl_updaterate 100\ncl_cmdrate 100\nex_interp 0.06\nsc_report\n");
+ // The host's own walking speed counts for everyone (parity-runtime.hpp); an older game does not know the command.
+ float speed[3]{};bool known=!host&&engine[57];for(int i=0;known&&i<3;++i){speed[i]=eng<float(__cdecl*)(const char*)>(57)(SpeedCvars[i]);known=speed[i]>=50.f&&speed[i]<=1000.f;}
+ if(known){char text[80]{};std::snprintf(text,sizeof(text),"sc_speed %.0f %.0f %.0f\n",speed[0],speed[1],speed[2]);eng<void(__cdecl*)(Edict*,const char*,...)>(41)(e,"%s",text);
+  char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SPEED player=%d walks with the host's cl_forwardspeed %.0f, back %.0f, side %.0f\n",index,speed[0],speed[1],speed[2]);log(line);}
  char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] NET tuned player=%d cl_updaterate=100 ex_interp=%s\n",index,host?"0.01":"0.06 rate=100000 cl_cmdrate=100");log(line);
 }

@@ -244,3 +244,18 @@ v0.13.1 (2026-12-22):
 182. The phone with a pistol and the phone alone look as before (steps 145-148).
 183. The phone with each pistol, both players looking: say whose hands miss the pistol, your own or the other player's, and send the newest `rc4-*.log` of the PC that saw it. It has `SECONDWEAPON your hands: ...` for your own and `SECONDWEAPON player N is drawn with ...` for the other player; `SECONDWEAPON ... was off in your hands` means the repair turned it on again.
 184. DownPour on, stay alone with the light off until the figure appears (host log: `DOWNPOUR player N sees a teammate who is not there`): it is Simon or your teammate's outfit, not a police officer, and nobody is thrown out.
+185. v0.14.2, both players updated, s4_forest5 or another dark forest map: one holds only the lantern. The other sees a lantern, not a phone, and the ground and trees around him lit in the same grey light as around a player's own lantern. Host log: `LANTERN player=N lights the place around him for M`. Then swap: the host looks at the joiner.
+186. The lantern with the branch and with the Glock: the same. Switch to the phone: the phone is in the hand and the light around him goes out. The Maglite and the flare beside a weapon are a Maglite and a flare, also with the F flashlight on.
+187. The teammate with the lantern does not pulse red from near, the light goes with him while he walks, and it is gone when he puts the lantern away, dies or a scene starts. Say if the FPS drops when he takes it out.
+188. v0.14.2, two players, the slot that was stuck (or: changelevel s4_park3_e3 with a fuse in a bag): walk to the two cabins of the park, about
+    -21 -680 617 and -388 398 617. Both open. Host log: `CABIN s4_park3_e3: chdoor12 is open and stays open`, the same for chdoor22.
+189. The whole way: metro, bus map, the three giants, break one door's planks, park, s4_stad, take the fuse, back to the metro. Save and load once on each
+    map. The door you broke open stays open on both sides; the other one still has its planks. No `CABIN` line is needed for that.
+190. s4_subway2st3, the sledgehammer: one player takes it, the other waits outside at about -355 -1000 -580. The one outside can walk in at any time. When
+    either walks out past -355 -1103 the monster climbs in; if a player stands on its spot it comes once he steps away. Host log: `APPEARWALL s4_subway2st3_e2`.
+191. The same on the tram (s4_buscity), in s4_city, s4_hamn2, s4_park3, s4_start and s4_trainride2: the monsters still climb in, nobody runs into an unseen wall.
+192. Both updated, two players side by side: walk forward 10 seconds along a long street, then sprint, then sidestep and walk back. Nobody pulls ahead. Send the joiner's `rc4-*.log`: `SPEED the host's walking speed A/B/C counts in this game (this PC's own: D/E/F)` shows whether the two PCs had different speeds, and `SPEED ready: ... whole frame times` that the frame-rate part is on.
+193. Both sprint from a full bar until it is empty, then stand still until it is full. Both bars empty and fill at the same time, once on DownPour or Nightmare and once on another difficulty.
+194. The joiner leaves, then hosts or plays alone: his own walking speed is back.
+195. Branch alone, host and joiner in turn, against a monster that stands and one that walks at you: aim at the body, 10 swings each. Host log: `SWING player=N: monster_... D units away, hit` or `missed`. The same with the nightstick and the switchblade.
+196. Both hold a light and the branch (1+2) and swing at different monsters at the same time: each swing hits the monster of the player who made it. Host log: `SWING player=N (dual): ...` for both.

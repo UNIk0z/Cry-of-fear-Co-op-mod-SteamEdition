@@ -311,6 +311,41 @@ void passed_doors_frame(){
    store<int>(allocations.find(e)->second.memory,0x190,0);
    char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PASSEDDOOR %s: the door for %s is unlocked, the players have been behind it (%s)\n",d.map,d.key,d.beyond);log(line);}}
 }
+// v0.14.2 (Katz 2026-12-25: "for the 2 fuses, i still notice that the doors are locked ... when i saved and loaded, the door where we
+// came from to get the first fuse from the metro is closed where the giants are"). The way from the metro to the first fuse (s4_stad)
+// and back goes through the bus map with the three giants (s4_buscity2) and one of the two cabins of the park (s4_park3). On the
+// giants' side a cabin door is behind three planks; when the last one breaks, that door is unlocked and a story flag (statewood1/2)
+// is set, and in the park a one-shot trigger, shut until its flag is on, unlocks the door there. Both locks are switched by a TOGGLE.
+// So the way back hung on the flag and on both maps having kept their state: with either gone (a save from an older version, a map
+// that started again, a typed changelevel) the park's door said "Something is blocking the door" and nothing on that side opens it.
+// Now a cabin that has been opened stays open: its lock goes, with the planks and the switch that could lock it again, and its
+// flag is set. It has been opened when its flag is on, or when the players arrive through it (each door has its own file). When
+// neither park door is open, both are opened once the metro has been visited: from there on the park is only on the way back.
+// Without a record of the maps before (state lost), a fuse in a bag says the same. A first visit keeps everything as the game has it.
+struct Cabin {const char *flag,*parkDoor,*parkSwitch,*parkFrom,*busDoor,*busSwitch,*planks,*busFrom;};
+constexpr Cabin Cabins[]={{"statewood1","chdoor12","unlchch1","s4_park3_e0","chdoor1","unlch1","cunter1","s4_buscity2_e1"},{"statewood2","chdoor22","unlchch2","s4_park3_e1","chdoor2","unlch2","cunter2","s4_buscity2_e2"}};
+void cabin_doors_frame(){
+ if(!scoped()||!globals||!engine[64]||!engine[72])return;
+ const std::string here=state_source(map_name());const bool park=here=="s4_park3";if(!park&&here!="s4_buscity2")return;
+ static float next=0;const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+0.5f;
+ const auto door=[&](const Cabin& c)->Edict*{for(auto e:skip_named(park?c.parkDoor:c.busDoor))if(!state_doomed(e)&&door_locked(e)>=0)return e;return nullptr;};
+ const auto drop=[&](const Cabin& c){for(auto e:skip_named(park?c.parkSwitch:c.busSwitch))if(!std::strcmp(classname(e),"cof_interdooronoff")&&!state_doomed(e))entity_retire(e);};
+ bool open=false,shut=false;for(const auto& c:Cabins)if(Edict* d=door(c)){if(door_locked(d)==0){open=true;drop(c);}else shut=true;}
+ if(!shut)return;
+ bool back=park&&!open&&mapStates.count("s4_subway2st1");
+ if(park&&!open&&!back&&!mapStates.count("s4_college2"))for(auto e:connected_players())if(card_count(team_cards_of(e),FuseCard)>0)back=true;
+ GlobalSnapshot g;const bool known=global_capture(g);
+ for(const auto& c:Cabins){
+  Edict* d=door(c);if(!d||door_locked(d)!=1)continue;
+  const bool flag=known&&checkpoint_global(g,c.flag)==1,through=!std::strcmp(map_name(),park?c.parkFrom:c.busFrom);if(!flag&&!through&&!back)continue;
+  int planks=0;
+  if(!park){std::vector<Edict*> up;Edict* e=nullptr;
+   for(int n=0;n<1024;++n){e=find_next(e,"classname","func_breakable");if(!e)break;const char* to=live(e)&&!state_doomed(e)?string_at(load<int>(vars(e),0x1cc)):nullptr;if(to&&!std::strcmp(to,c.planks))up.push_back(e);}
+   for(auto x:up){entity_retire(x);++planks;}}
+  store<int>(allocations.find(d)->second.memory,0x190,0);drop(c);
+  if(known&&!flag)helper_use_pairs("env_global",{{"globalstate",c.flag},{"triggermode","1"}},eng<Edict*(__cdecl*)(int)>(72)(0));
+  char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CABIN %s: %s is open and stays open (%s, %d plank(s) gone)\n",map_name(),park?c.parkDoor:c.busDoor,flag?"its planks were broken before":through?"the players came through it":"the players come back from the metro",planks);log(line);}
+}
 // v0.14.1: PassedEvents (coop-runtime.hpp). Also in a save made while the way was shut. Nothing happens once the event has played
 // (its one-shot trigger is gone then), so a visit whose state was kept stays as it is.
 void passed_events_frame(){

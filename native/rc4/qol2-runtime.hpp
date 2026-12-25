@@ -708,6 +708,7 @@ bool qol2_client_command(Edict* e,const char* command){
  if(!std::strcmp(command,"sc_ping"))return ping_command(e);
  if(!std::strcmp(command,"sc_scare"))return true;   // v0.10.8: removed; a key the game still binds to it does nothing
  if(!std::strcmp(command,"sc_dropammo"))return drop_ammo_command(e);   // v0.10.4
+ if(!std::strcmp(command,"sc_speed"))return true;   // an older game sends the host's line back (parity-runtime.hpp)
  return false;
 }
 void qol2_after_command(Edict* e,const char* command){if(command&&!std::strcmp(command,"dodgetoggle"))dodge_noted(e);}

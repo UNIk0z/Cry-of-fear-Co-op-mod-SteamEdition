@@ -61,8 +61,9 @@ void key_(Edict* e,KeyValue* kv){
  if(!std::strcmp(kv->key,"angles")){float x=0,y=0,z=0;assert(std::sscanf(kv->value,"%f %f %f",&x,&y,&z)==3);store(ev(e),0x54,y);}
 }
 // Native cof_teleport: target origin + mins.z(-36) + 1, angles copied.
-int cameraToggles=0;std::vector<std::string> fired;
+int cameraToggles=0;std::vector<std::string> fired;void story_flags(std::initializer_list<const char*> on);
 void use_(Edict* h,Edict* actor){
+ if(!std::strcmp(classname(h),"env_global")){assert(helpers[h]["triggermode"]=="1");fired.push_back("flag "+helpers[h]["globalstate"]);const auto name=helpers[h]["globalstate"];story_flags({name.c_str()});return;}   // v0.14.1: the cabins
  if(!std::strcmp(classname(h),"trigger_camera")){store(ev(h),0x248,load<int>(ev(h),0x248)?0:1);++cameraToggles;return;}   // v0.4 skip: native toggle
  if(!std::strcmp(classname(h),"multi_manager")||!std::strcmp(classname(h),"monstermaker")){fired.push_back(std::string("use ")+targetname(h));return;}   // v0.5 prologue skip
  if(!std::strcmp(classname(h),"cof_teleport")&&std::strcmp(targetname(h),"")){fired.push_back(std::string("teleport ")+targetname(h));return;}   // v0.8: a map's own teleport
@@ -74,6 +75,8 @@ void use_(Edict* h,Edict* actor){
  store(ev(actor),8,load<float>(ev(marker),8));store(ev(actor),12,load<float>(ev(marker),12));store(ev(actor),16,load<float>(ev(marker),16)+37.f);store(ev(actor),0x54,load<float>(ev(marker),0x54));++teleports;
 }
 template<class T>void field(int token,T value){std::uint16_t n=sizeof(value),t=static_cast<std::uint16_t>(token);auto add=[](const void* p,std::size_t len){auto a=static_cast<const unsigned char*>(p);state.bytes.insert(state.bytes.end(),a,a+len);};add(&n,2);add(&t,2);add(&value,sizeof(value));}
+void story_flags(std::initializer_list<const char*> on){state={};state.tokens.resize(1024);int i=1;for(const char* n:{"GLOBAL","m_listCount","GENT","name","levelName","state"})state.tokens[i++]=n;
+ field(1,1);field(2,static_cast<int>(on.size()));for(const char* s:on){field(3,3);std::array<char,64> n{};std::strcpy(n.data(),s);field(4,n);std::array<char,32> m{};std::strcpy(m.data(),"s4_buscity2_e0");field(5,m);field(6,1);}}
 void minimal_globals(){state={};state.tokens.resize(1024);state.tokens[1]="GLOBAL";state.tokens[2]="m_listCount";field(1,1);field(2,0);}
 void save_(SaveData* d){std::memcpy(d->base,state.bytes.data(),state.bytes.size());d->size=static_cast<int>(state.bytes.size());d->current=d->base+d->size;for(std::size_t i=0;i<1024;++i)if(!state.tokens[i].empty())d->tokens[i]=state.tokens[i].data();}
 void restore_(SaveData* d){state.bytes.assign(reinterpret_cast<unsigned char*>(d->base),reinterpret_cast<unsigned char*>(d->base)+d->capacity);state.tokens.clear();for(int i=0;i<1024;++i)state.tokens.emplace_back(d->tokens[i]?d->tokens[i]:"");}
@@ -743,6 +746,41 @@ int main(int argc,char** argv){
   assert(gate("s4_city_e1","citysewerkey",false,"")==1&&gate("s4_city_e1","citysewerkey",true,"s4_avlopp")==0&&gate("s4_city_e2","citysewerkey",false,"")==0);
   assert(gate("s4_park3_e2","entrancekey",false,"")==1&&gate("s4_park3_e1","entrancekey",true,"s4_roofs")==0);  // Chapter 4 starts on e2
   assert(gate("s4_college1dark_e0","firekey",true,"s4_hamn3")==1);
+  // --- v0.14.2 (Katz 2026-12-25): the cabins between the park and the giants' map. Doors 5 and 6, their switches 7 and 8.
+  {const auto world=state;const std::string fuse="inventoryitems/fuse.txt";
+   const auto cabins=[&](const char* name,std::initializer_list<const char*> flags,std::initializer_list<const char*> visited){
+    const bool park=!std::strncmp(name,"s4_park3",8);city(name);mapStates.clear();for(const char* m:visited)mapStates[m].map=m;story_flags(flags);fired.clear();lines.clear();nextFree=20;
+    for(int k=0;k<2;++k){Edict* d=&entities[5+k];make(5+k,"inter_door",park?Cabins[k].parkDoor:Cabins[k].busDoor,900+k);allocate(d,0x1b0);store(pd(d),0x190,intern("blockadock"));
+     make(7+k,"cof_interdooronoff",park?Cabins[k].parkSwitch:Cabins[k].busSwitch,902+k);
+     if(!park)for(int n=0;n<3;++n){const int i=9+k*3+n;make(i,"func_breakable","",910+i);store(ev(&entities[i]),0x1cc,intern(Cabins[k].planks));}}
+    make(16,"func_breakable","",930);store(ev(&entities[16]),0x1cc,intern("other"));};
+   const auto step=[&]{t+=1.f;store(globals,0,t);cabin_doors_frame();};const auto lock=[&](int k){return door_locked(&entities[5+k]);};
+   // First visits: the planks and both locks stay, whether the players come from the park or from the metro.
+   for(const char* m:{"s4_park3_e2","s4_park3_e3"}){cabins(m,{},{"s4_college2","s4_roofs"});step();assert(lock(0)==1&&lock(1)==1&&!gone(7)&&!gone(8)&&lines.empty()&&fired.empty());}
+   cabins("s4_buscity2_e0",{},{"s4_subway2st1","s4_buscity"});step();assert(lock(0)==1&&lock(1)==1&&!gone(9)&&!gone(12)&&lines.empty());
+   // The planks of the second door broken, then the map started again (or was loaded without its state): only that way is open.
+   cabins("s4_buscity2_e0",{"statewood2"},{});step();assert(lock(0)==1&&lock(1)==0&&!gone(7)&&gone(8)&&!gone(9)&&gone(12)&&gone(13)&&gone(14)&&!gone(16)&&fired.empty()&&logged({"CABIN s4_buscity2_e0: chdoor2","3 plank(s)"}));
+   lines.clear();step();assert(lines.empty()&&lock(0)==1);                                                       // once
+   cabins("s4_park3_e3",{"statewood2"},{"s4_subway2st1"});step();assert(lock(1)==0&&gone(8)&&logged({"CABIN s4_park3_e3: chdoor22"}));
+   // Broken just now by the players: the map's own switch opened the door, and can not shut it again.
+   cabins("s4_buscity2_e0",{"statewood1"},{});store(pd(&entities[5]),0x190,0);step();assert(lock(0)==0&&gone(7)&&lock(1)==1&&!gone(8)&&fired.empty()&&lines.empty());
+   // They arrive through a door whose flag was lost: it is open behind them, and the flag is on for the other map.
+   cabins("s4_park3_e1",{},{});step();assert(lock(0)==1&&lock(1)==0&&(fired==std::vector<std::string>{"flag statewood2"}));
+   cabins("s4_buscity2_e1",{},{});step();assert(lock(0)==0&&lock(1)==1&&gone(9)&&gone(10)&&gone(11)&&!gone(12)&&(fired==std::vector<std::string>{"flag statewood1"}));
+   // Back from the first fuse with flag and state lost: the metro was visited, so both ways are open ...
+   cabins("s4_park3_e3",{},{"s4_college2","s4_subway2st1"});step();assert(lock(0)==0&&lock(1)==0&&logged({"come back from the metro"}));
+   // ... or, without a record of any map, the fuse in a bag says so. In Chapter 4's first half (the college's fuse) it does not.
+   cabins("s4_park3_e3",{},{});step();assert(lock(1)==1);store(pd(&entities[2]),0x2200,intern(fuse.c_str()));step();assert(lock(0)==0&&lock(1)==0);
+   cabins("s4_park3_e3",{},{"s4_college2"});store(pd(&entities[2]),0x2200,intern(fuse.c_str()));step();assert(lock(0)==1&&lock(1)==1);
+   // One cabin open already: the other keeps its planks, as in the game.
+   cabins("s4_park3_e3",{},{"s4_subway2st1"});store(pd(&entities[6]),0x190,0);step();assert(lock(0)==1&&lock(1)==0&&gone(8));
+   cabins("s4_park2_e1",{"statewood1"},{"s4_subway2st1"});step();assert(lock(0)==1);
+   state=world;fired.clear();}
+  // --- v0.14.2 (Katz 2026-12-25): the unseen wall behind the sledgehammer, and those like it, are gone from the start.
+  {city("s4_subway2st3_e2");make(5,"func_wall_toggle","slowerwall",940);make(6,"func_wall_toggle","trainblock",941);make(7,"monstermaker","slowerwall",942);
+   floorWallsDone=false;floor_walls_frame();assert(gone(5)&&!gone(6)&&!gone(7)&&logged({"APPEARWALL s4_subway2st3_e2: 1 unseen wall(s) slowerwall"}));
+   city("s4_start2");make(5,"func_wall_toggle","sc1wall",943);floorWallsDone=false;floor_walls_frame();assert(!gone(5)&&!logged({"APPEARWALL"}));                 // another map's name that begins the same
+   city("s4_start");make(5,"func_wall_toggle","sc1wall",944);floorWallsDone=false;floor_walls_frame();assert(gone(5));}
   mapStates=keep;lockRecords=keepLocks;store(globals,0x0c,map);}
  std::puts("PASS world/campaign checkpoint fixtures: saves at any RC2/RC4 recorder (BSP-indexed), per-player poses, removed pickups and key-unlocked doors restored after load with authored-target/hidden/story-toggled exclusions, safe TraceHull landings (occupied, wall, water), tape reminder set on restore, boat partner gathered at the dock only, stuck command and nightmare photo regroup. NOT Cry of Fear gameplay verification.");
 }

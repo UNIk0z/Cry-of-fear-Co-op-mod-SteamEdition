@@ -608,6 +608,56 @@ int main(int argc,char** argv_){
   lag_command(joiner,cmd.data());think(12.1f,2000.f,4,30.f);now(12.15f);fakePing=0;assert(!lag_rewind(joiner)&&x()==2000.f);
   original[24]=postBefore;engine[28]=originBefore;engine[139]=nullptr;store(m,0,1);lag_reset();cvars.erase("sv_unlag");cvars.erase("sv_maxunlag");clLc.clear();}
 
+ // --- The host and the joiner under the same rules (parity-runtime.hpp).
+ {void* originBefore=engine[28];void* postBefore=original[24];void* thinkBefore=original[2];engine[28]=reinterpret_cast<void*>(&origin_);engine[139]=reinterpret_cast<void*>(&stats_);
+  coop_map_changed();player(1,0,0);player(2,0,60);Edict* host=&entities[1];Edict* joiner=&entities[2];std::array<unsigned char,56> cmd{};store(cmd.data(),30,static_cast<std::uint16_t>(1));
+  // A dual wield swing stays with its player: the host's PostThink comes first and must not take the joiner's hit.
+  static std::array<unsigned char,DualRecordBytes> record{};record={};dualRecordTest=record.data();static Edict* hitBy=nullptr;static int steps=0;
+  struct Game{static void __cdecl post(Edict* e){   // WeaponThink: the hit of whoever comes first once it is due
+   if(load<int>(record.data(),DualThinkState)==10&&load<float>(record.data(),DualThinkState+4)<load<float>(globals,0)){hitBy=e;store(record.data(),DualThinkState,0);}
+   void* p=pd(e);if(load<float>(p,PlayerStaminaCycle)<load<float>(globals,0)){++steps;store(p,PlayerStaminaCycle,load<float>(globals,0)+0.05f);}}
+   static void __cdecl think(Edict*){drawnX=load<float>(ev(&entities[22]),8);store(ev(&entities[22]),0x164,load<float>(ev(&entities[22]),0x164)-10.f);}
+   };
+  original[24]=reinterpret_cast<void*>(&Game::post);
+  now(20.f);postthink(host);postthink(joiner);lines.clear();
+  store(record.data(),DualThinkState,10);store(record.data(),DualThinkState+4,20.34f);                             // the joiner swings
+  now(20.35f);postthink(host);assert(!hitBy&&load<int>(record.data(),DualThinkState)==0);                          // the host's record: no swing in it
+  postthink(joiner);assert(hitBy==joiner&&logged("SWING player=2 (dual): no monster within 160 units")&&!logged("SWING player=1"));
+  // Two swings at once: both count.
+  dual_owner(host);store(record.data(),DualThinkState,10);store(record.data(),DualThinkState+4,20.4f);dual_owner(joiner);store(record.data(),DualThinkState,10);store(record.data(),DualThinkState+4,20.41f);
+  now(20.5f);hitBy=nullptr;postthink(host);assert(hitBy==host);hitBy=nullptr;postthink(joiner);assert(hitBy==joiner);
+  // A player who leaves takes his swing along; the next one in the slot starts empty.
+  dual_owner(joiner);store(record.data(),DualThinkState,10);dual_left(joiner);assert(load<int>(record.data(),DualThinkState)==0&&!dualOwner&&!dualRecords.count(joiner));
+  dual_owner(host);store(record.data(),DualThinkState,10);coop_map_changed();assert(!dualOwner&&dualRecords.empty());record={};
+
+  // A one-handed swing hits in the player's Think: the monster stands where his game drew it, and goes back.
+  cvars["sv_unlag"]=1.f;cvars["sv_maxunlag"]=0.5f;clLc="1";auto m=monster(22,"monster_crawler",50.f);store(ev(m),0x10c,3);
+  auto step=[&](float t,float x){now(t);store(ev(m),8,x);store(ev(m),12,60.f);store(ev(m),16,36.f);store(ev(m),0x138,t);lag_record_frame();};
+  step(30.0f,40.f);step(30.1f,60.f);step(30.2f,80.f);now(30.25f);fakePing=100;original[2]=reinterpret_cast<void*>(&Game::think);lines.clear();
+  drawnX=-1;think(joiner);assert(drawnX==80.f&&!logged("SWING"));                                                  // no attack: the game's own Think, nothing moved
+  lag_command(joiner,cmd.data());drawnX=-1;think(joiner);
+  assert(std::fabs(drawnX-50.f)<0.01f&&load<float>(ev(m),8)==80.f&&logged("SWING player=2: monster_crawler 50 units away, hit"));
+  store(ev(joiner),0x174,1);drawnX=-1;think(joiner);assert(drawnX==80.f);store(ev(joiner),0x174,0);               // dead: never
+  assert(!player_think(m));                                                                                        // anything but a player: the usual way
+  store(m,0,1);
+
+  // Stamina: 2 s of running on Nightmare are the same 41 steps (0.05 s each, both ends counted) at 60, 72 and 100 frames a second.
+  for(const float fps:{60.f,72.f,100.f}){store(pd(joiner),PlayerStaminaCycle,40.f);steps=0;for(int f=1;f<=static_cast<int>(fps*2.f);++f){now(40.f+f/fps);postthink(joiner);}assert(steps==41);}
+  store(pd(joiner),PlayerStaminaCycle,40.f);now(41.f);postthink(joiner);assert(load<float>(pd(joiner),PlayerStaminaCycle)==41.05f);   // after a break nothing is made up for
+  store(pd(joiner),PlayerStaminaCycle,42.f);now(41.5f);postthink(joiner);assert(load<float>(pd(joiner),PlayerStaminaCycle)==42.f);    // not due: untouched
+  dualRecordTest=nullptr;original[2]=thinkBefore;original[24]=postBefore;engine[28]=originBefore;engine[139]=nullptr;coop_map_changed();cvars.erase("sv_unlag");cvars.erase("sv_maxunlag");clLc.clear();}
+ // Walking speed, in the player's own game: whole frame times, and the host's speed only while the command is built.
+ {for(const double fps:{60.0,72.0,87.0,100.0,144.0}){double carry=0,sum=0;for(int f=0;f<static_cast<int>(fps)*10;++f)sum+=std::floor(move_whole(1.0/fps,carry)*1000.0);assert(std::fabs(sum-10000.0)<=1.01);}
+  static cvar_t own[3]={{const_cast<char*>("cl_forwardspeed"),nullptr,0,230.f,nullptr},{const_cast<char*>("cl_backspeed"),nullptr,0,200.f,nullptr},{const_cast<char*>("cl_sidespeed"),nullptr,0,210.f,nullptr}};static float seen=0;
+  cvar_t* (*pointer)(const char*)=[](const char* n)->cvar_t*{for(auto& c:own)if(!std::strcmp(c.name,n))return &c;return nullptr;};engine[116]=reinterpret_cast<void*>(pointer);
+  moveOriginal=[](float,void*,int){seen=own[0].value;};
+  move_create(0.01f,nullptr,1);assert(seen==230.f);
+  argv={"sc_speed","300","200","200"};lines.clear();speed_command();assert(logged("SPEED the host's walking speed 300/200/200"));
+  move_create(0.01f,nullptr,1);assert(seen==300.f&&own[0].value==230.f&&own[2].value==210.f);
+  argv={"sc_speed","9999","200","200"};speed_own();speed_command();move_create(0.01f,nullptr,1);assert(seen==230.f);     // nonsense is refused, and sc_report gives the own speed back
+  assert(qol2_client_command(p2,"sc_speed"));moveOriginal=nullptr;engine[116]=nullptr;argv.clear();}
+ std::puts("PASS same rules for host and joiner: a dual wield swing stays with its player, one-handed swings see the monsters where his game drew them, stamina by the clock, the host's walking speed and whole frame times");
+
  // --- v0.11.2 (Katz): a boss fights one player at a time. The game's AI takes the nearest player it sees and starts over
  //     each time that changes; the Doctor and the Carcass took "the player" (the host). During a boss's own think the
  //     other players are out of its sight (FL_NOTARGET, which Look skips) and "the player" is its target; the Doctor's
