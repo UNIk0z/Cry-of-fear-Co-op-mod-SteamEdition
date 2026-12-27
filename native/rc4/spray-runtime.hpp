@@ -55,7 +55,7 @@ struct SprayGL {
  void(APIENTRY*blend)(unsigned,unsigned)=nullptr;void(APIENTRY*depthMask)(unsigned char)=nullptr;void(APIENTRY*depthFunc)(unsigned)=nullptr;
  void(APIENTRY*alpha)(unsigned,float)=nullptr;void(APIENTRY*offset)(float,float)=nullptr;void(APIENTRY*color)(float,float,float,float)=nullptr;
  void(APIENTRY*bind)(unsigned,unsigned)=nullptr;void(APIENTRY*begin)(unsigned)=nullptr;void(APIENTRY*end)()=nullptr;
- void(APIENTRY*uv)(float,float)=nullptr;void(APIENTRY*vertex)(float,float,float)=nullptr;void(APIENTRY*active)(unsigned)=nullptr;
+ void(APIENTRY*uv)(float,float)=nullptr;void(APIENTRY*vertex)(float,float,float)=nullptr;void(APIENTRY*active)(unsigned)=nullptr;void(APIENTRY*environment)(unsigned,unsigned,int)=nullptr;
  void(APIENTRY*matrixMode)(unsigned)=nullptr;void(APIENTRY*pushMatrix)()=nullptr;void(APIENTRY*popMatrix)()=nullptr;void(APIENTRY*translate)(float,float,float)=nullptr;void(APIENTRY*rotate)(float,float,float,float)=nullptr;
  bool ready=false;
 } sprayGL;
@@ -65,7 +65,7 @@ bool spray_gl_init(){
  SPRAY_GL(push,"glPushAttrib");SPRAY_GL(pop,"glPopAttrib");SPRAY_GL(enable,"glEnable");SPRAY_GL(disable,"glDisable");SPRAY_GL(blend,"glBlendFunc");
  SPRAY_GL(depthMask,"glDepthMask");SPRAY_GL(depthFunc,"glDepthFunc");SPRAY_GL(alpha,"glAlphaFunc");SPRAY_GL(offset,"glPolygonOffset");SPRAY_GL(color,"glColor4f");
  SPRAY_GL(bind,"glBindTexture");SPRAY_GL(begin,"glBegin");SPRAY_GL(end,"glEnd");SPRAY_GL(uv,"glTexCoord2f");SPRAY_GL(vertex,"glVertex3f");
- SPRAY_GL(matrixMode,"glMatrixMode");SPRAY_GL(pushMatrix,"glPushMatrix");SPRAY_GL(popMatrix,"glPopMatrix");SPRAY_GL(translate,"glTranslatef");SPRAY_GL(rotate,"glRotatef");
+ SPRAY_GL(matrixMode,"glMatrixMode");SPRAY_GL(pushMatrix,"glPushMatrix");SPRAY_GL(popMatrix,"glPopMatrix");SPRAY_GL(translate,"glTranslatef");SPRAY_GL(rotate,"glRotatef");SPRAY_GL(environment,"glTexEnvi");
  const auto extension=reinterpret_cast<PROC(WINAPI*)(LPCSTR)>(GetProcAddress(gl,"wglGetProcAddress"));if(!extension)return false;
  sprayGL.active=reinterpret_cast<decltype(sprayGL.active)>(extension("glActiveTextureARB"));if(reinterpret_cast<std::uintptr_t>(sprayGL.active)<=3||reinterpret_cast<std::uintptr_t>(sprayGL.active)==~std::uintptr_t(0))return false;
  #undef SPRAY_GL
@@ -111,7 +111,12 @@ void spray_render(){
  bool begun=false;
  for(const auto& player:sprayLatest)for(const auto& p:player){
   const auto entity=p.entity?byIndex(p.entity):nullptr;if(p.entity&&!spray_readable(entity,0xb60))continue;
-  if(!begun){begun=true;sprayGL.push(0x000fffff);for(unsigned unit=1;unit<4;++unit){sprayGL.active(0x84c0+unit);sprayGL.disable(0x0de1);}sprayGL.active(0x84c0);
+  if(!begun){begun=true;sprayGL.push(0x000fffff);
+   // 2026-12-27 (AMD review): the game leaves by other paths without NVIDIA's combiners. Nothing it may have left on can reach
+   // the spray: shader programs, the other texture kinds (they win over 2D), generated coordinates, the texture's mix.
+   sprayGL.disable(0x8620);sprayGL.disable(0x8804);
+   for(unsigned unit=4;unit-->0;){sprayGL.active(0x84c0+unit);for(const unsigned kind:{0x0de0u,0x0de1u,0x806fu,0x8513u,0x84f5u})sprayGL.disable(kind);}
+   for(const unsigned axis:{0x0c60u,0x0c61u,0x0c62u,0x0c63u})sprayGL.disable(axis);sprayGL.environment(0x2300,0x2200,0x2100);
    sprayGL.enable(0x0de1);sprayGL.disable(0x0b50);sprayGL.disable(0x0b44);sprayGL.enable(0x0be2);sprayGL.blend(0x0302,0x0303);sprayGL.enable(0x0bc0);sprayGL.alpha(0x0204,0.f);
    sprayGL.enable(0x0b71);sprayGL.depthFunc(0x0203);sprayGL.depthMask(0);sprayGL.enable(0x8037);sprayGL.offset(-1.f,-1.f);sprayGL.color(1,1,1,1);sprayGL.matrixMode(0x1700);}
   sprayGL.pushMatrix();if(entity){sprayGL.translate(load<float>(entity,0xb48),load<float>(entity,0xb4c),load<float>(entity,0xb50));sprayGL.rotate(load<float>(entity,0xb58),0,0,1);sprayGL.rotate(-load<float>(entity,0xb54),0,1,0);sprayGL.rotate(load<float>(entity,0xb5c),1,0,0);}

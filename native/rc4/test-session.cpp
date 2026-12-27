@@ -204,7 +204,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.3 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.4 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.
@@ -443,6 +443,16 @@ int main(int argc,char** argv_){
    const auto was=address_space();void* block=VirtualAlloc(nullptr,64u<<20,MEM_RESERVE,PAGE_NOACCESS);assert(block);const auto now=address_space();
    assert(was.free-now.free>=(64ull<<20)&&was.free-now.free<(66ull<<20)&&now.largest<=was.largest&&was.largest<=was.free&&was.free<was.total);VirtualFree(block,0,MEM_RELEASE);
    memory_line("at the map's start");assert(times("MEMORY at the map's start: ")==1&&times("largest free block")==1&&times("screen not known yet")==1);
+   memory_use_line();assert(times("MEMORY used: ")==1&&times("; largest: ")==1);
+   {void* piece=VirtualAlloc(nullptr,900u<<20,MEM_RESERVE,PAGE_NOACCESS);assert(piece);const auto u=memory_use();assert(u.top[0].at==reinterpret_cast<std::uintptr_t>(piece)&&u.top[0].size==(900ull<<20)&&u.kept>=(900ull<<20)&&u.images>0&&u.own>0);
+    for(std::size_t i=1;i<u.top.size();++i)assert(u.top[i].size<=u.top[i-1].size);VirtualFree(piece,0,MEM_RELEASE);}
+   SetEnvironmentVariableA("STORYCOOP_4GB",nullptr);address_mode_line();SetEnvironmentVariableA("STORYCOOP_4GB","on: cof_coop.exe");address_mode_line();assert(times("GB (started through Steam or without the co-op launcher)")==1&&times("GB (on: cof_coop.exe)")==1);SetEnvironmentVariableA("STORYCOOP_4GB",nullptr);
+   graphics_line();assert(!graphicsKnown&&!times("GRAPHICS "));   // no drawing context here
+   // The engine's fatal error box: one block of lines, and the game's own function still gets the text each time.
+   {static int told=0;const auto was33=original[33];original[33]=reinterpret_cast<void*>(static_cast<void(__cdecl*)(const char*)>([](const char* t){assert(!std::strcmp(t,"COM_LoadFile: not enough space for models/a.mdl"));++told;}));
+    sys_error_hook("COM_LoadFile: not enough space for models/a.mdl");sys_error_hook("COM_LoadFile: not enough space for models/a.mdl");
+    assert(told==2&&times("FATAL the game stops with this message: COM_LoadFile: not enough space for models/a.mdl (map ")==1&&times("MEMORY at the fatal error: ")==1&&times("MEMORY used: ")==2);original[33]=was33;
+    std::array<void*,50> t{};const auto keep=original;wrap(t);assert(t[33]==reinterpret_cast<void*>(&sys_error_hook));original=keep;}
    crash_install();crashWritten=false;const auto big=[]{try{volatile std::size_t n=0x7f000000u;auto p=::operator new(n);::operator delete(p);assert(!"2 GB in one piece");}catch(const std::bad_alloc&){}};
    for(int i=0;i<3;++i)big();assert(times("FAULT memory code=E06D7363 .?AVbad_alloc@std@@, step=-, ")==1&&!crashWritten);
    const auto other=[]{try{throw std::runtime_error("x");}catch(const std::exception&){}};

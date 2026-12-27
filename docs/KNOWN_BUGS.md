@@ -2,6 +2,8 @@
 
 Canonical issue history: [BUG_TRACKER.md](BUG_TRACKER.md), newest section first.
 
+**v0.14.4 (2026-12-28, Claude), Katz: "COM_LoadFile: not enough space for models/weapons/mobile/v_mobile.mdl" on an AMD player's PC; fixed in code by fixture only, not run in game:** the game loaded every model file whole at each map start; it no longer does, and the co-op launcher starts a copy of cof.exe that may use 4 GB. Why that PC ran out of memory is not explained. See [AMD_REVIEW.md](AMD_REVIEW.md) and [V0144_RELEASE.md](V0144_RELEASE.md).
+
 **v0.14.3 (2026-12-27, Claude), Katz: when someone alt-tabs the others are stuck; fixed in code by fixture only, not run in game:** a menu left open by a player who alt-tabbed, dropped or was loading kept the server paused. Every player needs the new build. The host's crash after it is not explained. See the top of NEXT_SESSION.md, point 7.
 
 **v0.14.3 (2026-12-27, Claude), Katz: four players freeze and crash after the Chapter 0 train scene; the freeze is fixed in code by fixture only, not run in game:** the exit waited for every player but only two were moved to it. The crash itself is not explained: no log of that game. See the top of NEXT_SESSION.md and [PARTY_AUDIT.md](PARTY_AUDIT.md).

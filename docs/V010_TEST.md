@@ -271,3 +271,10 @@ v0.14.3 (2026-12-27), alt-tab: EVERY player needs the build:
 202. A level change while one alt-tabs during the loading, and another opens his menu on the new map: "Waiting for players" keeps counting, the map starts, nobody stays black.
 203. During a skippable scene one player is alt-tabbed: the votes of the others are enough.
 204. The host whose game stopped on 2026-12-27: host Chapter 1 with 4 players, then with 2. If it stops again, wait 70 seconds before closing it and send the newest rc4-*.log: it must have a `FRAME`, `STALL` or `FAULT` line. In the second v0.14.3 build the last `HUDINIT` line names the step, and `MEMORY` says how much was free.
+
+AMD and memory (2026-12-27, branch claude/amd-memory, version not chosen), EVERY player needs the build:
+205. Install: the last lines say `4 GB mode: ready (cof_coop.exe, ...)`. Run Co-op Mod: the Task Manager shows cof_coop.exe. The newest rc4-*.log has `MEMORY the game may use 4 GB (on: cof_coop.exe)` and `GRAPHICS` with your card. Windows may ask about the firewall once when hosting: allow it.
+206. Solo, Chapter 1: play through at least five level changes, watch the water, sprays, phone, flashlight and grey scenes. Anything that looks or sounds different from before: say where. Send the log: `MEMORY at the map's start` should not fall steadily.
+207. The AMD player from the error box: host the same map as then. If a box comes again, send the log: it must have a `FATAL` line.
+208. The host whose game stops at the first picture: once with this build, and send the log either way.
+209. Uninstall: cof_coop.exe is gone, cof.exe is still there and the normal game starts from Steam.

@@ -98,7 +98,7 @@ if ($ContinueSlot) { $launchArguments+=@('+sc_checkpoint_prepare',[string]$Conti
 $launchArguments+=@('+map',$launchMap)
 }
 if ($ShowCommand) { Write-Output ('"'+$SteamExe+'" '+($launchArguments -join ' ')); return }
-if (Get-Process -Name 'cof','cryoffear' -ErrorAction SilentlyContinue) { throw 'Close Cry of Fear normally before launching this Steam session.' }
+if (Get-Process -Name 'cof','cof_coop','cryoffear' -ErrorAction SilentlyContinue) { throw 'Close Cry of Fear normally before launching this Steam session.' }
 # v0.3: Steam running as administrator ignores a launch request from a normal window.
 if ($MenuOnly -and (Get-Command Test-SteamElevated -ErrorAction SilentlyContinue) -and (Test-SteamElevated) -and -not (Test-CofAdmin)) { Invoke-CofElevated $PSCommandPath @('-MenuOnly') 'Steam is running as administrator, so the game must be started as administrator too (or restart Steam normally).' }
 # v0.10.7: the co-op maps without the adapter is an antivirus that removed it (find-cof.ps1 Assert-CofAdapter).

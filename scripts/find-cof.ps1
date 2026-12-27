@@ -133,13 +133,78 @@ function Invoke-CofElevated([string]$Script,[string[]]$Arguments,[string]$Why) {
 # writes steam_appid.txt (223710) in the game root and starts
 # "cof.exe -game cryoffear <arguments>" there. With Steam running, do exactly
 # that; otherwise (or without cof.exe) fall back to Steam -applaunch.
+# 2026-12-27 (AMD player: "COM_LoadFile: not enough space for models/weapons/mobile/v_mobile.mdl"): cof.exe is a
+# 32-bit program that may use 2 GB of addresses, and the game, the graphics driver and the maps fill them. One bit in
+# the file's header (large address aware, 0x20 at 0x106) gives it 4 GB on 64-bit Windows. Install makes cof_coop.exe
+# beside cof.exe from the player's own file, only from the version named here, and the co-op launcher starts that one.
+# cof.exe itself is never changed, and playing without the launcher uses it as before. When the copy cannot be used,
+# cof.exe starts as always. STORYCOOP_4GB tells the adapter which it was; it writes that to the log.
+$CofCopyName='cof_coop.exe'
+$CofExeSha='d8d5006ecc06f2b4523512f324aa662dc078cb2765f492a8823563ac84282aea'
+$CofCopySha='dd2109408f1d2809d8acc6ba2a5bfde82dfa3ae5815c6a50724e35fb07b5f128'
+# The names a running game can have (setup, host, join; launcher\CoopLauncher.cs IsGameRunning has the same list).
+$CofProcessNames=@('cof','cof_coop','cryoffear','hl')
+# A cof.exe that already has the bit (the developers' own crash patch replaces cof.exe) needs no copy.
+function Test-CofLargeAddress([byte[]]$Bytes) {
+    if ($Bytes.Length -lt 0x40) { return $false }
+    $pe=[BitConverter]::ToInt32($Bytes,0x3c); if ($pe -lt 0 -or $pe+24 -gt $Bytes.Length -or [BitConverter]::ToUInt32($Bytes,$pe) -ne 0x4550) { return $false }
+    return ([BitConverter]::ToUInt16($Bytes,$pe+22) -band 0x20) -ne 0
+}
+# Which file to start: {exe; on; why}. Reads only, never throws.
+function Get-CofExe([string]$GameDirectory) {
+    $root=Split-Path ([IO.Path]::GetFullPath($GameDirectory)) -Parent
+    $own=Join-Path $root 'cof.exe'; $copy=Join-Path $root $CofCopyName
+    try {
+        if (-not [IO.File]::Exists($own)) { return @{exe=$own;on=$false;why='cof.exe is missing'} }
+        if (Test-CofLargeAddress ([IO.File]::ReadAllBytes($own))) { return @{exe=$own;on=$true;why='cof.exe has it already'} }
+        if (-not [IO.File]::Exists($copy)) { return @{exe=$own;on=$false;why='cof_coop.exe is missing (not installed, or removed by an antivirus)'} }
+        if ((Get-CofSha $own) -cne $CofExeSha) { return @{exe=$own;on=$false;why='this cof.exe is another version'} }
+        if ((Get-CofSha $copy) -cne $CofCopySha) { return @{exe=$own;on=$false;why='cof_coop.exe is damaged or not ours'} }
+        return @{exe=$copy;on=$true;why='cof_coop.exe'}
+    } catch { return @{exe=$own;on=$false;why='cof_coop.exe or cof.exe could not be read (blocked by an antivirus?)'} }
+}
+# Install: makes the copy when it can and says so. The mod works without it, so nothing here stops the installation.
+function Install-CofCopy([string]$GameDirectory) {
+    $root=Split-Path ([IO.Path]::GetFullPath($GameDirectory)) -Parent
+    $own=Join-Path $root 'cof.exe'; $copy=Join-Path $root $CofCopyName
+    try {
+        if (-not [IO.File]::Exists($own)) { return '4 GB mode: not available (cof.exe is missing).' }
+        $bytes=[IO.File]::ReadAllBytes($own)
+        if (Test-CofLargeAddress $bytes) { return '4 GB mode: your cof.exe has it already.' }
+        if ((Get-CofSha $own) -cne $CofExeSha) { return '4 GB mode: not available (this cof.exe is another version). The co-op game starts as before.' }
+        if ([IO.File]::Exists($copy)) {
+            if ((Get-CofSha $copy) -ceq $CofCopySha) { return '4 GB mode: ready (cof_coop.exe).' }
+            return '4 GB mode: not available (a different cof_coop.exe is in the game folder; it was left alone).'
+        }
+        $pe=[BitConverter]::ToInt32($bytes,0x3c); $bytes[$pe+22]=$bytes[$pe+22] -bor 0x20
+        [IO.File]::WriteAllBytes($copy,$bytes)
+        if ((Get-CofSha $copy) -cne $CofCopySha) { [IO.File]::Delete($copy); return '4 GB mode: not available (the copy did not come out right). The co-op game starts as before.' }
+        return '4 GB mode: ready (cof_coop.exe, made from your own cof.exe; cof.exe is not changed).'
+    } catch { return ('4 GB mode: not available ('+$_.Exception.Message+'). The co-op game starts as before.') }
+}
+# Uninstall: only a file that is exactly our copy goes.
+function Remove-CofCopy([string]$GameDirectory) {
+    $copy=Join-Path (Split-Path ([IO.Path]::GetFullPath($GameDirectory)) -Parent) $CofCopyName
+    try {
+        if (-not [IO.File]::Exists($copy)) { return $null }
+        if ((Get-CofSha $copy) -cne $CofCopySha) { return 'Left in place (not from this project, or changed since): cof_coop.exe' }
+        [IO.File]::Delete($copy); return 'Removed cof_coop.exe (the co-op copy of cof.exe; cof.exe itself was never changed).'
+    } catch { return ('cof_coop.exe could not be removed: '+$_.Exception.Message) }
+}
 function Start-CofGame([string]$GameDirectory,[string[]]$Arguments) {
     $root=Split-Path ([IO.Path]::GetFullPath($GameDirectory)) -Parent
     $exe=Join-Path $root 'cof.exe'
     if ([IO.File]::Exists($exe) -and (Get-Process -Name 'steam' -ErrorAction SilentlyContinue)) {
         $appId=Join-Path $root 'steam_appid.txt'
         if (-not [IO.File]::Exists($appId)) { [IO.File]::WriteAllText($appId,'223710') }
-        Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList (@('-game','cryoffear')+$Arguments)
+        $start=Get-CofExe $GameDirectory; $env:STORYCOOP_4GB=$(if ($start.on) { 'on: ' } else { 'off: ' })+$start.why
+        try { Start-Process -FilePath $start.exe -WorkingDirectory $root -ArgumentList (@('-game','cryoffear')+$Arguments) -ErrorAction Stop }
+        catch {
+            # An antivirus or a Windows policy refused the copy: the game's own file, as before.
+            if ($start.exe -eq $exe) { throw }
+            $env:STORYCOOP_4GB='off: Windows or an antivirus did not start cof_coop.exe'
+            Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList (@('-game','cryoffear')+$Arguments)
+        }
         return 'direct'
     }
     $steam=Find-SteamExe; if (-not $steam) { throw 'Steam was not found.' }

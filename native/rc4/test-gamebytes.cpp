@@ -67,8 +67,11 @@ float __cdecl hud_cvar(const char* n){return std::strcmp(n,"cg_water")?0.f:stati
 void __cdecl hud_print(const char* s,...){hud_note("print %s",s);}
 void __fastcall hud_was_textures(void* self,void*){hud_note("textures %p",self);store(self,4,2000);}
 void __fastcall hud_was_shadow(void* self,void*){hud_note("shadow %p",self);}
-void __fastcall hud_was_stop(void* self,void*){hud_note("cg stop %p",self);}
-bool __fastcall hud_was_start(void* self,void*){hud_note("cg start %p",self);return true;}
+int hudContext=0;std::vector<void*> hudDestroyed;bool hudOurs=false;const char* hudMissing="";std::vector<std::string> hudCvarsSet;
+void __cdecl hud_destroy(void* context){hudDestroyed.push_back(context);}
+void __cdecl hud_cvar_set(const char* n,float v){hudCvarsSet.push_back(std::string(n)+" "+std::to_string(static_cast<int>(v)));hudCvarWater=static_cast<int>(v);}
+void __fastcall hud_was_stop(void* self,void*){hud_note("cg stop %p",self);store<void*>(self,0,&hudContext);}   // the game keeps the old context here
+bool __fastcall hud_was_start(void* self,void*){hud_note("cg start %p",self);assert(load<void*>(self,0)==(hudOurs?nullptr:&hudContext));return true;}
 void* __cdecl hud_new(std::size_t n){hudBuffers.push_back(n);return std::malloc(n?n:1);}
 void __cdecl hud_delete(void* p){hud_note("free");std::free(p);}
 void WINAPI hud_bind(unsigned t,unsigned n){hud_note("bind %x %u",t,n);}
@@ -81,12 +84,13 @@ void* WINAPI hud_address(const char* n){hud_note("address %s",n);return reinterp
 char* __cdecl hud_copy_text(const char* s){static char b[80];strcpy_s(b,s);return b;}
 void __fastcall hud_push(void*,void*,const void* t){hud_note("listed %x",load<int>(t,0x34));}
 int __cdecl hud_noise(const char* f,int m,int t){hud_note("noise %s %d %d",f,m,t);return 1;}
-void* __fastcall hud_program(void* self,void*,const char* f,int k){static std::array<unsigned char,64> p[4];static int n=0;hud_note("program %p %s %d",self,f,k);auto& b=p[n++&3];store(b.data(),0x24,77);return b.data();}
+void* __fastcall hud_program(void* self,void*,const char* f,int k){static std::array<unsigned char,64> p[4];static int n=0;hud_note("program %p %s %d",self,f,k);if(!std::strcmp(f,hudMissing))return nullptr;auto& b=p[n++&3];store(b.data(),0x24,77);return b.data();}
 void* __cdecl hud_named(int p,const char* n){hud_note("named %d %s",p,n);return &hudParameters[0];}
 void hud_run(const std::vector<unsigned char>& image,bool ours,int width,int height,int water){
  auto at=reinterpret_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(ClientPreferredBase),image.size(),MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE));
  if(at!=reinterpret_cast<unsigned char*>(ClientPreferredBase)){std::puts("FAIL no room for client.dll at its base");std::exit(1);}
- std::memcpy(at,image.data(),image.size());hudCalls.clear();hudBuffers.clear();hudCvarWater=water;
+ std::memcpy(at,image.data(),image.size());hudCalls.clear();hudBuffers.clear();hudCvarWater=water;hudOurs=ours;hudDestroyed.clear();hudCvarsSet.clear();
+ cgDestroy=[]()->void(__cdecl*)(void*){return &hud_destroy;};engine[59]=reinterpret_cast<void*>(&hud_cvar_set);
  const auto put=[](std::uint32_t va,auto v){std::memcpy(reinterpret_cast<void*>(va),&v,sizeof(v));};
  const auto hook=[&](std::uint32_t va,auto f){put(va,static_cast<unsigned char>(0xe9));put(va+1,static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(reinterpret_cast<const void*>(f))-(va+5)));};
  static std::vector<unsigned char> hud,port;hud.assign(0x4000,0);port.assign(0x4000,0);
@@ -97,6 +101,7 @@ void hud_run(const std::vector<unsigned char>& image,bool ours,int width,int hei
  hook(0x100B42B2,&hud_new);hook(0x100B42BB,&hud_delete);hook(0x1010D34B,&hud_copy_text);hook(0x1008A330,&hud_push);hook(0x10069630,&hud_noise);hook(0x100863F0,&hud_program);hook(0x100D2751,&hud_named);
  if(ours){clientImage=at;clientImageSize=image.size();hud_steps_patch();assert(hudStepsOn&&at[0x88184]==0x33);}
  int mark=0x5a5a;reinterpret_cast<void(__cdecl*)(void*,const char*,int,void*)>(0x1006FE00)(hud.data(),"InitHUD",0,nullptr);assert(mark==0x5a5a);
+ assert(ours?hudDestroyed==std::vector<void*>{&hudContext}:hudDestroyed.empty());   // the old Cg context goes once, before the new one
  if(ours){const auto lines=hudCalls.size();const int steps=hudSteps;reinterpret_cast<void(__thiscall*)(void*)>(0x10086890)(reinterpret_cast<void*>(0x10545078));assert(hudSteps==steps);hudCalls.resize(lines);hudBuffers.resize(hudBuffers.size()/2);   // the water alone (the game calls it so in play): no step lines
   std::string why;assert(hud_steps(false,why));hudStepsOn=false;auto spare=image;std::memcpy(spare.data()+0x88184,at+0x88184,4);assert(!std::memcmp(at+0x6FF00,spare.data()+0x6FF00,0x40)&&!std::memcmp(at+0x86A00,spare.data()+0x86A00,0x240));clientImage=nullptr;clientImageSize=0;}
  VirtualFree(at,0,MEM_RELEASE);
@@ -153,8 +158,35 @@ int main(int argc,char** argv){
    std::size_t at=log.find("MEMORY at the client's HUD setup: ");assert(at!=std::string::npos&&log.find("screen "+std::to_string(w)+"x"+std::to_string(h)+"\n",at)!=std::string::npos);
    for(const auto& s:want){at=log.find(s,at);if(at==std::string::npos){std::printf("FAIL no line: %s\n%s",s.c_str(),log.c_str());return 1;}}
    assert(!hudStep);}
-  std::error_code error;std::filesystem::remove(file,error);sessionLogTried=false;
-  std::puts("PASS client HUD setup: the same calls with the steps logged, and no unused water buffers");}
+  // A card that does not take a shader: the game's own code would read address 24h there. The setup ends, the effect goes off.
+  for(const char* missing:{"water_vp.cg","water_fp.cg","black_fp.cg","black_vp.cg"}){
+   sessionLogTried=true;sessionLog.open(file,std::ios::trunc);hudMissing=missing;hud_run(client,true,1920,1080,1);hudMissing="";
+   assert(hudCvarsSet==std::vector<std::string>{"cg_water 0"}&&!hudStep);
+   sessionLog.close();std::ifstream in(file);const std::string log((std::istreambuf_iterator<char>(in)),{});in.close();
+   assert(log.find(std::string("HUDINIT water shader ")+missing+" did not load on this card\n")!=std::string::npos&&log.find("HUDINIT the water effect is off (cg_water 0)")!=std::string::npos&&log.find("HUDINIT done, 14 steps")!=std::string::npos);}
+  hud_run(client,true,1920,1080,1);assert(hudCvarsSet.empty());
+  std::error_code error;std::filesystem::remove(file,error);sessionLogTried=false;engine[59]=nullptr;
+  std::puts("PASS client HUD setup: the same calls with the steps logged, no unused water buffers, the old Cg context destroyed, a shader that does not load");}
+ // 2026-12-27: the game's real PRECACHE_MODEL (hl.dll 10116990), without and with the check that does not load the file.
+ {const auto image=mapped(game/"cl_dlls"/"hl.dll");const auto at=reinterpret_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(0x10000000),image.size(),MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE));assert(at==reinterpret_cast<unsigned char*>(0x10000000));std::memcpy(at,image.data(),image.size());
+  static int loads=0,frees=0;static std::vector<std::string> precached;static unsigned char block[8]{};
+  static const auto size_of=[](const char* n){return !std::strcmp(n,"models/weapons/mobile/v_mobile.mdl")?4063892:!std::strcmp(n,"models/A.MDL")?10:!std::strcmp(n,"sprites/a.spr")?20:-1;};
+  engine[95]=reinterpret_cast<void*>(static_cast<unsigned char*(__cdecl*)(char*,int*)>([](char* n,int* length)->unsigned char*{++loads;if(length)*length=size_of(n);return size_of(n)<0?nullptr:block;}));
+  engine[96]=reinterpret_cast<void*>(static_cast<void(__cdecl*)(void*)>([](void* p){assert(p==block);++frees;}));
+  store(reinterpret_cast<void*>(0x102230C4),0,&load_file_hook);store(reinterpret_cast<void*>(0x102230C8),0,&free_file_hook);
+  store(reinterpret_cast<void*>(0x10222F48),0,static_cast<int(__cdecl*)(const char*)>([](const char* n){precached.push_back(n);return 7;}));
+  const auto precache=reinterpret_cast<int(__cdecl*)(const char*)>(0x10116990);const std::vector<const char*> names{"models/weapons/mobile/v_mobile.mdl","models/A.MDL","sprites/a.spr","models/gone.mdl","*12"};
+  std::vector<int> was,now;modelFileSize=nullptr;for(auto n:names)was.push_back(precache(n));const auto wasPrecached=precached;assert(loads==4&&frees==3);
+  loads=frees=0;precached.clear();modelChecks={};modelFileSize=[](char* n){return size_of(n);};for(auto n:names)now.push_back(precache(n));
+  assert(was==now&&was==(std::vector<int>{7,7,7,0,0})&&precached==wasPrecached);assert(loads==2&&frees==1);   // the sprite as before; the missing model is asked for the game's own way
+  assert(modelChecks.files==2&&modelChecks.bytes==4063902&&modelChecks.largest==4063892);
+  int length=0;char name[]="models/A.MDL";assert(load_file_hook(name,&length)==block&&length==10&&loads==3);   // a caller that wants the content gets it
+  modelFileSize=nullptr;modelChecks={};engine[95]=engine[96]=nullptr;VirtualFree(at,0,MEM_RELEASE);
+  // The engine's own table: the three functions the check relies on (GetModuleHandle finds no hw.dll here: the check stays off).
+  std::ifstream in(game.parent_path()/"hw.dll",std::ios::binary);const std::vector<char> hw((std::istreambuf_iterator<char>(in)),{});const auto slot=[&](std::size_t n){return load<std::uint32_t>(hw.data(),0x1CEE94+n*4-95*4);};
+  assert(hw.size()==2121828&&slot(95)==0x01D49BC4&&slot(96)==0x01D494DE&&slot(146)==0x01D492BA);
+  std::array<std::uint32_t,160> table{};model_checks_install(table.data());assert(!modelFileSize);
+  std::puts("PASS model files: the game's own precache gives the same results without loading them");}
  // In the order the game runs them: the co-op menu first, then each box and the hold on top of it.
  apply("client_patches",client_patches(),client);
  for(const auto& [name,list]:std::vector<std::pair<const char*,std::vector<ClientPatch>>>{{"join_box_patches",join_box_patches()},{"model_box_patches",model_box_patches()},{"menu_hold_patches",menu_hold_patches()}}){apply(name,list,client);apply(name,list,client,true);}

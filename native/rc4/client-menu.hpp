@@ -186,19 +186,35 @@ std::vector<ClientPatch> lantern_patches(){
 //    the water's screen-sized textures 32 MB in one piece at 2560x1440 and 64 MB at 3840x2160, of the game's 2 GB. It now
 //    asks for 0 bytes ("shl eax,2; push eax" becomes "xor eax,eax; push eax; nop"). The textures and the picture are the same.
 std::vector<ClientPatch> texture_buffer_patches(){return {{0x10088184,{0xc1,0xe0,0x02,0x50},{0x33,0xc0,0x50,0x90},false}};}
-unsigned long long hudSetupAt=0;int hudSteps=0;
+//  - CCgContext::Shutdown (10086640) forgets the old Cg context and its programs without giving them back, and Startup makes a
+//    new one: about 0.4 MB lost at every map start (measured with the game's cg.dll and cgGL.dll: 398 KB a map, 70 KB with the
+//    context destroyed). hud_cg_stop destroys it; the water setup right after it asks for every program again.
+//  - CCgWater::Init reads the black shader's program without a check: a card on which a shader does not compile ends the game
+//    there. hud_water_shader gives an empty program instead (Cg refuses it, nothing more) and the water effect goes off.
+unsigned long long hudSetupAt=0;int hudSteps=0;bool hudShaderMissing=false;
 void hud_step(const char* step,const char* detail=""){
  hudStep=step;crumb(step);char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUDINIT %d %s%s%.90s\n",++hudSteps,step,*detail?" ":"",detail);session_log(line);
 }
 template<class T> T client_code(std::uint32_t va);
 void __fastcall hud_textures(void* self,void*){
- hudSetupAt=GetTickCount64();hudSteps=0;memory_line("at the client's HUD setup");hud_step("texture manager");client_code<void(__thiscall*)(void*)>(0x10089840)(self);
+ hudSetupAt=GetTickCount64();hudSteps=0;graphics_line();memory_line("at the client's HUD setup");hud_step("texture manager");client_code<void(__thiscall*)(void*)>(0x10089840)(self);
 }
 void __fastcall hud_shadow(void* self,void*){hud_step("player shadow");client_code<void(__thiscall*)(void*)>(0x1008A210)(self);}
-void __fastcall hud_cg_stop(void* self,void*){hud_step("Cg stop");client_code<void(__thiscall*)(void*)>(0x10086640)(self);}
-bool __fastcall hud_cg_start(void* self,void*){hud_step("Cg start");return client_code<bool(__thiscall*)(void*)>(0x10086670)(self);}
+void(__cdecl* cg_destroy())(void*){const auto cg=GetModuleHandleW(L"cg.dll");return cg?reinterpret_cast<void(__cdecl*)(void*)>(GetProcAddress(cg,"cgDestroyContext")):nullptr;}
+void(__cdecl*(*cgDestroy)())(void*)=&cg_destroy;
+void __fastcall hud_cg_stop(void* self,void*){
+ hud_step("Cg stop");client_code<void(__thiscall*)(void*)>(0x10086640)(self);
+ const auto context=load<void*>(self,0);const auto destroy=context?cgDestroy():nullptr;if(destroy){store<void*>(self,0,nullptr);destroy(context);}
+}
+bool __fastcall hud_cg_start(void* self,void*){
+ hud_step("Cg start");const bool ok=client_code<bool(__thiscall*)(void*)>(0x10086670)(self);
+ if(!ok){char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUDINIT Cg has no shader profile for this card (vertex %d, fragment %d)\n",load<int>(self,4),load<int>(self,8));session_log(line);}
+ return ok;
+}
 void __fastcall hud_water(void* self,void*){
- hud_step("water");client_code<void(__thiscall*)(void*)>(0x10086890)(self);hudStep=nullptr;crumb("hud setup done");
+ hudShaderMissing=false;hud_step("water");client_code<void(__thiscall*)(void*)>(0x10086890)(self);
+ if(hudShaderMissing&&engine[59]){eng<void(__cdecl*)(const char*,float)>(59)("cg_water",0.f);session_log("[STORYCOOP_RC4] HUDINIT the water effect is off (cg_water 0): this card did not take its shaders\n");}
+ hudStep=nullptr;crumb("hud setup done");
  char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUDINIT done, %d steps in %llu ms\n",hudSteps,GetTickCount64()-hudSetupAt);session_log(line);
 }
 // Inside the water step (it also runs outside a map start: no lines then).
@@ -207,7 +223,11 @@ void __fastcall hud_water_texture(void* self,void*,int width,int height,unsigned
  client_code<void(__thiscall*)(void*,int,int,unsigned*,unsigned,unsigned)>(0x10088140)(self,width,height,texture,target,format);
 }
 int __cdecl hud_water_noise(const char* file,int mode,int texture){if(hudStep)hud_step("water picture",file);return client_code<int(__cdecl*)(const char*,int,int)>(0x10069630)(file,mode,texture);}
-void* __fastcall hud_water_shader(void* self,void*,const char* file,int type){if(hudStep)hud_step("water shader",file);return client_code<void*(__thiscall*)(void*,const char*,int)>(0x100863F0)(self,file,type);}
+void* __fastcall hud_water_shader(void* self,void*,const char* file,int type){
+ if(hudStep)hud_step("water shader",file);const auto program=client_code<void*(__thiscall*)(void*,const char*,int)>(0x100863F0)(self,file,type);if(program)return program;
+ static std::array<unsigned char,0x30> none{};if(!hudShaderMissing){hudShaderMissing=true;char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUDINIT water shader %.60s did not load on this card\n",file);session_log(line);}
+ return none.data();
+}
 struct HudCall {std::uint32_t va,to;unsigned char op;const void* ours;};
 std::vector<ClientPatch> hud_step_patches(std::uint32_t base){
  const auto address=[](auto f){return reinterpret_cast<const void*>(f);};

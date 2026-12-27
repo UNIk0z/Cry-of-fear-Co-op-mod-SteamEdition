@@ -595,7 +595,7 @@ void __cdecl activate(Edict* list,int count,int clients){
  keydoor_activate();ladder_activate();story_flags_activate();story_flags_repair();pp_activate();model_activate();pause_activate();story_door_report();if(scoped())checkpoint_world_activate();
  coop_version_redirect();story_entry_redirect();
  downpour_activated();   // v0.14.1: no new precache from here on
- localServerActive=true;memory_line("at the map's start");stall_start(map_name());frameMapAt=GetTickCount64();session_state("local");server_cfg_exec();language_activate();
+ localServerActive=true;memory_line("at the map's start");memory_use_line();model_checks_line();stall_start(map_name());frameMapAt=GetTickCount64();session_state("local");server_cfg_exec();language_activate();
  relay_level(false);   // last: the engine sends "reconnect" to each player after this
 }
 void __cdecl deactivate(){relay_level(true);deathmatch_close();checkpoint_game_over_check();state_deactivate();stall_stop();frameMapAt=0;localServerActive=false;qol_map_changed();qol2_map_changed();downpour_map_changed();friends_box_close(nullptr);join_box_close(nullptr);model_box_close(nullptr);crumb("deactivate");everyone(true);for(int i=1;i<=load<int>(globals,0x90);++i){checkpoint_capture_departing(eng<Edict*(__cdecl*)(int)>(72)(i));carry_departing(eng<Edict*(__cdecl*)(int)>(72)(i));}carry_map_changed();coop_map_changed();story_adopt();story_map_changed();rejoin_map_changed();logo_reset();score_reset();netTuned.clear();pose_reset();checkpoint_map_changed();native<void(__cdecl*)()>(22)();camera_reset();keydoor_reset();ladder_map_reset();pp_reset();boat_reset();keypad_map_changed();objective_reset();light_reset();pause_reset();menu_credit_reset();saveChoice={};mirror={};spawnRecords.clear();allocations.clear();puzzle_map_changed();}
@@ -658,7 +658,7 @@ void wrap(Table& t){
  if(t[24])t[24]=reinterpret_cast<void*>(&postthink);
  if(t[15])t[15]=reinterpret_cast<void*>(&client_connect);t[16]=reinterpret_cast<void*>(&disconnect);t[25]=reinterpret_cast<void*>(&start_frame);
  t[39]=reinterpret_cast<void*>(&full_pack);if(t[3])t[3]=reinterpret_cast<void*>(&dispatch_use);if(t[4])t[4]=reinterpret_cast<void*>(&dispatch_touch);
- t[37]=reinterpret_cast<void*>(&visibility);t[43]=reinterpret_cast<void*>(&command_start);if(t[9])t[9]=reinterpret_cast<void*>(&set_abs_box);
+ t[37]=reinterpret_cast<void*>(&visibility);t[43]=reinterpret_cast<void*>(&command_start);if(t[9])t[9]=reinterpret_cast<void*>(&set_abs_box);t[33]=reinterpret_cast<void*>(&sys_error_hook);
 }
 }
 }
@@ -672,7 +672,7 @@ void __cdecl set_model_hook(Edict* e,const char* s){eng<void(__cdecl*)(Edict*,co
 extern "C" void __stdcall GiveFnptrsToDll(void* table,void* globals){
  using namespace rc4;if(!table||!globals)return;std::memcpy(engine.data(),table,sizeof(engine));rc4::globals=globals;
  if(!load_backend())return;
- processStart=GetTickCount64();client_menu_patch();menu_hold_start();
+ processStart=GetTickCount64();address_mode_line();model_checks_install(table);client_menu_patch();menu_hold_start();
  forwardEngine=engine;
  forwardEngine[14]=reinterpret_cast<void*>(&find);forwardEngine[16]=reinterpret_cast<void*>(&find_in_sphere);forwardEngine[63]=reinterpret_cast<void*>(&allocate);
  forwardEngine[65]=reinterpret_cast<void*>(&release);forwardEngine[75]=reinterpret_cast<void*>(&register_message);
@@ -686,7 +686,7 @@ extern "C" void __stdcall GiveFnptrsToDll(void* table,void* globals){
  forwardEngine[0]=reinterpret_cast<void*>(&rc4::precache_model_hook);forwardEngine[2]=reinterpret_cast<void*>(&rc4::set_model_hook);   // v0.12.0 DownPour models
  forwardEngine[39]=reinterpret_cast<void*>(&server_command_hook);
  forwardEngine[29]=reinterpret_cast<void*>(&emit_sound);forwardEngine[30]=reinterpret_cast<void*>(&emit_ambient_sound);
- forwardEngine[92]=reinterpret_cast<void*>(&set_view);forwardEngine[95]=reinterpret_cast<void*>(&load_file_hook);
+ forwardEngine[92]=reinterpret_cast<void*>(&set_view);forwardEngine[95]=reinterpret_cast<void*>(&load_file_hook);forwardEngine[96]=reinterpret_cast<void*>(&free_file_hook);
  forwardEngine[41]=reinterpret_cast<void*>(&stuff_command);
  forwardEngine[49]=reinterpret_cast<void*>(&write_char);forwardEngine[51]=reinterpret_cast<void*>(&write_long);forwardEngine[52]=reinterpret_cast<void*>(&write_angle);forwardEngine[53]=reinterpret_cast<void*>(&write_coord);forwardEngine[55]=reinterpret_cast<void*>(&write_entity);
  configure_puzzle({&scoped,&player_memory,&serial,&classname,&resolve,&solved});

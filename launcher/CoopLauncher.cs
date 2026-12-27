@@ -480,7 +480,7 @@ namespace CofCoop
 
         static bool IsGameRunning()
         {
-            foreach (string name in new string[] { "cof", "cryoffear", "hl" })
+            foreach (string name in new string[] { "cof", "cof_coop", "cryoffear", "hl" })
             {
                 Process[] list = Process.GetProcessesByName(name);
                 bool any = list.Length > 0;

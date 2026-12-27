@@ -647,7 +647,31 @@ int extras_unlock(char* data,int length){
  return changed;
 }
 bool extrasLogged=false;
+// --- Model files read only to see that they exist (2026-12-27) ---
+// An AMD player's game ended with "COM_LoadFile: not enough space for models/weapons/mobile/v_mobile.mdl". The game's
+// PRECACHE_MODEL (util.cpp, hl.dll 10116990) loads every model file whole at every map start (pfnLoadFileForMe with no length
+// asked for), only to see that it is there, and frees it again; v_mobile.mdl is the largest model of the game (4,063,892 bytes),
+// so it is the first that finds no room. Nothing else loads that file through COM_LoadFile: the engine's own loader uses its
+// hunk (GL_MODEL.C Mod_LoadModel). The engine's pfnGetFileSize answers the same question without the memory, and the pointer
+// given back is never read. Only with the pinned hw.dll's functions; a file that is not there goes the game's own way.
+unsigned char modelThere=0;int(__cdecl*modelFileSize)(char*)=nullptr;
+struct ModelChecks {unsigned files=0;unsigned long long bytes=0;int largest=0;};ModelChecks modelChecks;
+void model_checks_install(const void* table){
+ constexpr std::uint32_t LoadFileRva=0x49BC4,FreeFileRva=0x494DE,FileSizeRva=0x492BA;   // slots 95, 96 and 146 of the engine's own table (hw.dll file offset 1CED18, test-gamebytes.cpp)
+ const auto hw=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(L"hw.dll"));modelFileSize=nullptr;if(!hw||!table)return;
+ if(load<std::uintptr_t>(table,95*4)!=hw+LoadFileRva||load<std::uintptr_t>(table,96*4)!=hw+FreeFileRva)return;   // so the table has the pinned engine's length
+ if(load<std::uintptr_t>(table,146*4)==hw+FileSizeRva)modelFileSize=load<int(__cdecl*)(char*)>(table,146*4);
+}
+unsigned char* model_check(char* name,const int* length){
+ if(length||!name||!modelFileSize)return nullptr;const auto n=std::strlen(name);if(n<4||_stricmp(name+n-4,".mdl"))return nullptr;
+ const int size=modelFileSize(name);if(size<=0)return nullptr;++modelChecks.files;modelChecks.bytes+=static_cast<unsigned>(size);modelChecks.largest=(std::max)(modelChecks.largest,size);return &modelThere;
+}
+void __cdecl free_file_hook(void* data){if(data!=&modelThere)eng<void(__cdecl*)(void*)>(96)(data);}
+void model_checks_line(){
+ if(!modelChecks.files)return;char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MEMORY %u model files checked without loading them (%llu MB in all, the largest %d KB)\n",modelChecks.files,modelChecks.bytes>>20,modelChecks.largest>>10);modelChecks={};session_log(line);
+}
 unsigned char* __cdecl load_file_hook(char* name,int* length){
+ if(const auto there=model_check(name,length))return there;
  auto data=eng<unsigned char*(__cdecl*)(char*,int*)>(95)(name,length);
  if(data&&extrasUnlocked&&name&&length&&*length>0){const char* base=std::strrchr(name,'/');base=base?base+1:name;
   if(!_stricmp(base,"scriptsettings.dat")){const int n=extras_unlock(reinterpret_cast<char*>(data),*length);
@@ -707,7 +731,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.14.3 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.14.4 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}
@@ -849,8 +873,8 @@ void fault_note(const EXCEPTION_RECORD& r){
  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FAULT code=%08X in %s+0x%X, outside the game (often handled there; the last line of a log: it was not)\n",static_cast<unsigned>(r.ExceptionCode),module,static_cast<unsigned>(offset));session_log(line);
 }
 // --- Memory (2026-12-27) ---
-// cof.exe has 2 GB of addresses for everything (it is not large-address-aware). How much is left, and the largest block in one
-// piece, which is what a big reservation needs.
+// cof.exe has 2 GB of addresses for everything (it is not large-address-aware; the launcher's copy cof_coop.exe has 4 GB,
+// find-cof.ps1). How much is left, and the largest block in one piece, which is what a big reservation needs.
 struct AddressSpace {unsigned long long total=0,free=0,largest=0;};
 AddressSpace address_space(){
  AddressSpace a;SYSTEM_INFO s{};GetSystemInfo(&s);const auto end=reinterpret_cast<std::uintptr_t>(s.lpMaximumApplicationAddress);std::uintptr_t at=reinterpret_cast<std::uintptr_t>(s.lpMinimumApplicationAddress);a.total=end-at+1ull;
@@ -864,6 +888,46 @@ bool client_screen(int& width,int& height);   // client-menu.hpp
 void memory_line(const char* when){
  const auto a=address_space();int w=0,h=0;char screen[40]="screen not known yet";if(client_screen(w,h))std::snprintf(screen,sizeof(screen),"screen %dx%d",w,h);
  char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MEMORY %s: %llu of %llu MB of the game's addresses free, largest free block %llu MB, %s\n",when,a.free>>20,a.total>>20,a.largest>>20,screen);session_log(line);
+}
+// Who holds the addresses: this program's own memory, files and libraries, addresses kept but not used, and the largest
+// single blocks. Fixed arrays only: it also runs when the game has no memory left.
+struct MemoryBlock {std::uintptr_t at=0;unsigned long long size=0;DWORD type=0;};
+struct MemoryUse {unsigned long long own=0,files=0,images=0,kept=0;std::array<MemoryBlock,6> top{};};
+MemoryUse memory_use(){
+ MemoryUse u;SYSTEM_INFO s{};GetSystemInfo(&s);const auto end=reinterpret_cast<std::uintptr_t>(s.lpMaximumApplicationAddress);auto at=reinterpret_cast<std::uintptr_t>(s.lpMinimumApplicationAddress);
+ MEMORY_BASIC_INFORMATION m{};MemoryBlock block;
+ const auto close=[&]{if(block.size>u.top.back().size){u.top.back()=block;for(std::size_t i=u.top.size()-1;i>0&&u.top[i].size>u.top[i-1].size;--i)std::swap(u.top[i],u.top[i-1]);}block={};};
+ while(at<end&&VirtualQuery(reinterpret_cast<const void*>(at),&m,sizeof(m))){
+  if(m.State!=MEM_FREE){
+   if(m.State==MEM_RESERVE)u.kept+=m.RegionSize;else (m.Type==MEM_IMAGE?u.images:m.Type==MEM_MAPPED?u.files:u.own)+=m.RegionSize;
+   const auto base=reinterpret_cast<std::uintptr_t>(m.AllocationBase);if(base!=block.at)close();block.at=base;block.size+=m.RegionSize;block.type=m.Type;}
+  const auto next=reinterpret_cast<std::uintptr_t>(m.BaseAddress)+m.RegionSize;if(next<=at)break;at=next;}
+ close();return u;
+}
+void memory_use_line(){
+ const auto u=memory_use();char top[330]{};std::size_t at=0;
+ for(const auto& b:u.top){if(!b.size)break;char module[48]="";std::uintptr_t offset=0;if(b.type==MEM_IMAGE)crash_module(b.at,module,sizeof(module),offset);
+  const int n=std::snprintf(top+at,sizeof(top)-at,"%s%llu MB %s",at?", ":"",b.size>>20,b.type==MEM_IMAGE?(*module?module:"library"):b.type==MEM_MAPPED?"file":"memory");if(n<0||at+n>=sizeof(top))break;at+=n;}
+ char line[560]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MEMORY used: %llu MB memory, %llu MB files, %llu MB libraries, %llu MB kept but unused; largest: %s\n",u.own>>20,u.files>>20,u.images>>20,u.kept>>20,top);session_log(line);
+}
+// The graphics card and its driver, once (at the client's first HUD setup, where the game's drawing context is current).
+char graphicsText[260]="graphics not known yet";bool graphicsKnown=false;
+void graphics_line(){
+ if(graphicsKnown)return;const auto gl=GetModuleHandleW(L"opengl32.dll");if(!gl)return;
+ const auto text=reinterpret_cast<const char*(APIENTRY*)(unsigned)>(GetProcAddress(gl,"glGetString"));const auto context=reinterpret_cast<void*(APIENTRY*)()>(GetProcAddress(gl,"wglGetCurrentContext"));if(!text||!context||!context())return;
+ const char* vendor=text(0x1f00);const char* card=text(0x1f01);const char* version=text(0x1f02);if(!vendor||!card||!version)return;graphicsKnown=true;
+ std::snprintf(graphicsText,sizeof(graphicsText),"%.60s, %.90s, driver %.90s",vendor,card,version);char line[320]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] GRAPHICS %s\n",graphicsText);session_log(line);
+}
+// Which program file the launcher started (find-cof.ps1 Start-CofGame sets STORYCOOP_4GB), and what this process really has.
+void address_mode_line(){
+ SYSTEM_INFO s{};GetSystemInfo(&s);const bool wide=reinterpret_cast<std::uintptr_t>(s.lpMaximumApplicationAddress)>0x80000000u;char why[160]{};if(!GetEnvironmentVariableA("STORYCOOP_4GB",why,sizeof(why)))std::snprintf(why,sizeof(why),"started through Steam or without the co-op launcher");
+ char line[260]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MEMORY the game may use %d GB (%.150s)\n",wide?4:2,why);session_log(line);
+}
+// Sys_Error ("Fatal Error" box, hw.dll 01DF2656) tells the game DLL first (slot 33), then shows its text and ends the game with
+// no exception: such an end left no line in this log.
+void __cdecl sys_error_hook(const char* text){
+ static bool said=false;if(!said){said=true;char line[620]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FATAL the game stops with this message: %.300s (map %.40s; %s)\n",text?text:"",map_name(),graphicsText);session_log(line);memory_line("at the fatal error");memory_use_line();}
+ if(original[33])native<void(__cdecl*)(const char*)>(33)(text);
 }
 // A memory reservation that fails is a C++ exception (new) or STATUS_NO_MEMORY, not an access violation: neither had a line.
 // Noted once per place, most are handled. Any other C++ exception is noted only during the client's HUD setup

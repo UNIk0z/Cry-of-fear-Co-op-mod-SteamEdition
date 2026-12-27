@@ -23,7 +23,7 @@ if (-not $HostAddress) { $HostAddress=Read-Host 'Host address (the IP your frien
 $HostAddress=$HostAddress.Trim()
 if ($HostAddress -notmatch '^[A-Za-z0-9.\-]{1,253}(:[0-9]{1,5})?$') { throw 'That does not look like an address. Use something like 26.171.21.225 or 26.171.21.225:27015.' }
 if ($HostAddress -notmatch ':') { $HostAddress+=':27015' }
-if (Get-Process -Name 'cof','cryoffear','hl' -ErrorAction SilentlyContinue) { throw 'Cry of Fear is already running. Close it, or type "connect '+$HostAddress+'" in its console (~).' }
+if (Get-Process -Name $CofProcessNames -ErrorAction SilentlyContinue) { throw 'Cry of Fear is already running. Close it, or type "connect '+$HostAddress+'" in its console (~).' }
 $steam=Find-SteamExe; if (-not $steam) { throw 'Steam was not found.' }
 # v0.3: Steam running as administrator ignores a launch request from a normal window.
 if ((Test-SteamElevated) -and -not (Test-CofAdmin)) { Invoke-CofElevated $PSCommandPath @('-HostAddress',("'"+$HostAddress.Replace("'","''")+"'")) 'Steam is running as administrator, so the game must be started as administrator too (or restart Steam normally).' }

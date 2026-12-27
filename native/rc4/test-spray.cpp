@@ -16,9 +16,14 @@ void native_draw(){++nativeCalls;}
 float cvar_(const char*){return decalsOn?1.f:0.f;}
 void* entity_(int n){return n==0||n==2?entity.data():nullptr;}
 void APIENTRY push_(unsigned){++attribs;}void APIENTRY pop_(){--attribs;}
+unsigned unitNow=0;std::set<std::pair<unsigned,unsigned>> offKinds;int mixes=0;   // (texture unit, what was switched off there)
+void APIENTRY unit_(unsigned u){unitNow=u-0x84c0;}void APIENTRY off_(unsigned k){offKinds.insert({unitNow,k});}void APIENTRY on_(unsigned k){offKinds.erase({unitNow,k});}void APIENTRY mix_(unsigned a,unsigned b,int c){assert(a==0x2300&&b==0x2200&&c==0x2100&&unitNow==0);++mixes;}
 void APIENTRY noop_(unsigned){}void APIENTRY pair_(unsigned,unsigned){}void APIENTRY depth_(unsigned char){}void APIENTRY alpha_(unsigned,float){}void APIENTRY offset_(float,float){}void APIENTRY color_(float,float,float,float){}
 void APIENTRY bind_(unsigned,unsigned id){bound=id;}
-void APIENTRY begin_(unsigned mode){assert(mode==6);++polygons;if(!benchmarkMode)textures.push_back(bound);}
+void APIENTRY begin_(unsigned mode){assert(mode==6);
+ // 2026-12-27 (AMD review): only the spray's own 2D texture on the first unit can reach the picture.
+ if(!benchmarkMode){assert(unitNow==0&&mixes>0&&!offKinds.count({0,0x0de1u}));for(unsigned u=1;u<4;++u)assert(offKinds.count({u,0x0de1u}));for(unsigned u=0;u<4;++u)for(unsigned k:{0x0de0u,0x806fu,0x8513u,0x84f5u})assert(offKinds.count({u,k}));assert(offKinds.count({0,0x0c60u})&&offKinds.count({0,0x0c61u}));}
+ ++polygons;if(!benchmarkMode)textures.push_back(bound);}
 void APIENTRY end_(){}void APIENTRY uv_(float u,float v){assert(u>=-0.001f&&u<=1.001f&&v>=-0.001f&&v<=1.001f);}
 void APIENTRY vertex_(float x,float y,float z){if(!benchmarkMode)drawn.push_back({x,y,z,0,0});}
 void APIENTRY matrix_push(){++matrices;}void APIENTRY matrix_pop(){--matrices;}void APIENTRY translate_(float x,float,float){tx=x;}void APIENTRY rotate_(float angle,float,float,float){if(angle==90.f)++rotations;}
@@ -38,7 +43,7 @@ void setup(){
  const float xyz[4][5]={{0,0,0,0,0},{64,0,0,1,0},{64,64,0,1,1},{0,64,0,0,1}};
  for(int i=0;i<4;++i)for(int j=0;j<5;++j)store(poly.data(),16+static_cast<std::size_t>(i)*28+static_cast<std::size_t>(j)*4,xyz[i][j]);
  auto& d=*static_cast<SprayDecal*>(spray_hw(SprayPoolVa));d={};d.surface=surface.data();d.scale=1;d.texture=-1;d.flags=4;
- sprayGL.push=push_;sprayGL.pop=pop_;sprayGL.enable=noop_;sprayGL.disable=noop_;sprayGL.blend=pair_;sprayGL.depthMask=depth_;sprayGL.depthFunc=noop_;sprayGL.alpha=alpha_;sprayGL.offset=offset_;sprayGL.color=color_;sprayGL.bind=bind_;sprayGL.begin=begin_;sprayGL.end=end_;sprayGL.uv=uv_;sprayGL.vertex=vertex_;sprayGL.active=noop_;sprayGL.matrixMode=noop_;sprayGL.pushMatrix=matrix_push;sprayGL.popMatrix=matrix_pop;sprayGL.translate=translate_;sprayGL.rotate=rotate_;sprayGL.ready=true;
+ sprayGL.push=push_;sprayGL.pop=pop_;sprayGL.enable=on_;sprayGL.disable=off_;sprayGL.environment=mix_;sprayGL.blend=pair_;sprayGL.depthMask=depth_;sprayGL.depthFunc=noop_;sprayGL.alpha=alpha_;sprayGL.offset=offset_;sprayGL.color=color_;sprayGL.bind=bind_;sprayGL.begin=begin_;sprayGL.end=end_;sprayGL.uv=uv_;sprayGL.vertex=vertex_;sprayGL.active=unit_;sprayGL.matrixMode=noop_;sprayGL.pushMatrix=matrix_push;sprayGL.popMatrix=matrix_pop;sprayGL.translate=translate_;sprayGL.rotate=rotate_;sprayGL.ready=true;
  globals=globalData;verified=true;spraySoundReady=true;store(globals,0x0c,1);store(globals,0x90,2);store(globals,0x94,32);store(globals,0,10.f);store(playerEdict.data,4,1);engine[66]=reinterpret_cast<void*>(&string_);engine[68]=reinterpret_cast<void*>(&vars_);engine[71]=reinterpret_cast<void*>(&index_);engine[72]=reinterpret_cast<void*>(&edict_);engine[29]=reinterpret_cast<void*>(&sound_);engine[81]=reinterpret_cast<void*>(&print_);engine[46]=reinterpret_cast<void*>(&wire_begin);engine[47]=reinterpret_cast<void*>(&wire_end);engine[48]=reinterpret_cast<void*>(&wire_byte);engine[50]=reinterpret_cast<void*>(&wire_short);
 }
 }

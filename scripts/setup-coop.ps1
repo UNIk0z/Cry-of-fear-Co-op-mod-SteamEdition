@@ -23,7 +23,7 @@ if (-not $GameDirectory) { $GameDirectory=Find-CofGameDirectory }
 if (-not $GameDirectory) { throw 'Cry of Fear was not found in any Steam library. Run again with -GameDirectory "<...>\steamapps\common\Cry of Fear\cryoffear".' }
 $game=[IO.Path]::GetFullPath($GameDirectory).TrimEnd('\')
 if (-not [IO.File]::Exists((Join-Path $game 'cl_dlls\hl.dll')) -or -not [IO.Directory]::Exists((Join-Path $game 'maps'))) { throw "Not a Cry of Fear game folder: $game" }
-if (Get-Process -Name 'cof','cryoffear','hl' -ErrorAction SilentlyContinue) { throw 'Close Cry of Fear first (every copy, including one running in Sandboxie). Nothing changed.' }
+if (Get-Process -Name $CofProcessNames -ErrorAction SilentlyContinue) { throw 'Close Cry of Fear first (every copy, including one running in Sandboxie). Nothing changed.' }
 Write-CofStep 8 'Checking the co-op files'
 Write-Output "Cry of Fear: $game"
 Write-CofAddonWarning $game
@@ -163,7 +163,7 @@ if ($moves.Count) {
     Write-Output 'Delete that folder yourself once you are happy (it frees the disk space).'
 }
 foreach ($rel in $titles) { [IO.File]::Move((Join-Path $game ($rel+'.storycoop-original')),(Join-Path $game $rel)); Write-Output "Put the game's own $rel back." }
-if ($Uninstall) { Write-CofStep 100 'Done'; Write-Output 'DONE: the co-op mod is uninstalled. Your co-op saves (storycoop_saves) and logs were kept; Install in "Cry of Fear Co-op.exe" puts it back.'; return }
+if ($Uninstall) { $copyLine=Remove-CofCopy $game; if ($copyLine) { Write-Output $copyLine }; Write-CofStep 100 'Done'; Write-Output 'DONE: the co-op mod is uninstalled. Your co-op saves (storycoop_saves) and logs were kept; Install in "Cry of Fear Co-op.exe" puts it back.'; return }
 $installer=Join-Path $PSScriptRoot 'install-story-package.ps1'
 Write-CofStep 45 'Installing the co-op files (a few minutes the first time)'
 Write-Output 'Installing: the co-op maps are built from your own game files (a few minutes the first time). Please wait...'
@@ -196,6 +196,8 @@ $bad=@($bad | Where-Object { -not ($mutable.ContainsKey($_) -and [IO.File]::Exis
 $gone=@($bad | Where-Object { $_ -match '\.dll$' -and -not [IO.File]::Exists((Join-Path $game $_)) } | Sort-Object { $_ -ne 'cl_dlls\storycoop_rc4.dll' })
 if ($gone.Count) { Write-CofBlocked (Join-Path $game $gone[0]); throw ('Windows Defender (or another antivirus) removed '+[IO.Path]::GetFileName($gone[0])+' right after it was installed (a false alarm). See the steps above.') }
 if ($bad.Count) { $bad | ForEach-Object { Write-Output "Not as expected: $_" }; throw 'Verification failed after install.' }
+# 2026-12-27: the launcher's copy of cof.exe that may use 4 GB (find-cof.ps1 Install-CofCopy). The mod works without it.
+Write-Output (Install-CofCopy $game)
 Write-CofStep 100 'Done'
 if ($originals.Count) { Write-Output "DONE: co-op $version installed and verified ($($expected.Count) files). Saves were not touched; of the game's own files only the menu title and the main menu (cl_dlls\client.dll) are replaced; Uninstall puts the originals back." }
 else { Write-Output "DONE: co-op $version installed and verified ($($expected.Count) files). Saves and the game's own files were not touched: starting Cry of Fear normally shows the game's own menu; ""Run Co-op Mod"" shows the co-op one." }

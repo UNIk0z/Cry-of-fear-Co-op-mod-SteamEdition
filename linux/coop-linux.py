@@ -122,7 +122,7 @@ def game_running():
         out = subprocess.run(['ps', '-eo', 'args'], capture_output=True, text=True).stdout.lower()
     except OSError:
         return False
-    return any(re.search(r'(^|[\\/ ])(cof|cryoffear|coflaunchapp)\.exe', line) for line in out.splitlines())
+    return any(re.search(r'(^|[\\/ ])(cof|cof_coop|cryoffear|coflaunchapp)\.exe', line) for line in out.splitlines())
 
 
 # ---------------------------------------------------------------- builders
