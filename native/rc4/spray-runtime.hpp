@@ -119,7 +119,7 @@ void spray_render(){
  }
  if(begun)sprayGL.pop();
 }
-void __cdecl spray_draw_callback(){if(sprayOriginal)sprayOriginal();spray_render();}
+void __cdecl spray_draw_callback(){if(sprayOriginal)sprayOriginal();spray_render();frame_drawn();}
 bool spray_attach(SprayDraw& slot,SprayDraw expected){if(slot!=expected)return false;sprayOriginal=slot;slot=spray_draw_callback;return true;}
 void spray_restore(SprayDraw& slot){if(slot==spray_draw_callback)slot=sprayOriginal;}
 void spray_client_install(){

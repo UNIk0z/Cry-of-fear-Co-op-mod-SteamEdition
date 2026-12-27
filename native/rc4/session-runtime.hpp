@@ -267,21 +267,56 @@ void model_frame(Edict* e){
 // engine's sv.paused (pinned hw.dll data 025203A4). A pause/unpause right after
 // the host's menu opened/closed is the host's; any other one is the partner's.
 // While either menu is open and the game runs, the host re-issues "setpause".
-// A partner who opens the menu while the game is already paused is invisible
-// to the server (documented limitation).
 // quietUntil: no re-pause right after a map starts (loading screens activate
 // GameUI too); the host's own setpause gets 250 ms before the guard helps.
-struct PauseState {bool othersOpen=false,lastPaused=false,lastHost=false,selfPending=false;unsigned long long hostOpenAt=0,hostCloseAt=0,selfAt=0,nextRepause=0,quietUntil=0;};
+// 2026-12-27 (Katz: "when someone alt tabs the rest of players are stuck like this", "the host is stuck at the
+// screenshot", four players). A paused server runs no StartFrame (decomp sv_main.c SV_Frame, SV_IsSimulating), so no
+// wait, fade or scene ends while anybody's menu holds it, and the guard above held it for people who were not there:
+// one who had alt-tabbed out of his menu; one whose game was gone (the engine never unpauses for a dropped player, and
+// tells the game nothing about one who was still loading, host.c SV_DropClient), after which the host's own unpause was
+// taken back within a second, for good. Each game now reports its menu and its window ("cmd sc_away <1 menu open + 2
+// another window in front>", away_report in client-menu.hpp), and the pause lasts while a player in the game has his
+// menu open in front of him. Otherwise, and always while the map waits for loading players, the host lets the game go
+// on. The guess above is left for a player whose game has not reported (an older version).
+struct PauseState {bool othersOpen=false,lastPaused=false,lastHost=false,selfPending=false;unsigned long long hostOpenAt=0,hostCloseAt=0,selfAt=0,nextRepause=0,quietUntil=0,strayAt=0;};
 PauseState pauseState;
-// Returns true when "setpause" must be issued now.
-bool pause_step(PauseState& s,bool paused,bool host,unsigned long long now){
+struct PauseWho {bool host=false,others=false,unreported=false,waiting=false;};   // menus open in front of the host / another player; a game that never reported; a map waiting for players
+enum class PauseMove {None,Hold,Release};
+// Hold: "setpause" must be issued now; Release: "unpause".
+PauseMove pause_step(PauseState& s,bool paused,const PauseWho& who,unsigned long long now){
+ const bool host=who.host;
  if(host&&!s.lastHost)s.hostOpenAt=now;if(!host&&s.lastHost)s.hostCloseAt=now;s.lastHost=host;
  if(paused&&!s.lastPaused){if(s.selfPending&&now-s.selfAt<3000)s.selfPending=false;else if(!(host&&now-s.hostOpenAt<1500))s.othersOpen=true;}
  if(!paused&&s.lastPaused){if(!(!host&&now-s.hostCloseAt<1500))s.othersOpen=false;}
+ if(!who.unreported)s.othersOpen=false;
  s.lastPaused=paused;
  if(s.selfPending&&now-s.selfAt>=3000)s.selfPending=false;
- if(!paused&&((host&&now-s.hostOpenAt>=250)||s.othersOpen)&&now>=s.nextRepause&&now>=s.quietUntil){s.nextRepause=now+1000;s.selfPending=true;s.selfAt=now;return true;}
- return false;
+ const bool others=who.others||s.othersOpen;
+ if(paused){
+  if(!who.waiting&&(host||others)){s.strayAt=0;return PauseMove::None;}
+  if(!s.strayAt){s.strayAt=now;return PauseMove::None;}   // half a second: his report comes right after his pause
+  if(now-s.strayAt<500)return PauseMove::None;s.strayAt=now+500;return PauseMove::Release;}
+ s.strayAt=0;
+ if(!who.waiting&&((host&&now-s.hostOpenAt>=250)||others)&&now>=s.nextRepause&&now>=s.quietUntil){s.nextRepause=now+1000;s.selfPending=true;s.selfAt=now;return PauseMove::Hold;}
+ return PauseMove::None;
+}
+struct AwayReport {int user=0,bits=0;};
+std::map<int,AwayReport> awayReports;   // by player slot; the user ID tells a new player in the slot from the one who left
+const AwayReport* away_report_of(Edict* e){const auto it=awayReports.find(eng<int(__cdecl*)(Edict*)>(71)(e));return it!=awayReports.end()&&it->second.user==user_id(e)?&it->second:nullptr;}
+bool player_away(Edict* e){const auto r=away_report_of(e);return r&&(r->bits&2);}
+bool away_command(Edict* e,const char* command){
+ if(!command||std::strcmp(command,"sc_away"))return false;if(!live(e))return true;
+ const int slot=eng<int(__cdecl*)(Edict*)>(71)(e);if(slot<1||slot>32)return true;const char* a=eng<const char*(__cdecl*)(int)>(83)(1);
+ const bool was=player_away(e);awayReports[slot]={user_id(e),a?std::atoi(a)&3:0};
+ if(was!=player_away(e)){char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] AWAY player=%d %s\n",slot,was?"is back in the game's window":"has another window in front");log(line);}
+ return true;
+}
+bool waiting_for_players();   // coop-runtime.hpp
+PauseWho pause_who(bool hostMenu){
+ PauseWho w;w.host=hostMenu;w.waiting=waiting_for_players();
+ for(auto e:connected_players()){const bool host=eng<int(__cdecl*)(Edict*)>(71)(e)==1;const auto r=away_report_of(e);
+  if(host){if(r&&(r->bits&2))w.host=false;}else if(!r)w.unreported=true;else if(r->bits==1)w.others=true;}
+ return w;
 }
 struct PauseProbe {int tried=0;bool ready=false;const volatile int* paused=nullptr;void* ui=nullptr;unsigned long long lastPoll=0;};
 PauseProbe pauseProbe;
@@ -336,20 +371,26 @@ void pause_notice(bool paused,unsigned long long now){
 }
 void pause_reset(){pauseState={};pauseNotice={};}
 void pause_activate(){pauseState={};pauseNotice={};pauseState.quietUntil=GetTickCount64()+5000;}
+void pause_run(unsigned long long now);
+void stall_beat();
 void pause_poll(){
+ stall_beat();
  if(!globals||load<int>(globals,0x90)<2||!campaign_map())return;
  const unsigned long long now=GetTickCount64();if(now-pauseProbe.lastPoll<5)return;pauseProbe.lastPoll=now;
- pause_probe();if(!pauseProbe.ready)return;
+ pause_probe();if(pauseProbe.ready)pause_run(now);
+}
+void pause_run(unsigned long long now){
  auto active=reinterpret_cast<bool(__thiscall*)(void*)>((*reinterpret_cast<void***>(pauseProbe.ui))[11]);
  const bool host=active(pauseProbe.ui),paused=*pauseProbe.paused!=0,others=pauseState.othersOpen;
  if(paused&&!pauseNotice.shown)log("[STORYCOOP_RC4] PAUSE *paused* shown to every player\n");
  pause_notice(paused,now);
- const bool repause=pause_step(pauseState,paused,host,now);
+ const PauseWho who=pause_who(host);const PauseMove move=pause_step(pauseState,paused,who,now);
  if(others!=pauseState.othersOpen){char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PAUSE partner menu %s\n",pauseState.othersOpen?"open":"closed");log(line);}
- if(!repause)return;
- if(!engine[39]||!engine[57]||eng<float(__cdecl*)(const char*)>(57)("pausable")<=0)return;
+ if(move==PauseMove::None||!engine[39])return;
+ if(move==PauseMove::Release){eng<void(__cdecl*)(const char*)>(39)("unpause\n");log(who.waiting?"[STORYCOOP_RC4] PAUSE ended: the map is waiting for players\n":"[STORYCOOP_RC4] PAUSE ended: nobody in front of the game has a menu open\n");return;}
+ if(!engine[57]||eng<float(__cdecl*)(const char*)>(57)("pausable")<=0)return;
  eng<void(__cdecl*)(const char*)>(39)("setpause\n");
- char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PAUSE kept: %s still in the menu\n",host?"host":"partner");log(line);
+ char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PAUSE kept: %s still in the menu\n",who.host?"host":"partner");log(line);
 }
 
 // --- Main menu: Custom Campaign entries "Simon's Story" ----------------------------
@@ -384,6 +425,8 @@ bool menu_slot_usable(const std::filesystem::path& dir,int slot,Checkpoint& valu
 std::string downpour_route(const char* map);   // downpour-runtime.hpp: a day ending's dark copy while DownPour is on
 float cvar_value(const char* name);   // qol2-runtime.hpp
 std::string host_start_command(const SessionOptions& o,int difficulty,const std::string& map){
+ // 2026-12-27: the engine's own "map change failed" is only in the console, and the game stays in the 2D menu.
+ if(engine[110]&&!eng<int(__cdecl*)(char*)>(110)(const_cast<char*>(downpour_route(map.c_str()).c_str())))log(("[STORYCOOP_RC4] HOST failed: the game does not find maps/"+downpour_route(map.c_str())+".bsp (run Install again)\n").c_str());
  std::string s="disconnect;maxplayers "+std::to_string(o.maxPlayers<2?2:o.maxPlayers>4?4:o.maxPlayers)+";mp_footsteps 1;sv_maxupdaterate 100;"+std::string(cvar_value("sc_friends")!=0?"sv_lan 1;":"sv_lan 0;");   // v0.6.2: sv_lan 0 for joins over the internet/VPN ("LAN servers are restricted to local clients (class C)"); v0.12.0: sv_lan 1 while sc_friends lets Steam friends in through the relay; v0.12.1: with it, joins by IP still work, relay-runtime.hpp engine_lan_patch (they arrive from 127.0.0.1; a Steam ticket for 127.0.0.1 fails validation on sv_lan 0, CoFLink's notes), and the install IDs tell the players apart
  if(difficulty>=1&&difficulty<=4)s+="difficulty "+std::to_string(difficulty)+";";return s+"map "+downpour_route(map.c_str())+"\n";
 }
@@ -664,7 +707,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.14.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v0.14.3 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}
@@ -797,8 +840,62 @@ bool crash_first_chance_ours(std::uintptr_t address){
  const wchar_t* slash=std::wcsrchr(exe,L'\\');if(!slash)return true;const std::size_t n=static_cast<std::size_t>(slash-exe)+1;
  return _wcsnicmp(exe,path,n)==0;
 }
+// 2026-12-27: a fault in a driver or in Windows that Steam's crash handler takes left no line at all (a host's four runs
+// ended without one). It is noted, not reported as the crash: most of them are handled where they happen.
+std::array<std::uintptr_t,8> faultsSeen{};std::size_t faultCount=0;
+void fault_note(const EXCEPTION_RECORD& r){
+ const auto at=reinterpret_cast<std::uintptr_t>(r.ExceptionAddress);if(faultCount>=faultsSeen.size()||std::find(faultsSeen.begin(),faultsSeen.begin()+faultCount,at)!=faultsSeen.begin()+faultCount)return;faultsSeen[faultCount++]=at;
+ char module[48]{};std::uintptr_t offset=0;if(!crash_module(at,module,sizeof(module),offset))return;
+ char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FAULT code=%08X in %s+0x%X, outside the game (often handled there; the last line of a log: it was not)\n",static_cast<unsigned>(r.ExceptionCode),module,static_cast<unsigned>(offset));session_log(line);
+}
+// --- Memory (2026-12-27) ---
+// cof.exe has 2 GB of addresses for everything (it is not large-address-aware). How much is left, and the largest block in one
+// piece, which is what a big reservation needs.
+struct AddressSpace {unsigned long long total=0,free=0,largest=0;};
+AddressSpace address_space(){
+ AddressSpace a;SYSTEM_INFO s{};GetSystemInfo(&s);const auto end=reinterpret_cast<std::uintptr_t>(s.lpMaximumApplicationAddress);std::uintptr_t at=reinterpret_cast<std::uintptr_t>(s.lpMinimumApplicationAddress);a.total=end-at+1ull;
+ MEMORY_BASIC_INFORMATION m{};
+ while(at<end&&VirtualQuery(reinterpret_cast<const void*>(at),&m,sizeof(m))){
+  if(m.State==MEM_FREE){const std::uintptr_t from=(at+0xffffu)&~static_cast<std::uintptr_t>(0xffffu),to=reinterpret_cast<std::uintptr_t>(m.BaseAddress)+m.RegionSize;if(to>from){a.free+=to-from;a.largest=(std::max)(a.largest,static_cast<unsigned long long>(to-from));}}   // a block starts at 64 KB steps
+  const auto next=reinterpret_cast<std::uintptr_t>(m.BaseAddress)+m.RegionSize;if(next<=at)break;at=next;}
+ return a;
+}
+bool client_screen(int& width,int& height);   // client-menu.hpp
+void memory_line(const char* when){
+ const auto a=address_space();int w=0,h=0;char screen[40]="screen not known yet";if(client_screen(w,h))std::snprintf(screen,sizeof(screen),"screen %dx%d",w,h);
+ char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MEMORY %s: %llu of %llu MB of the game's addresses free, largest free block %llu MB, %s\n",when,a.free>>20,a.total>>20,a.largest>>20,screen);session_log(line);
+}
+// A memory reservation that fails is a C++ exception (new) or STATUS_NO_MEMORY, not an access violation: neither had a line.
+// Noted once per place, most are handled. Any other C++ exception is noted only during the client's HUD setup
+// (client-menu.hpp hud_step): the game's own code and ours throw and catch them in normal play.
+const char* hudStep=nullptr;   // the step running now
+constexpr DWORD CppException=0xE06D7363,NoMemory=0xC0000017,HeapCorrupt=0xC0000374;
+template<class T> bool peek(std::uintptr_t at,T& out){SIZE_T n=0;return at&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(at),&out,sizeof(T),&n)&&n==sizeof(T);}
+std::string cpp_exception_name(const EXCEPTION_RECORD& r){   // MSVC x86: ThrowInfo -> catchable types -> the first one's TypeDescriptor
+ std::uintptr_t types=0,first=0,type=0;std::array<char,64> name{};
+ if(r.NumberParameters<3||!peek(r.ExceptionInformation[2]+12,types)||!peek(types+4,first)||!peek(first+4,type)||!peek(type+8,name))return "?";
+ name.back()=0;return name.data();
+}
+std::array<std::uintptr_t,12> throwsSeen{};std::size_t throwCount=0;
+void throw_note(const EXCEPTION_POINTERS* x){
+ const auto& r=*x->ExceptionRecord;const std::string name=r.ExceptionCode==CppException?cpp_exception_name(r):r.ExceptionCode==NoMemory?"STATUS_NO_MEMORY":"heap damaged";
+ const bool memory=r.ExceptionCode!=CppException||name.find("bad_alloc")!=std::string::npos||name.find("bad_array_new_length")!=std::string::npos||name.find("CMemoryException")!=std::string::npos;
+ if(!memory&&!hudStep)return;
+ char stack[700]{};std::size_t at=0;int found=0;std::uintptr_t place=r.ExceptionCode;
+ if(x->ContextRecord){const auto top=reinterpret_cast<std::uintptr_t>(reinterpret_cast<const NT_TIB*>(NtCurrentTeb())->StackBase);
+  for(std::uintptr_t sp=x->ContextRecord->Esp;sp+4<=top&&sp<x->ContextRecord->Esp+4096u&&found<12;sp+=4){const auto value=*reinterpret_cast<const std::uintptr_t*>(sp);char m[48]{};std::uintptr_t o=0;
+   if(value<0x10000||!crash_module(value,m,sizeof(m),o)||!_strnicmp(m,"ntdll",5)||!_strnicmp(m,"kernel",6)||!_strnicmp(m,"ucrtbase",8))continue;
+   if(found<4)place=place*31+value;
+   const int n=std::snprintf(stack+at,sizeof(stack)-at,"%s%s+0x%X",found?" ":"",m,static_cast<unsigned>(o));if(n<0||at+n>=sizeof(stack))break;at+=n;++found;}}
+ if(throwCount>=throwsSeen.size()||std::find(throwsSeen.begin(),throwsSeen.begin()+throwCount,place)!=throwsSeen.begin()+throwCount)return;throwsSeen[throwCount++]=place;
+ bool writable=false;for(int i=0;i<20&&!writable;++i){if(sessionLogLock.try_lock()){sessionLogLock.unlock();writable=true;}else Sleep(5);}if(!writable)return;   // thrown while this thread writes the log
+ const auto a=address_space();char line[1100]{};
+ std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FAULT %s code=%08X %.64s, step=%s, %llu MB free, largest free block %llu MB, stack=[%s] (often handled; the last line of a log: it was not)\n",memory?"memory":"exception",static_cast<unsigned>(r.ExceptionCode),name.c_str(),hudStep?hudStep:"-",a.free>>20,a.largest>>20,stack);session_log(line);
+}
 LONG WINAPI crash_vectored(EXCEPTION_POINTERS* x){
  if(!crashWritten&&x&&x->ExceptionRecord&&crash_fatal_code(x->ExceptionRecord->ExceptionCode)&&crash_first_chance_ours(reinterpret_cast<std::uintptr_t>(x->ExceptionRecord->ExceptionAddress))){crashWritten=true;char line[1400]{};crash_line(x,line,sizeof(line));const char* note="[STORYCOOP_RC4] CRASH reported at the first chance (before Steam's crash handler)\n";session_log(line);session_log(note);crash_dump(x);if(engine[81]){eng<void(__cdecl*)(const char*)>(81)(line);eng<void(__cdecl*)(const char*)>(81)(note);}}
+ else if(!crashWritten&&x&&x->ExceptionRecord&&crash_fatal_code(x->ExceptionRecord->ExceptionCode))fault_note(*x->ExceptionRecord);
+ else if(x&&x->ExceptionRecord&&(x->ExceptionRecord->ExceptionCode==CppException||x->ExceptionRecord->ExceptionCode==NoMemory||x->ExceptionRecord->ExceptionCode==HeapCorrupt))throw_note(x);
  return EXCEPTION_CONTINUE_SEARCH;
 }
 PVOID crashVectored=nullptr;
@@ -806,6 +903,60 @@ PVOID crashVectored=nullptr;
 void crash_install(){
  const auto previous=SetUnhandledExceptionFilter(&crash_filter);if(previous!=&crash_filter)crashPrevious=previous;
  if(crashVectored)RemoveVectoredExceptionHandler(crashVectored);crashVectored=AddVectoredExceptionHandler(1,&crash_vectored);
+}
+// --- A game that stands still (2026-12-27) ----------------------------------------------------------------
+// The same host's logs just end, on the first frames of two maps: a hang leaves no trace. While a map runs, a second
+// thread watches the main thread's beat (server frames, frames sent, the 50 ms timer, frames drawn). After 15 s without
+// one, and again after 60 s, it writes where the main thread is. The main thread is stopped only for the copy of its
+// stack: no lock is taken and nothing allocated in between (it may hold the heap's or the loader's lock). It ends
+// with the map (deactivate), so level loads are not watched and it is gone before the engine unloads this DLL; the
+// reference it holds keeps the DLL loaded should it ever outlive that.
+struct StallWatch {HANDLE thread=nullptr,stop=nullptr,main=nullptr;std::uintptr_t top=0;char map[40]{};unsigned long long first=15000,second=60000;DWORD step=1000;std::uintptr_t stack[4096]{};};
+StallWatch stallWatch;std::atomic<unsigned long long> stallBeat{0};
+void stall_beat(){stallBeat.store(GetTickCount64(),std::memory_order_relaxed);}
+void stall_report(unsigned long long quiet){
+ auto& s=stallWatch;CONTEXT c{};c.ContextFlags=CONTEXT_CONTROL;std::size_t n=0;
+ if(SuspendThread(s.main)==static_cast<DWORD>(-1))return;
+ const bool ok=GetThreadContext(s.main,&c)!=FALSE;
+ if(ok&&c.Esp<s.top)for(const auto* p=reinterpret_cast<const std::uintptr_t*>(c.Esp);n<4096&&reinterpret_cast<std::uintptr_t>(p)+4<=s.top;++p)s.stack[n++]=*p;
+ ResumeThread(s.main);if(!ok)return;
+ char out[1600]{},m[48]{};std::uintptr_t o=0;constexpr std::size_t size=sizeof(out);
+ int at=std::snprintf(out,size,"[STORYCOOP_RC4] STALL the game has stood still for %llu s on %s, in ",quiet/1000,s.map);
+ at+=crash_module(c.Eip,m,sizeof(m),o)?std::snprintf(out+at,size-at,"%s+0x%X",m,static_cast<unsigned>(o)):std::snprintf(out+at,size-at,"?");
+ at+=std::snprintf(out+at,size-at," last=[");
+ for(unsigned k=0;k<8;++k){const Crumb& b=crumbs[(crumbAt+k)&7u];if(b.phase)at+=std::snprintf(out+at,size-at,"%s %d %.31s; ",b.phase,b.entity,b.type);}
+ at+=std::snprintf(out+at,size-at,"] stack=[");
+ for(std::size_t i=0,found=0;i<n&&found<20&&at<1500;++i){if(s.stack[i]<0x10000||!crash_module(s.stack[i],m,sizeof(m),o)||!_strnicmp(m,"ntdll",5)||!_strnicmp(m,"kernel",6)||!_strnicmp(m,"ucrtbase",8))continue;
+  at+=std::snprintf(out+at,size-at,"%s%s+0x%X",found++?" ":"",m,static_cast<unsigned>(o));}
+ std::snprintf(out+at,size-at,"]\n");session_log(out);
+}
+DWORD WINAPI stall_main(void* self){
+ int said=0;
+ while(WaitForSingleObject(stallWatch.stop,stallWatch.step)==WAIT_TIMEOUT){
+  const auto beat=stallBeat.load(std::memory_order_relaxed),now=GetTickCount64(),quiet=now>beat?now-beat:0;
+  if(quiet<stallWatch.first){if(said)session_log("[STORYCOOP_RC4] STALL over: the game goes on\n");said=0;continue;}
+  if(!said||(said==1&&quiet>=stallWatch.second)){++said;stall_report(quiet);}
+ }
+ FreeLibraryAndExitThread(static_cast<HMODULE>(self),0);
+}
+void stall_stop(){
+ auto& s=stallWatch;if(!s.thread)return;SetEvent(s.stop);
+ if(WaitForSingleObject(s.thread,5000)!=WAIT_OBJECT_0)return;   // still in use: left as it is
+ CloseHandle(s.thread);CloseHandle(s.stop);CloseHandle(s.main);s.thread=s.stop=s.main=nullptr;
+}
+void stall_start(const char* map){
+ stall_stop();auto& s=stallWatch;if(s.thread)return;HMODULE self=nullptr;
+ if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(&stall_main),&self))return;
+ std::snprintf(s.map,sizeof(s.map),"%s",map);s.top=reinterpret_cast<std::uintptr_t>(reinterpret_cast<const NT_TIB*>(NtCurrentTeb())->StackBase);stall_beat();
+ s.stop=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+ if(s.stop&&DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&s.main,THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,0))s.thread=CreateThread(nullptr,0,&stall_main,self,0,nullptr);
+ if(!s.thread){if(s.stop)CloseHandle(s.stop);if(s.main)CloseHandle(s.main);s.stop=s.main=nullptr;FreeLibrary(self);}
+}
+// The host's own first picture of a map: a log that ends before this line stopped while the map was being drawn for the first time.
+unsigned long long frameMapAt=0;
+void frame_drawn(){
+ stall_beat();if(!frameMapAt)return;
+ char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FRAME the first picture of %s is drawn, %.1f s after its start\n",stallWatch.map,static_cast<double>(GetTickCount64()-frameMapAt)/1000.0);frameMapAt=0;session_log(line);
 }
 // v0.4: the engine unloads this DLL when the game quits; both handlers point
 // into it, so they leave first (DllMain, adapter.cpp). A vectored handler left

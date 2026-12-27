@@ -1339,14 +1339,85 @@ void boss_frame(){
 // (game_zone_player sc4_final_zone -> sc4_final_count, limit 2, -> s4_nightmare).
 // Alone, both counts stop at 1. The limit (game_counter LimitValue = pev->health)
 // follows the players in the game, 1 to 4, every frame of that map.
+// 2026-12-27 (Katz: "game freezes and crashes after the chapter 0 train cutscene", four players): the limit followed
+// the players, but the end's own move (kunitei2 -> sc3_party_346_*) carries two of them only, so the end zone counted 2
+// of 3 or 4 and the level change never came: everyone stayed in the dark. party_moves_ready now gives every "party of
+// two" move of the RC3 maps a place for the third and fourth player too. The limit is what the game's zone will count:
+// every player edict, also the one a player who left keeps until the next map. And a count that was asked for and
+// stays short for a second (somebody is not in the zone, whatever the reason) goes on with those who are there.
+struct PartyCount {float since=-1;bool done=false;};
+std::map<std::string,PartyCount> partyCounts;
 int partyLimitLogged=-1;
 void party_counters_frame(){
  if(!verified||!globals||std::strcmp(map_name(),"cof_campaign_story4"))return;
- const int n=(std::max)(1,(std::min)(4,static_cast<int>(connected_players().size())));
+ int n=0;for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(e)&&!std::strcmp(classname(e),"player"))++n;}
+ n=(std::max)(1,(std::min)(4,n));const float now=load<float>(globals,0);
  for(const char* name:{"sc3_ready_count","sc4_final_count"}){
-  Edict* c=nullptr;for(int k=0;k<4;++k){c=find_next(c,"targetname",name);if(!c)break;auto v=vars(c);if(v&&!std::strcmp(classname(c),"game_counter")&&load<float>(v,0x164)!=static_cast<float>(n))store(v,0x164,static_cast<float>(n));}
+  Edict* c=nullptr;for(int k=0;k<4;++k){c=find_next(c,"targetname",name);if(!c)break;auto v=vars(c);if(!v||std::strcmp(classname(c),"game_counter")||(load<unsigned>(v,0x1a8)&0x40000000u))continue;
+   auto& s=partyCounts[name];if(s.done)continue;
+   if(load<float>(v,0x164)!=static_cast<float>(n))store(v,0x164,static_cast<float>(n));
+   if(load<float>(v,0x168)<=0){s.since=-1;continue;}   // the zone has not counted yet (USE_SET writes the players inside)
+   if(s.since<0||now<s.since){s.since=now;continue;}if(now-s.since<1.f)continue;
+   const auto players=connected_players();const char* target=string_at(load<int>(v,0x1cc));if(players.empty()||!target||!*target||!original[3])continue;
+   s.done=true;store(v,0x164,99.f);const std::string to=target;const int inside=static_cast<int>(load<float>(v,0x168));
+   char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PROLOGUE %s counted %d of %d player(s) for a second: going on\n",name,inside,n);log(line);
+   Edict* t=nullptr;for(int used=0;used<8&&(t=find_next(t,"targetname",to.c_str()))!=nullptr;++used)native<void(__cdecl*)(Edict*,Edict*)>(3)(t,players.front());
+   break;}
  }
  if(partyLimitLogged!=n){partyLimitLogged=n;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PROLOGUE ready and final counts wait for %d player(s)\n",n);log(line);}
+}
+// The RC3 map build turned the story teleports of cof_campaign_story4, s4_nightmare and s4_start into "party" moves:
+// a zone Uses the counters sc3_party_N_count once per player, limit 1 fires sc3_party_N_move0 for the first, limit 2
+// move1 for the second. Nothing answered to the third and fourth. Once per map each such move gets the missing counters
+// (limits 3 and 4) with their own cof_teleport and destination, all native entities, so they run in the same instant as
+// the map's two. The place is chosen when the move runs (party_lookup, the zone's reset 0.01 s before it), because the
+// scenes switch walls around the landings (s4_start "block" goes, s4_nightmare "walltoggle" comes): the nearest clear
+// standing spot beside the first one's, away from the others' (collision is the game's own on the two opening maps).
+// With no such spot, or at a holding point the map itself shares (dest0 = dest1, in the dark, no floor claimed), the
+// third stands on the first one's place and the fourth on the second's.
+constexpr int PartySlots=4;
+bool partyMovesDone=false;
+Edict* party_entity(const char* type,std::vector<std::pair<std::string,std::string>> keys){SpawnRecord r;r.type=type;r.keys=std::move(keys);return pickup_spawn(r);}
+bool party_spot(const std::vector<std::array<float,3>>& taken,std::array<float,3>& out){
+ const auto& first=taken.front();
+ for(float radius:{36.f,48.f,64.f,80.f,96.f,128.f})for(int k=0;k<16;++k){
+  const float angle=static_cast<float>(k)*6.2831853f/16.f;const std::array<float,3> at{first[0]+radius*std::cos(angle),first[1]+radius*std::sin(angle),first[2]};
+  if(std::any_of(taken.begin(),taken.end(),[&](const std::array<float,3>& t){return std::fabs(t[0]-at[0])<34.f&&std::fabs(t[1]-at[1])<34.f;}))continue;
+  if(landing_clear(first,at,nullptr)){out=at;return true;}}
+ return false;
+}
+void party_moves_ready(){
+ if(partyMovesDone||!verified||!globals)return;partyMovesDone=true;const char* map=map_name();
+ if(std::strcmp(map,"cof_campaign_story4")&&std::strcmp(map,"s4_nightmare")&&std::strcmp(map,"s4_start"))return;
+ std::map<std::string,std::set<int>> moves;Edict* c=nullptr;
+ for(int n=0;n<256&&(c=find_next(c,"classname","game_counter"))!=nullptr;++n){
+  const std::string name=targetname(c);if(name.rfind("sc3_party_",0)||name.size()<17||name.compare(name.size()-6,6,"_count"))continue;
+  moves[name.substr(0,name.size()-6)].insert(static_cast<int>(load<float>(vars(c),0x164)));}
+ for(const auto& [prefix,limits]:moves){
+  std::vector<std::array<float,3>> taken;std::string angles="0 0 0";
+  for(int k=0;k<2;++k){Edict* d=find_next(nullptr,"targetname",(prefix+"_dest"+std::to_string(k)).c_str());auto v=d?vars(d):nullptr;if(!v)break;
+   taken.push_back({load<float>(v,8),load<float>(v,12),load<float>(v,16)+37.f});if(!k){char a[40]{};std::snprintf(a,sizeof(a),"0 %.2f 0",load<float>(v,0x54));angles=a;}}
+  if(taken.size()!=2||!limits.count(1)||!limits.count(2))continue;int added=0;
+  for(int k=3;k<=PartySlots;++k){
+   if(limits.count(k))continue;const auto& at=taken[static_cast<std::size_t>(k-1)%2];
+   const std::string n=std::to_string(k-1),dest=prefix+"_dest"+n,move=prefix+"_move"+n;char o[96]{};std::snprintf(o,sizeof(o),"%.2f %.2f %.2f",at[0],at[1],at[2]-37.f);
+   if(party_entity("info_teleport_destination",{{"targetname",dest},{"origin",o},{"angles",angles}})&&party_entity("cof_teleport",{{"targetname",move},{"target",dest}})
+    &&party_entity("game_counter",{{"targetname",prefix+"_count"},{"frags","0"},{"health",std::to_string(k)},{"target",move}}))++added;}
+  char line[240]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PARTY %s moves %d player(s)\n",prefix.c_str(),2+added);log(line);
+ }
+}
+// The game looks up "sc3_party_N_reset" (its counters' reset) right before the zone moves everyone.
+void party_lookup(Edict* start,const char* key,const char* value,Edict* found){
+ if(start||!partyMovesDone||!key||!value||std::strcmp(key,"targetname")||std::strncmp(value,"sc3_party_",10)||!live(found)||std::strcmp(classname(found),"game_counter_set"))return;
+ std::string prefix=value;if(prefix.size()<17||prefix.compare(prefix.size()-6,6,"_reset"))return;prefix.resize(prefix.size()-6);
+ std::vector<std::array<float,3>> taken;std::string spots;
+ for(int k=0;k<PartySlots;++k){
+  Edict* d=find_next(nullptr,"targetname",(prefix+"_dest"+std::to_string(k)).c_str());auto v=d?vars(d):nullptr;if(!v)return;
+  std::array<float,3> at{load<float>(v,8),load<float>(v,12),load<float>(v,16)+37.f};
+  if(k>=2){at=taken[static_cast<std::size_t>(k)%2];const bool own=taken[0]!=taken[1]&&party_spot(taken,at);for(int j=0;j<3;++j)store(v,8+j*4,at[j]-(j==2?37.f:0.f));
+   char t[80]{};std::snprintf(t,sizeof(t)," %d %s %.0f %.0f %.0f",k+1,own?"at":"shares",at[0],at[1],at[2]);spots+=t;}
+  taken.push_back(at);}
+ char line[240]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] PARTY %s runs; player%s\n",prefix.c_str(),spots.c_str());log(line);
 }
 
 // --- Waiting for players on s4_start and s4_nightmare (v0.5.3) ----------------------------
@@ -1359,24 +1430,38 @@ void party_counters_frame(){
 // counter's targets are Used with the first player as activator and its limit
 // is raised, so a later join never starts it twice). Both players in: the
 // counter fires on its own as before.
+// 2026-12-27 (four players): the limit of 2 also started the scene as soon as the second player was in, while the third
+// and fourth were still loading: their games got the scene's camera and all its messages in the middle of the load
+// (docs/V0109_RELEASE.md section 3, "third player crashes after joining", is the same case with a running scene). The
+// counter never fires on its own any more (limit 99 from the map's first frame); the scene starts once every client
+// slot in use (slot_connected: in, loading or reconnecting) has its player in, 60 s at most. A lone player still gets
+// the 5 s, and so does a party that is smaller than it was on the map before (somebody's reconnect may be on its way).
 struct JoinWait {float since=-1;int shown=-1;bool done=false;};
-JoinWait joinWait;
+JoinWait joinWait;int joinWaitExpected=0;   // the players who were in when the last map ended
+bool slot_connected(int i);   // below
+bool waiting_for_players(){return loadWait.armed||(!joinWait.done&&(!std::strcmp(map_name(),"s4_start")||!std::strcmp(map_name(),"s4_nightmare")));}
 void join_wait_frame(){
  if(!verified||!globals||joinWait.done||(std::strcmp(map_name(),"s4_start")&&std::strcmp(map_name(),"s4_nightmare")))return;
  Edict* c=find_next(nullptr,"targetname","game_playerjoin");auto v=c?vars(c):nullptr;
- if(!v||std::strcmp(classname(c),"game_counter")||(load<unsigned>(v,0x1a8)&0x40000000u)||load<float>(v,0x168)>=load<float>(v,0x164)){joinWait.done=true;return;}   // fired (FL_KILLME) or full
+ if(!v||std::strcmp(classname(c),"game_counter")||(load<unsigned>(v,0x1a8)&0x40000000u)){joinWait.done=true;return;}   // fired (FL_KILLME)
+ if(load<float>(v,0x164)!=99.f){if(load<float>(v,0x168)>=load<float>(v,0x164)){joinWait.done=true;return;}store(v,0x164,99.f);}
  // The count itself says a player is in (the game counts a player when their HUD
  // starts); s4_nightmare is a passive map where the adapter tracks no clients.
  std::vector<Edict*> ready=connected_players();if(ready.empty()||load<float>(v,0x168)<1.f)return;
- const float now=load<float>(globals,0);if(joinWait.since<0)joinWait.since=now;
- const int left=5-static_cast<int>(now-joinWait.since);
- static const unsigned char white[4]={230,230,230,255};
- if(left>0){if(left!=joinWait.shown){joinWait.shown=left;char text[64]{};std::snprintf(text,sizeof(text),"Waiting for players  %d",left);for(auto e:ready)hud_text(e,3,-1.f,0.6f,white,1.5f,text,0.f);}return;}
- joinWait.done=true;store(v,0x164,99.f);
+ const float now=load<float>(globals,0);if(joinWait.since<0)joinWait.since=now;const float waited=now-joinWait.since;
+ int slots=0;for(int i=1;i<=load<int>(globals,0x90);++i)if(slot_connected(i))++slots;
+ const int in=(std::min)(static_cast<int>(load<float>(v,0x168)),static_cast<int>(ready.size())),all=(std::max)(slots,static_cast<int>(ready.size()));
+ const bool settled=in>1&&in>=joinWaitExpected;
+ if(waited<60.f&&(in<all||(!settled&&waited<5.f))){
+  const int left=5-static_cast<int>(waited),show=in<all?1000+static_cast<int>(waited):left;static const unsigned char white[4]={230,230,230,255};
+  if(show!=joinWait.shown){joinWait.shown=show;char text[64]{};if(in<all)std::snprintf(text,sizeof(text),"Waiting for players  %d/%d",in,all);else std::snprintf(text,sizeof(text),"Waiting for players  %d",left);
+   for(auto e:ready)hud_text(e,3,-1.f,0.6f,white,1.5f,text,0.f);}
+  return;}
+ joinWait.done=true;static const unsigned char white[4]={230,230,230,255};
  for(auto e:ready)hud_text(e,3,-1.f,0.6f,white,1.5f,"",0.f);
- const char* target=string_at(load<int>(v,0x1cc));int used=0;
+ const char* target=string_at(load<int>(v,0x1cc));int used=0;entity_retire(c);   // gone once used, as the game's own (spawnflag 1): a kept or saved map never starts the scene again
  if(target&&*target)for(Edict* t=find_next(nullptr,"targetname",target);t&&used<8;t=find_next(t,"targetname",target),++used)native<void(__cdecl*)(Edict*,Edict*)>(3)(t,ready.front());
- char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] JOINWAIT %s: scene started with %d player(s) after 5 s (%d target(s))\n",map_name(),static_cast<int>(ready.size()),used);log(line);
+ char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] JOINWAIT %s: scene started with %d of %d player(s) after %.1f s (%d target(s))\n",map_name(),in,all,waited,used);log(line);
 }
 
 // --- Nightmare camera rooms (s4_nightmare) ----------------------------------------------
@@ -1866,7 +1951,8 @@ void skip_show(const char* text,float hold=3.f){
 void skip_prompt_clear(){if(skipPromptShown)skip_show("",0.1f);}
 bool skip_viewing(Edict* e);
 // v0.7.1: those watching decide. A player the camera does not hold can neither vote nor block the others.
-int skip_needed(){int n=0;for(auto e:connected_players())if(skip_ready(e)&&view_alive(e)&&skip_viewing(e))++n;return n;}
+// A player with another window in front can't press R: the others' votes are enough (2026-12-27).
+int skip_needed(){int n=0;for(auto e:connected_players())if(!player_away(e)&&skip_ready(e)&&view_alive(e)&&skip_viewing(e))++n;return n;}
 // Held by a scene camera: a native lease, or the running camera a late joiner was given (camera_join).
 bool skip_viewing(Edict* e){
  if(!scoped())return skipScene.active;if(skipScene.everyone||lease_camera(e))return true;auto it=clientViews.find(e);auto v=it==clientViews.end()?nullptr:camera_resolve(it->second);
@@ -2099,7 +2185,7 @@ bool skip_pressed(Edict* e,const void* command){
 // spot and the final count changes level to s4_nightmare, as at the intro's end.
 struct PrologueSkip {bool offered=false,done=false;float nextShow=0;std::set<std::pair<Edict*,int>> votes;};
 PrologueSkip prologueSkip;
-std::vector<Edict*> prologue_voters(){std::vector<Edict*> out;for(auto e:connected_players())if(view_alive(e))out.push_back(e);return out;}
+std::vector<Edict*> prologue_voters(){std::vector<Edict*> out;for(auto e:connected_players())if(view_alive(e)&&!player_away(e))out.push_back(e);return out;}
 void prologue_show(const char* text){static const unsigned char white[4]={230,230,230,255};for(auto e:connected_players())hud_text(e,3,0.02f,SkipTextY,white,3.f,text,0.1f);}
 void prologue_count_show(){char text[64]{};std::snprintf(text,sizeof(text),"Press R to skip  %d/%d",static_cast<int>(prologueSkip.votes.size()),static_cast<int>(prologue_voters().size()));prologue_show(text);}
 void prologue_skip_frame(){
@@ -2980,4 +3066,4 @@ void lag_restore(){
 }
 void lag_reset(){lagTracks.clear();lagMoved.clear();lagAttack.clear();lagLogged.clear();}
 void parity_map_changed();   // parity-runtime.hpp
-void coop_map_changed(){lag_reset();parity_map_changed();followDone=0;bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void coop_map_changed(){lag_reset();parity_map_changed();followDone=0;bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;partyMovesDone=false;partyCounts.clear();joinWaitExpected=static_cast<int>(connected_players().size());joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}

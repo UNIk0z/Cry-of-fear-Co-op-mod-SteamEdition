@@ -132,31 +132,70 @@ int main(int argc,char** argv_){
  // Single player: inert.
  std::memset(world,0,0x200);store(globals,0x90,1);model_activate();assert(load<int>(world,0xe0)==0);store(globals,0x90,2);backend=nullptr;
 
+ // The guess for a partner whose game does not report its menu (an older version).
+ const auto holds=[](PauseState& s,bool paused,bool host,unsigned long long now){PauseWho w;w.host=host;w.unreported=true;return pause_step(s,paused,w,now)==PauseMove::Hold;};
  // Pause attribution, user scenario: the host pauses, the partner opens and
  // closes the menu (unpause) -> the host re-pauses; closing the host menu
  // resumes. Times are milliseconds.
- {PauseState s;assert(!pause_step(s,false,false,500));
-  assert(!pause_step(s,false,true,1000));assert(!pause_step(s,true,true,1040)&&!s.othersOpen);
-  assert(pause_step(s,false,true,9000)&&!s.othersOpen&&s.selfPending);
-  assert(!pause_step(s,true,true,9030)&&!s.selfPending&&!s.othersOpen);
-  assert(!pause_step(s,true,false,12000));assert(!pause_step(s,false,false,12020)&&!s.othersOpen);
-  assert(!pause_step(s,false,false,12500));}
+ {PauseState s;assert(!holds(s,false,false,500));
+  assert(!holds(s,false,true,1000));assert(!holds(s,true,true,1040)&&!s.othersOpen);
+  assert(holds(s,false,true,9000)&&!s.othersOpen&&s.selfPending);
+  assert(!holds(s,true,true,9030)&&!s.selfPending&&!s.othersOpen);
+  assert(!holds(s,true,false,12000));assert(!holds(s,false,false,12020)&&!s.othersOpen);
+  assert(!holds(s,false,false,12500));}
  // The host opened its menu but its own setpause is late: the guard helps after 250 ms.
- {PauseState s;assert(!pause_step(s,false,true,1000));assert(!pause_step(s,false,true,1200));assert(pause_step(s,false,true,1300));}
+ {PauseState s;assert(!holds(s,false,true,1000));assert(!holds(s,false,true,1200));assert(holds(s,false,true,1300));}
  // No re-pause while a new map is loading.
- {PauseState s;s.quietUntil=8000;s.othersOpen=true;assert(!pause_step(s,false,false,7000));assert(pause_step(s,false,false,8000));}
+ {PauseState s;s.quietUntil=8000;s.othersOpen=true;assert(!holds(s,false,false,7000));assert(holds(s,false,false,8000));}
  // Partner pauses first, the host opens and closes its menu -> stays paused;
  // the partner's own unpause resumes.
- {PauseState s;assert(!pause_step(s,false,false,1000));assert(!pause_step(s,true,false,2000)&&s.othersOpen);
-  assert(!pause_step(s,true,true,3000));assert(!pause_step(s,true,false,4000));assert(pause_step(s,false,false,4020)&&s.othersOpen);
-  assert(!pause_step(s,true,false,4060)&&!s.selfPending&&s.othersOpen);assert(!pause_step(s,false,false,9000)&&!s.othersOpen);assert(!pause_step(s,false,false,9500));}
+ {PauseState s;assert(!holds(s,false,false,1000));assert(!holds(s,true,false,2000)&&s.othersOpen);
+  assert(!holds(s,true,true,3000));assert(!holds(s,true,false,4000));assert(holds(s,false,false,4020)&&s.othersOpen);
+  assert(!holds(s,true,false,4060)&&!s.selfPending&&s.othersOpen);assert(!holds(s,false,false,9000)&&!s.othersOpen);assert(!holds(s,false,false,9500));}
  // A re-pause is issued at most once per second while a menu stays open.
- {PauseState s;s.lastHost=true;s.hostOpenAt=0;assert(pause_step(s,false,true,5000));assert(!pause_step(s,false,true,5500));assert(pause_step(s,false,true,6001));}
+ {PauseState s;s.lastHost=true;s.hostOpenAt=0;assert(holds(s,false,true,5000));assert(!holds(s,false,true,5500));assert(holds(s,false,true,6001));}
  // coop-fixes-009: "*paused*" on every screen, re-sent each second, cleared on resume.
  {PauseNotice n;assert(!pause_notice_step(n,false,100));assert(!std::strcmp(pause_notice_step(n,true,1000),"*paused*"));assert(!pause_notice_step(n,true,1500));
   assert(!std::strcmp(pause_notice_step(n,true,2000),"*paused*"));assert(!std::strcmp(pause_notice_step(n,false,2100),""));assert(!pause_notice_step(n,false,2200));}
  reset_players();pauseNotice={};pause_notice(true,1000);assert(std::count(lines.begin(),lines.end(),std::string("CLIENT:*paused*"))==2);
  pause_notice(false,1100);assert(std::count(lines.begin(),lines.end(),std::string("CLIENT:"))==2&&logged("PAUSE resumed"));
+
+ // 2026-12-27 (Katz: "when someone alt tabs the rest of players are stuck like this", "the host is stuck ... he put in 4
+ // players"): the whole guard against the engine's pause (host_cmd.c Host_Pause_f / Host_Unpause_f), 3 and 4 players.
+ // The server runs no frame while it is paused, so nothing the players wait for ends by itself.
+ for(int n=3;n<=4;++n){
+  static int paused=0;struct Menu {virtual void v0(){}virtual void v1(){}virtual void v2(){}virtual void v3(){}virtual void v4(){}virtual void v5(){}virtual void v6(){}virtual void v7(){}virtual void v8(){}virtual void v9(){}virtual void v10(){}virtual bool open(){return shown;}bool shown=false;};
+  static Menu menu;static unsigned long long at=0;const auto probeBefore=pauseProbe;const auto commandBefore=engine[39];const auto cvarBefore=engine[57];const auto useBefore=original[19];
+  engine[39]=reinterpret_cast<void*>(+[](const char* s){if(!std::strcmp(s,"setpause\n"))paused=1;if(!std::strcmp(s,"unpause\n"))paused=0;});
+  engine[57]=reinterpret_cast<void*>(+[](const char* c)->float{return !std::strcmp(c,"pausable")?1.f:cvar_get(c);});original[19]=reinterpret_cast<void*>(+[](Edict*){});
+  auto fresh=[&]{reset_players();for(int i=3;i<=n;++i){allocate(&entities[i],PlayerBytes);store(ev(&entities[i]),0x164,100.f);}store(globals,0x90,n);store(globals,0x0c,1);
+   paused=0;menu.shown=false;at+=100000;pause_reset();loadWait={};joinWait={};joinWait.done=true;pauseProbe={};pauseProbe.ready=true;pauseProbe.paused=&paused;pauseProbe.ui=&menu;};
+  auto run=[&](int ms){for(int t=0;t<ms;t+=20){at+=20;pause_run(at);}};
+  auto gone=[&](int i){allocations.erase(&entities[i]);mem.erase(&entities[i]);entities[i]={};store(&entities[i],0,1);};
+  auto host_menu=[&](bool open){menu.shown=open;paused=open?1:0;};   // GameUI sends setpause / unpause
+  auto away=[&](int i,int bits){argv={"sc_away",std::to_string(bits)};client_command(&entities[i]);argv.clear();};
+  auto check=[&](const char* what,int want){if(paused!=want){std::printf("%d players, %s: the server is %s\n",n,what,paused?"PAUSED (everyone is stuck)":"running");std::fflush(stdout);}assert(paused==want);};
+  // A menu a player is looking at pauses for everyone, as Katz asked (coop-fixes-005), and closing it goes on.
+  fresh();for(int i=1;i<=n;++i)away(i,0);run(1000);paused=1;away(n,1);run(5000);check("a player reads his menu",1);paused=0;away(n,0);run(5000);check("he closed it",0);
+  host_menu(true);away(1,1);run(5000);check("the host reads his menu",1);host_menu(false);away(1,0);run(5000);check("the host closed it",0);
+  // Alt-tab with the menu open: a joiner, then the host.
+  fresh();for(int i=1;i<=n;++i)away(i,0);paused=1;away(n,1);run(1000);away(n,3);run(2000);check("a joiner alt-tabbed out of his menu",0);
+  paused=1;away(2,1);run(2000);check("another one still reads his",1);paused=0;away(2,0);run(2000);check("and closes it",0);away(n,1);run(2000);check("back in front of his open menu",1);
+  fresh();for(int i=1;i<=n;++i)away(i,0);host_menu(true);away(1,1);run(1000);away(1,3);run(2000);check("the host alt-tabbed out of his menu",0);
+  // The game of a player with the menu open is gone (crash, kill, time-out): the engine never unpauses for him.
+  fresh();for(int i=1;i<=n;++i)away(i,0);paused=1;away(n,1);run(1000);gone(n);run(2000);check("he is gone with his menu open",0);
+  // The same while he was still loading: no ClientDisconnect either (host.c SV_DropClient: spawned only). The host opens
+  // and closes his menu to get out.
+  fresh();for(int i=1;i<=n;++i)away(i,0);gone(n);run(500);paused=1;run(2000);check("a loading player's pause",0);
+  host_menu(true);away(1,1);run(3000);host_menu(false);away(1,0);run(5000);check("the host closed his menu on the black screen",0);
+  // The skip of the prologue asks for the votes of those who are in front of their games.
+  fresh();for(int i=1;i<=n;++i)away(i,0);assert(static_cast<int>(prologue_voters().size())==n);lines.clear();away(n,2);assert(static_cast<int>(prologue_voters().size())==n-1&&logged("has another window in front"));away(n,0);assert(static_cast<int>(prologue_voters().size())==n&&logged("is back in the game's window"));
+  // Nobody's menu stops a map everyone waits on: StartFrame, and with it the wait and its 60 s, stands still while paused.
+  fresh();for(int i=1;i<=n;++i)away(i,0);loadWait.armed=true;loadWait.expected=n;host_menu(true);away(1,1);run(3000);check("a menu during the load wait",0);
+  loadWait={};run(3000);check("the menu after the wait",1);
+  fresh();for(int i=1;i<=n;++i)away(i,0);joinWait.done=false;paused=1;away(2,1);run(3000);check("a menu before the opening scene",0);
+  pauseProbe=probeBefore;engine[39]=commandBefore;engine[57]=cvarBefore;original[19]=useBefore;joinWait={};loadWait={};pause_reset();store(globals,0x90,2);
+ }
 
  // coop-fixes-013: the main menu (c_game_menu1) shows the credit and thanks
  // bottom-left once the menu client's commands arrive (CmdStart), then every
@@ -165,7 +204,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.3 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.
@@ -388,6 +427,29 @@ int main(int argc,char** argv_){
    assert(crash_vectored(&z)==EXCEPTION_CONTINUE_SEARCH&&!crashWritten&&lines.empty());
    d.ExceptionAddress=reinterpret_cast<void*>(0x1000);assert(crash_first_chance_ours(0x1000));}   // no module: code already unloaded
   assert(crash_vectored(&x)==EXCEPTION_CONTINUE_SEARCH&&crashWritten&&logged("CRASH code=C0000005")&&logged("first chance"));
+  // 2026-12-27: a fault outside the game is noted once; a main thread that stands still is named, and heard of again.
+  {const auto text=[]{std::string all;for(const auto& f:std::filesystem::directory_iterator(std::filesystem::path(gameDir)/"storycoop_logs"))if(f.path().extension()==".log"){std::ifstream in(f.path(),std::ios::binary);all.append(std::istreambuf_iterator<char>(in),{});}return all;};
+   const auto times=[&](const char* s){const auto all=text();int n=0;for(auto at=all.find(s);at!=std::string::npos;at=all.find(s,at+1))++n;return n;};
+   crashWritten=false;EXCEPTION_RECORD d{};d.ExceptionCode=EXCEPTION_ACCESS_VIOLATION;d.ExceptionAddress=reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetTickCount"));EXCEPTION_POINTERS z{&d,&c};
+   const int noted=times("FAULT code=C0000005");crash_vectored(&z);crash_vectored(&z);assert(!crashWritten&&times("FAULT code=C0000005")==noted+1);
+   stallWatch.first=300;stallWatch.second=700;stallWatch.step=50;stall_start("s4_start");frameMapAt=GetTickCount64();
+   for(int i=0;i<10;++i){stall_beat();Sleep(50);}assert(!times("STALL"));frame_drawn();frame_drawn();assert(times("FRAME the first picture of s4_start is drawn")==1);
+   Sleep(1200);assert(times("STALL the game has stood still")==2&&times("session-tests.exe+0x")>=2);stall_beat();Sleep(200);assert(times("STALL over")==1);
+   stall_stop();assert(!stallWatch.thread);Sleep(500);assert(times("STALL the game has stood still")==2);
+   for(int i=0;i<20;++i){stall_start("s4_start");stall_stop();}assert(!stallWatch.thread);stallWatch.first=15000;stallWatch.second=60000;stallWatch.step=1000;}
+  // 2026-12-27: a memory reservation that fails is named with what is left; other C++ exceptions only during the client's HUD setup.
+  {const auto text=[]{std::string all;for(const auto& f:std::filesystem::directory_iterator(std::filesystem::path(gameDir)/"storycoop_logs"))if(f.path().extension()==".log"){std::ifstream in(f.path(),std::ios::binary);all.append(std::istreambuf_iterator<char>(in),{});}return all;};
+   const auto times=[&](const char* s){const auto all=text();int n=0;for(auto at=all.find(s);at!=std::string::npos;at=all.find(s,at+1))++n;return n;};
+   const auto was=address_space();void* block=VirtualAlloc(nullptr,64u<<20,MEM_RESERVE,PAGE_NOACCESS);assert(block);const auto now=address_space();
+   assert(was.free-now.free>=(64ull<<20)&&was.free-now.free<(66ull<<20)&&now.largest<=was.largest&&was.largest<=was.free&&was.free<was.total);VirtualFree(block,0,MEM_RELEASE);
+   memory_line("at the map's start");assert(times("MEMORY at the map's start: ")==1&&times("largest free block")==1&&times("screen not known yet")==1);
+   crash_install();crashWritten=false;const auto big=[]{try{volatile std::size_t n=0x7f000000u;auto p=::operator new(n);::operator delete(p);assert(!"2 GB in one piece");}catch(const std::bad_alloc&){}};
+   for(int i=0;i<3;++i)big();assert(times("FAULT memory code=E06D7363 .?AVbad_alloc@std@@, step=-, ")==1&&!crashWritten);
+   const auto other=[]{try{throw std::runtime_error("x");}catch(const std::exception&){}};
+   other();assert(!times("FAULT exception"));hudStep="Cg start";other();other();hudStep=nullptr;assert(times("FAULT exception code=E06D7363 .?AVruntime_error@std@@, step=Cg start, ")==1);
+   try{try{throw std::runtime_error("y");}catch(...){hudStep="water";throw;}}catch(...){}hudStep=nullptr;assert(!crashWritten);   // a rethrow carries no type
+   {std::lock_guard<std::mutex> busy(sessionLogLock);const auto grow=[]{try{volatile std::size_t n=0x7e000000u;auto p=::operator new(n);::operator delete(p);}catch(const std::bad_alloc&){}};grow();}   // thrown inside session_log: no line, no deadlock
+   crash_uninstall();}
   crash_install();crash_install();assert(crashVectored);crash_uninstall();assert(!crashVectored);{auto f=SetUnhandledExceptionFilter(nullptr);assert(f!=&crash_filter);SetUnhandledExceptionFilter(f);}   // v0.4: gone before the DLL unloads
   bool dump=false;std::error_code error;for(const auto& item:std::filesystem::directory_iterator(std::filesystem::path(gameDir)/"storycoop_logs",error))if(item.path().extension()==".dmp"&&item.file_size()>0)dump=true;assert(dump);}
  // v0.13: the game's own Steam shutdown (client.dll's SteamAPI_Shutdown import) stops the relay first, then runs Steam's.

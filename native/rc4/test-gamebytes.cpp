@@ -58,6 +58,49 @@ std::vector<unsigned char> effect_light_of(const std::vector<unsigned char>& ima
  const int drawn=reinterpret_cast<int(__cdecl*)(int,void*,const char*)>(0x10060000)(0,entity.data(),"models/player/simon/simon.mdl");assert(drawn==1);
  std::vector<unsigned char> lights(at+0x4CC550,at+0x4CC550+32*0x7C);VirtualFree(at,0,MEM_RELEASE);return lights;
 }
+// 2026-12-27: the game's own InitHUD (1006FE00) and CCgWater::Init (10086890) run for real, without and with the HUDINIT steps
+// and the smaller buffer. What they call outside is written down: the same calls with the same values must come out.
+std::vector<std::string> hudCalls;std::vector<std::size_t> hudBuffers;std::array<unsigned,8> hudParameters{};int hudCvarWater=1;
+void hud_note(const char* f,...){char s[200]{};va_list a;va_start(a,f);std::vsnprintf(s,sizeof(s),f,a);va_end(a);hudCalls.push_back(s);}
+int __cdecl hud_hardware(){return 1;}
+float __cdecl hud_cvar(const char* n){return std::strcmp(n,"cg_water")?0.f:static_cast<float>(hudCvarWater);}
+void __cdecl hud_print(const char* s,...){hud_note("print %s",s);}
+void __fastcall hud_was_textures(void* self,void*){hud_note("textures %p",self);store(self,4,2000);}
+void __fastcall hud_was_shadow(void* self,void*){hud_note("shadow %p",self);}
+void __fastcall hud_was_stop(void* self,void*){hud_note("cg stop %p",self);}
+bool __fastcall hud_was_start(void* self,void*){hud_note("cg start %p",self);return true;}
+void* __cdecl hud_new(std::size_t n){hudBuffers.push_back(n);return std::malloc(n?n:1);}
+void __cdecl hud_delete(void* p){hud_note("free");std::free(p);}
+void WINAPI hud_bind(unsigned t,unsigned n){hud_note("bind %x %u",t,n);}
+void WINAPI hud_parameter(unsigned t,unsigned k,int v){hud_note("parameter %x %x %x",t,k,v);}
+void WINAPI hud_copy(unsigned t,int l,unsigned f,int x,int y,int w,int h,int b){hud_note("copy %x %d %x %d %d %d %d %d",t,l,f,x,y,w,h,b);}
+void WINAPI hud_image(unsigned t,int l,int i,int w,int h,int b,unsigned f,unsigned k,const unsigned char* d){hud_note("image %x %d %x %d %d %d %x %x %u %u",t,l,i,w,h,b,f,k,d[2*(256*7+9)],d[2*(256*7+9)+1]);}
+const char* WINAPI hud_string(unsigned n){hud_note("string %x",n);return "GL_ARB_multitexture GL_EXT_abgr";}
+void WINAPI hud_unit(unsigned t){hud_note("unit %x",t);}
+void* WINAPI hud_address(const char* n){hud_note("address %s",n);return reinterpret_cast<void*>(&hud_unit);}
+char* __cdecl hud_copy_text(const char* s){static char b[80];strcpy_s(b,s);return b;}
+void __fastcall hud_push(void*,void*,const void* t){hud_note("listed %x",load<int>(t,0x34));}
+int __cdecl hud_noise(const char* f,int m,int t){hud_note("noise %s %d %d",f,m,t);return 1;}
+void* __fastcall hud_program(void* self,void*,const char* f,int k){static std::array<unsigned char,64> p[4];static int n=0;hud_note("program %p %s %d",self,f,k);auto& b=p[n++&3];store(b.data(),0x24,77);return b.data();}
+void* __cdecl hud_named(int p,const char* n){hud_note("named %d %s",p,n);return &hudParameters[0];}
+void hud_run(const std::vector<unsigned char>& image,bool ours,int width,int height,int water){
+ auto at=reinterpret_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(ClientPreferredBase),image.size(),MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE));
+ if(at!=reinterpret_cast<unsigned char*>(ClientPreferredBase)){std::puts("FAIL no room for client.dll at its base");std::exit(1);}
+ std::memcpy(at,image.data(),image.size());hudCalls.clear();hudBuffers.clear();hudCvarWater=water;
+ const auto put=[](std::uint32_t va,auto v){std::memcpy(reinterpret_cast<void*>(va),&v,sizeof(v));};
+ const auto hook=[&](std::uint32_t va,auto f){put(va,static_cast<unsigned char>(0xe9));put(va+1,static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(reinterpret_cast<const void*>(f))-(va+5)));};
+ static std::vector<unsigned char> hud,port;hud.assign(0x4000,0);port.assign(0x4000,0);
+ put(0x101B26E0,&light_clock);put(0x101B2644,&hud_cvar);put(0x101B2600,port.data());put(0x10545850,&hud_hardware);put(0x101B26A8,&hud_print);put(0x101B26AC,&hud_print);
+ put(0x1018F430,width);put(0x1018F434,height);put(0x1018FE8C,5000);
+ put(0x1013A1D0,&hud_bind);put(0x1013A23C,&hud_parameter);put(0x1013A1E0,&hud_copy);put(0x1013A240,&hud_image);put(0x1013A21C,&hud_string);put(0x1013A22C,&hud_address);
+ hook(0x10089840,&hud_was_textures);hook(0x1008A210,&hud_was_shadow);hook(0x10086640,&hud_was_stop);hook(0x10086670,&hud_was_start);
+ hook(0x100B42B2,&hud_new);hook(0x100B42BB,&hud_delete);hook(0x1010D34B,&hud_copy_text);hook(0x1008A330,&hud_push);hook(0x10069630,&hud_noise);hook(0x100863F0,&hud_program);hook(0x100D2751,&hud_named);
+ if(ours){clientImage=at;clientImageSize=image.size();hud_steps_patch();assert(hudStepsOn&&at[0x88184]==0x33);}
+ int mark=0x5a5a;reinterpret_cast<void(__cdecl*)(void*,const char*,int,void*)>(0x1006FE00)(hud.data(),"InitHUD",0,nullptr);assert(mark==0x5a5a);
+ if(ours){const auto lines=hudCalls.size();const int steps=hudSteps;reinterpret_cast<void(__thiscall*)(void*)>(0x10086890)(reinterpret_cast<void*>(0x10545078));assert(hudSteps==steps);hudCalls.resize(lines);hudBuffers.resize(hudBuffers.size()/2);   // the water alone (the game calls it so in play): no step lines
+  std::string why;assert(hud_steps(false,why));hudStepsOn=false;auto spare=image;std::memcpy(spare.data()+0x88184,at+0x88184,4);assert(!std::memcmp(at+0x6FF00,spare.data()+0x6FF00,0x40)&&!std::memcmp(at+0x86A00,spare.data()+0x86A00,0x240));clientImage=nullptr;clientImageSize=0;}
+ VirtualFree(at,0,MEM_RELEASE);
+}
 }
 int main(int argc,char** argv){
  if(argc<2||!std::filesystem::is_regular_file(std::filesystem::path(argv[1])/"cl_dlls"/"client.dll")){std::puts("SKIP patch lists: no game folder given");return 0;}
@@ -93,6 +136,25 @@ int main(int argc,char** argv){
   const auto lights=effect_light_of(after,73);int lit=0;for(int l=0;l<32;++l){const auto* d=lights.data()+l*0x7C;if(!load<int>(d,0x24))continue;++lit;
    assert(load<int>(d,0x24)==2&&load<float>(d,0xC)==220.f&&load<float>(d,0x34)==0.f&&load<float>(d,0x1C)>12.5f);for(int k=0;k<3;++k)assert(load<float>(d,k*4)==200.f+k&&load<float>(d,0x10+k*4)==0.4f);}
   assert(lit==1);std::puts("PASS lantern: its own part and its light on a teammate");}
+ // 2026-12-27: the HUD setup of a map start, step by step.
+ {const auto file=std::filesystem::temp_directory_path()/("storycoop-hudinit-"+std::to_string(GetCurrentProcessId())+".log");
+  for(const auto& [w,h,tw,th]:std::vector<std::array<int,4>>{{1280,720,2048,1024},{1920,1080,2048,2048},{2560,1440,4096,2048},{3840,2160,4096,4096}})for(const int water:{1,0}){
+   sessionLogTried=true;sessionLog.open(file,std::ios::trunc);
+   hud_run(client,false,w,h,water);const auto was=hudCalls;const auto before=hudBuffers;hud_run(client,true,w,h,water);
+   for(std::size_t i=0;i<(std::max)(was.size(),hudCalls.size());++i)if(i>=was.size()||i>=hudCalls.size()||was[i]!=hudCalls[i]){std::printf("FAIL call %u: %s / %s\n",static_cast<unsigned>(i),i<was.size()?was[i].c_str():"-",i<hudCalls.size()?hudCalls[i].c_str():"-");return 1;}
+   assert(!was.empty());const std::size_t big=static_cast<std::size_t>(tw)*th*4;
+   if(water){assert((before==std::vector<std::size_t>{big,big,256*256*4,big}&&hudBuffers==std::vector<std::size_t>{0,0,0,0}));assert(std::count_if(was.begin(),was.end(),[](const std::string& s){return s.rfind("program ",0)==0;})==4);}
+   else assert(before.empty()&&hudBuffers.empty());
+   sessionLog.close();std::ifstream in(file);const std::string log((std::istreambuf_iterator<char>(in)),{});in.close();
+   std::vector<std::string> want{"HUDINIT 1 texture manager\n","HUDINIT 2 player shadow\n","HUDINIT 3 Cg stop\n","HUDINIT 4 Cg start\n","HUDINIT 5 water\n"};const std::string size=std::to_string(tw)+"x"+std::to_string(th);
+   if(water)for(const auto& s:{"HUDINIT 6 water texture "+size,"HUDINIT 7 water texture "+size,std::string("HUDINIT 8 water texture 256x256"),"HUDINIT 9 water texture "+size,std::string("HUDINIT 10 water picture textures/noise.tga"),
+    std::string("HUDINIT 11 water shader water_vp.cg"),std::string("HUDINIT 12 water shader "),std::string("HUDINIT 13 water shader "),std::string("HUDINIT 14 water shader black_vp.cg")})want.push_back(s);
+   want.push_back(water?"HUDINIT done, 14 steps in ":"HUDINIT done, 5 steps in ");
+   std::size_t at=log.find("MEMORY at the client's HUD setup: ");assert(at!=std::string::npos&&log.find("screen "+std::to_string(w)+"x"+std::to_string(h)+"\n",at)!=std::string::npos);
+   for(const auto& s:want){at=log.find(s,at);if(at==std::string::npos){std::printf("FAIL no line: %s\n%s",s.c_str(),log.c_str());return 1;}}
+   assert(!hudStep);}
+  std::error_code error;std::filesystem::remove(file,error);sessionLogTried=false;
+  std::puts("PASS client HUD setup: the same calls with the steps logged, and no unused water buffers");}
  // In the order the game runs them: the co-op menu first, then each box and the hold on top of it.
  apply("client_patches",client_patches(),client);
  for(const auto& [name,list]:std::vector<std::pair<const char*,std::vector<ClientPatch>>>{{"join_box_patches",join_box_patches()},{"model_box_patches",model_box_patches()},{"menu_hold_patches",menu_hold_patches()}}){apply(name,list,client);apply(name,list,client,true);}

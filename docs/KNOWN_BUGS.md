@@ -2,6 +2,10 @@
 
 Canonical issue history: [BUG_TRACKER.md](BUG_TRACKER.md), newest section first.
 
+**v0.14.3 (2026-12-27, Claude), Katz: when someone alt-tabs the others are stuck; fixed in code by fixture only, not run in game:** a menu left open by a player who alt-tabbed, dropped or was loading kept the server paused. Every player needs the new build. The host's crash after it is not explained. See the top of NEXT_SESSION.md, point 7.
+
+**v0.14.3 (2026-12-27, Claude), Katz: four players freeze and crash after the Chapter 0 train scene; the freeze is fixed in code by fixture only, not run in game:** the exit waited for every player but only two were moved to it. The crash itself is not explained: no log of that game. See the top of NEXT_SESSION.md and [PARTY_AUDIT.md](PARTY_AUDIT.md).
+
 **v0.14.2 (2026-12-25, Claude), Katz: the park cabins on the way back for the first fuse shut after a save and load; unseen walls at monster entrances; host faster than the joiner; branch swings that miss; the lantern drawn as a phone without light; fixed in code by fixture only, not run in game:** see [V0142_RELEASE.md](V0142_RELEASE.md) and NEXT_SESSION.md.
 
 **v0.14.1 (2026-12-23, Claude), Katz: the tram's window on s4_buscity whole again on the way back for the second fuse; no fuses at the metro door in Chapter 5; the FPS drop with Flashlight on F; "server shutdown" with DownPour on; fixed in code by fixture only, not run in game:** see [V0141_RELEASE.md](V0141_RELEASE.md) and NEXT_SESSION.md.

@@ -178,7 +178,71 @@ std::vector<ClientPatch> lantern_patches(){
   {0x100602AE,{0x00,0x00,0xc8,0x42},{0x00,0x00,0x5c,0x43},false},{0x100602B5,{0x00,0x00,0x7e,0x43},grey,false},
   {0x100602BC,{0x00,0x00,0x72,0x43},grey,false},{0x100602C3,{0x00,0x00,0x40,0x43},grey,false}};
 }
+// 2026-12-27 (a host's game stops on the first map he hosts; his qconsole.log ends inside this function): the client's HUD
+// setup at every map start, CHud::MsgFunc_InitHUD (1006FE00), restarts the texture manager, Cg and the water shader.
+//  - Its calls go through the functions below, which write a HUDINIT line before each step and one at the end, then make the
+//    same call. The last HUDINIT line of a log that ends there names the step.
+//  - CTextureManager::CreateTexture (10088140) reserves width*height*4 bytes and frees them again without ever using them: for
+//    the water's screen-sized textures 32 MB in one piece at 2560x1440 and 64 MB at 3840x2160, of the game's 2 GB. It now
+//    asks for 0 bytes ("shl eax,2; push eax" becomes "xor eax,eax; push eax; nop"). The textures and the picture are the same.
+std::vector<ClientPatch> texture_buffer_patches(){return {{0x10088184,{0xc1,0xe0,0x02,0x50},{0x33,0xc0,0x50,0x90},false}};}
+unsigned long long hudSetupAt=0;int hudSteps=0;
+void hud_step(const char* step,const char* detail=""){
+ hudStep=step;crumb(step);char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUDINIT %d %s%s%.90s\n",++hudSteps,step,*detail?" ":"",detail);session_log(line);
+}
+template<class T> T client_code(std::uint32_t va);
+void __fastcall hud_textures(void* self,void*){
+ hudSetupAt=GetTickCount64();hudSteps=0;memory_line("at the client's HUD setup");hud_step("texture manager");client_code<void(__thiscall*)(void*)>(0x10089840)(self);
+}
+void __fastcall hud_shadow(void* self,void*){hud_step("player shadow");client_code<void(__thiscall*)(void*)>(0x1008A210)(self);}
+void __fastcall hud_cg_stop(void* self,void*){hud_step("Cg stop");client_code<void(__thiscall*)(void*)>(0x10086640)(self);}
+bool __fastcall hud_cg_start(void* self,void*){hud_step("Cg start");return client_code<bool(__thiscall*)(void*)>(0x10086670)(self);}
+void __fastcall hud_water(void* self,void*){
+ hud_step("water");client_code<void(__thiscall*)(void*)>(0x10086890)(self);hudStep=nullptr;crumb("hud setup done");
+ char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HUDINIT done, %d steps in %llu ms\n",hudSteps,GetTickCount64()-hudSetupAt);session_log(line);
+}
+// Inside the water step (it also runs outside a map start: no lines then).
+void __fastcall hud_water_texture(void* self,void*,int width,int height,unsigned* texture,unsigned target,unsigned format){
+ if(hudStep){char size[40]{};std::snprintf(size,sizeof(size),"%dx%d",width,height);hud_step("water texture",size);}
+ client_code<void(__thiscall*)(void*,int,int,unsigned*,unsigned,unsigned)>(0x10088140)(self,width,height,texture,target,format);
+}
+int __cdecl hud_water_noise(const char* file,int mode,int texture){if(hudStep)hud_step("water picture",file);return client_code<int(__cdecl*)(const char*,int,int)>(0x10069630)(file,mode,texture);}
+void* __fastcall hud_water_shader(void* self,void*,const char* file,int type){if(hudStep)hud_step("water shader",file);return client_code<void*(__thiscall*)(void*,const char*,int)>(0x100863F0)(self,file,type);}
+struct HudCall {std::uint32_t va,to;unsigned char op;const void* ours;};
+std::vector<ClientPatch> hud_step_patches(std::uint32_t base){
+ const auto address=[](auto f){return reinterpret_cast<const void*>(f);};
+ const HudCall calls[]={{0x1006FF0F,0x10089840,0xe8,address(&hud_textures)},{0x1006FF19,0x1008A210,0xe8,address(&hud_shadow)},{0x1006FF23,0x10086640,0xe8,address(&hud_cg_stop)},
+  {0x1006FF2D,0x10086670,0xe8,address(&hud_cg_start)},{0x1006FF38,0x10086890,0xe9,address(&hud_water)},
+  {0x10086A16,0x10088140,0xe8,address(&hud_water_texture)},{0x10086A3A,0x10088140,0xe8,address(&hud_water_texture)},{0x10086A5C,0x10088140,0xe8,address(&hud_water_texture)},{0x10086A80,0x10088140,0xe8,address(&hud_water_texture)},
+  {0x10086B24,0x10069630,0xe8,address(&hud_water_noise)},
+  {0x10086B38,0x100863F0,0xe8,address(&hud_water_shader)},{0x10086BA9,0x100863F0,0xe8,address(&hud_water_shader)},{0x10086BB9,0x100863F0,0xe8,address(&hud_water_shader)},{0x10086BCD,0x100863F0,0xe8,address(&hud_water_shader)}};
+ std::vector<ClientPatch> p;
+ for(const auto& c:calls){auto from=client_dword(c.to-(c.va+5)),to=client_dword(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(c.ours))-(base+(c.va-ClientPreferredBase)+5));
+  from.insert(from.begin(),c.op);to.insert(to.begin(),c.op);p.push_back({c.va,from,to,false});}
+ return p;
+}
+bool hudStepsOn=false;
 bool clientMenuTried=false;unsigned char* clientImage=nullptr;std::size_t clientImageSize=0;
+template<class T> T client_code(std::uint32_t va){return reinterpret_cast<T>(clientImage+(va-ClientPreferredBase));}
+// gHUD's screen size (ScreenWidth 1018F430, ScreenHeight 1018F434: CCgWater::Init reads both), 0 before the client's first setup.
+bool client_screen(int& width,int& height){
+ if(!clientImage||clientImageSize<0x18F438)return false;width=load<int>(clientImage,0x18F430);height=load<int>(clientImage,0x18F434);return width>0&&height>0&&width<=32768&&height<=32768;
+}
+bool hud_steps(bool on,std::string& why){
+ const auto base=reinterpret_cast<std::uint32_t>(clientImage);auto list=hud_step_patches(base);if(!on)for(auto& p:list)std::swap(p.from,p.to);
+ return patch_apply(list,clientImage,clientImageSize,base,why)!=0;
+}
+void hud_steps_patch(){
+ const auto base=reinterpret_cast<std::uint32_t>(clientImage);std::string why;
+ hudStepsOn=hud_steps(true,why);log(hudStepsOn?"[STORYCOOP_RC4] HUDINIT steps of the client's HUD setup go to this log\n":("[STORYCOOP_RC4] HUDINIT steps not logged: "+why+"\n").c_str());
+ why.clear();const bool spare=patch_apply(texture_buffer_patches(),clientImage,clientImageSize,base,why)!=0;log(spare?"[STORYCOOP_RC4] MEMORY unused water texture buffers off\n":("[STORYCOOP_RC4] MEMORY unused water texture buffers stay: "+why+"\n").c_str());
+}
+// Before the engine unloads this DLL: client.dll must not call into it any more (only if client.dll is still the same, loaded one).
+void hud_steps_unpatch(){
+ if(!hudStepsOn||!clientImage)return;hudStepsOn=false;HMODULE module=nullptr;
+ if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(clientImage),&module)||reinterpret_cast<unsigned char*>(module)!=clientImage)return;
+ std::string why;hud_steps(false,why);
+}
 // on: the join box texts and picture; off: the game's own again. Each site must
 // hold one of the two values; anything else changes nothing.
 bool join_box_text(bool on){
@@ -231,6 +295,16 @@ void skip_key_poll(bool gameuiActive){
  const SHORT state=keyState('R');const bool focused=pid==GetCurrentProcessId()&&!gameuiActive;
  if(focused&&!skipKeyDown&&(state&0x8001)!=0)eng<void(__cdecl*)(const char*)>(39)("cmd sc_skip\n");
  skipKeyDown=focused&&(state&0x8000)!=0;
+}
+// 2026-12-27: this game's menu and window, for the host's pause (session-runtime.hpp away_command). Sent when they
+// change, from the first "sc_report" of a co-op game on, and again with each one (once per map).
+int awaySent=-1;bool awayAsked=false;
+void away_report(bool gameuiActive){
+ auto foreground=reinterpret_cast<HWND(WINAPI*)()>(user32_proc("GetForegroundWindow"));auto owner=reinterpret_cast<DWORD(WINAPI*)(HWND,LPDWORD)>(user32_proc("GetWindowThreadProcessId"));
+ if(!awayAsked||!foreground||!owner||!engine[39])return;
+ DWORD pid=0;const HWND w=foreground();if(!w)return;owner(w,&pid);   // no window: one is just being switched
+ const int bits=(gameuiActive?1:0)|(pid==GetCurrentProcessId()?0:2);if(bits==awaySent)return;awaySent=bits;
+ eng<void(__cdecl*)(const char*)>(39)(("cmd sc_away "+std::to_string(bits)+"\n").c_str());
 }
 void qol_timer();void team_line_patch();void session_join_started(const std::string& target);void session_joined_report();   // qol-runtime.hpp (v0.9)
 std::uint64_t steam_own_id();   // relay-runtime.hpp (v0.12.1: sent with sc_mdl)
@@ -299,10 +373,11 @@ void second_weapon_timer(){
   char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SECONDWEAPON player %d is drawn with %.63s, body %d, sequence %d\n",i,m,load<int>(cur,0x64),load<int>(cur,0x2c));second_weapon_line(line);}
 }
 void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
+ stall_beat();
  // v0.7.1: R does not depend on the pause guard. A game whose engine or GameUI build is
  // not the pinned one had no R at all, and its player's missing vote blocked everybody.
  pause_probe();const bool active=pauseProbe.ready&&reinterpret_cast<bool(__thiscall*)(void*)>((*reinterpret_cast<void***>(pauseProbe.ui))[11])(pauseProbe.ui);
- skip_key_poll(active);if(pauseProbe.ready)menu_hold(active);
+ skip_key_poll(active);if(pauseProbe.ready){menu_hold(active);away_report(active);}
  second_weapon_timer();
  qol_timer();
  climb_keys_timer();
@@ -552,7 +627,7 @@ bool model_box_command(Edict* e,const char* command){
 // "sc_report", stuffed by the server of the game this player is in: runs in this player's own game, whoever hosts.
 void speed_own();   // parity-runtime.hpp
 void __cdecl model_report_send(){
- speed_own();
+ speed_own();awayAsked=true;awaySent=-1;
  const auto dir=game_dir_path();std::string model;if(!dir.empty()){std::ifstream f(dir/L"storycoop_model.txt",std::ios::binary);if(f)f>>model;}for(auto& c:model)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
  if(!model_name_ok(model))model="simon";
  // v0.9 (item 9): this game's own subtitle language goes with it (qol-runtime.hpp); older hosts read two words only.
@@ -606,7 +681,7 @@ void client_menu_patch(){
  std::error_code error;const auto bytes=std::filesystem::file_size(file,error);
  if(dos->e_magic!=IMAGE_DOS_SIGNATURE||nt->Signature!=IMAGE_NT_SIGNATURE||error||bytes!=1754112){log("[STORYCOOP_RC4] MENU co-op menu off: client.dll is not the expected game version\n");return;}
  std::string why;const int result=client_menu_apply(base,nt->OptionalHeader.SizeOfImage,reinterpret_cast<std::uint32_t>(base),why);
- if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();
+ if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();hud_steps_patch();
   std::string light;teammateLights=patch_apply(teammate_light_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),light)!=0;
   std::string lamp;lanternDrawn=patch_apply(lantern_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),lamp)!=0;
   log(lanternDrawn?"[STORYCOOP_RC4] LIGHT teammates' lanterns drawn and lit\n":("[STORYCOOP_RC4] LIGHT teammates' lanterns not drawn: "+lamp+"\n").c_str());

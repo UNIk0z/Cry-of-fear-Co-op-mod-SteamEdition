@@ -797,6 +797,8 @@ def setup(game, uninstall=False, check_only=False):
             installed = version
         else:
             installed = next((str(b['id']) for b in known['builds'] if b.get('adapter') == s), 'an unknown version')
+            if installed == version:
+                installed = '%s (an earlier build)' % version
     if uninstall:
         say('Installed now: co-op %s. Uninstalling.' % installed if installed else 'No co-op adapter installed; setting aside any co-op files left over.')
     elif not installed:

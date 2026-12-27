@@ -259,3 +259,15 @@ v0.13.1 (2026-12-22):
 194. The joiner leaves, then hosts or plays alone: his own walking speed is back.
 195. Branch alone, host and joiner in turn, against a monster that stands and one that walks at you: aim at the body, 10 swings each. Host log: `SWING player=N: monster_... D units away, hit` or `missed`. The same with the nightstick and the switchblade.
 196. Both hold a light and the branch (1+2) and swing at different monsters at the same time: each swing hits the monster of the player who made it. Host log: `SWING player=N (dual): ...` for both.
+
+v0.14.3 (2026-12-27), only the host needs the build:
+197. Four players (then three), New Game in Chapter 0: watch the whole prologue. After the train scene s4_nightmare loads for everyone. Once more with everybody pressing R. Host log: `PARTY sc3_party_346 moves 4 player(s)` and `PARTY sc3_party_346 runs`. A line `PROLOGUE ... going on` means somebody was not in the end room: send the log.
+198. The same game on s4_nightmare and later s4_start: the opening scene starts only when all four are in ("Waiting for players 3/4"). After the scene all four stand in the first room, nobody inside another. Host log: `JOINWAIT ...: scene started with 4 of 4 player(s)`.
+199. One of the four closes his game during the prologue: the other three still reach s4_nightmare.
+
+v0.14.3 (2026-12-27), alt-tab: EVERY player needs the build:
+200. Three or four players on a story map: one presses Esc (all see *paused*), then alt-tabs. Within a second the others play on. Host log: `AWAY player=N has another window in front`, `PAUSE ended`. He comes back with the menu still open: paused again; he closes it: everyone goes on. Once with a joiner, once with the host.
+201. One opens his menu and closes the game from the Task Manager: the others play on at the latest when he is dropped (about a minute).
+202. A level change while one alt-tabs during the loading, and another opens his menu on the new map: "Waiting for players" keeps counting, the map starts, nobody stays black.
+203. During a skippable scene one player is alt-tabbed: the votes of the others are enough.
+204. The host whose game stopped on 2026-12-27: host Chapter 1 with 4 players, then with 2. If it stops again, wait 70 seconds before closing it and send the newest rc4-*.log: it must have a `FRAME`, `STALL` or `FAULT` line. In the second v0.14.3 build the last `HUDINIT` line names the step, and `MEMORY` says how much was free.

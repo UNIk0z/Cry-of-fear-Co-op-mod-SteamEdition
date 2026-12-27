@@ -59,7 +59,7 @@ $adapterPath=Join-Path $game 'cl_dlls\storycoop_rc4.dll'; $installed=$null
 if ([IO.File]::Exists($adapterPath)) {
     $sha=Get-Sha $adapterPath
     if ($sha -ceq $catalog.runtimeAdapter.sha256) { $installed=$version }
-    else { $match=@($known.builds | Where-Object { $_.adapter -ceq $sha }); $installed=if ($match.Count) { [string]$match[0].id } else { 'an unknown version' } }
+    else { $match=@($known.builds | Where-Object { $_.adapter -ceq $sha }); $installed=if ($match.Count) { [string]$match[0].id } else { 'an unknown version' }; if ($installed -eq $version) { $installed="$version (an earlier build)" } }
 }
 if ($Uninstall) { Write-Output $(if ($installed) { "Installed now: co-op $installed. Uninstalling." } else { 'No co-op adapter installed; setting aside any co-op files left over.' }) }
 elseif (-not $installed) { Write-Output "No co-op version installed yet. Installing $version." }
