@@ -414,7 +414,7 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
     }
     # v0.5.1: the Create Server entries (maps/Chapter-N-*.bsp, maps/Load-Save-Slot-N.bsp), the
     # join box picture and the Create Server options (sc_setup.scr, rewritten by the game: mutable).
-    if ($extra.target -cnotmatch '^(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl|ach)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)$' -or $extra.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $extra.fileBytes -lt 1) { throw 'Invalid extra file catalog.' }
+    if ($extra.target -cnotmatch '^(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/(simon(_[a-z]+)?/simon(_[a-z]+)?|story_sophie/story_sophie|story_david/story_david|story_purnell/story_purnell)\.mdl|gfx/vgui/menu/sc_(host|join|mdl|ach)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)$' -or $extra.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $extra.fileBytes -lt 1) { throw 'Invalid extra file catalog.' }
     $extraPath=Join-Path $gameRoot ($extra.target.Replace('/','\'))
     $extraExists=[IO.File]::Exists($extraPath)
     # v0.7: a kept sc_setup.scr without the 'Unlock extras' option (sc_extras) is replaced once, so the option shows up.
@@ -472,6 +472,12 @@ foreach ($extra in @($catalog.extras | Where-Object { $null -ne $_ })) {
         }
         if ($recipeOk) { try { $extraBytes=Invoke-StoryRecipe ([Convert]::FromBase64String($extra.recipe)) ([object[]]$recipeSources) $extra.fileBytes } catch { $extraBytes=$null } }
         if ($null -eq $extraBytes -or (Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) { Write-Output ('Teammate weapon model skipped ('+$extra.target+'): a weapon model of the game is missing or a different version. Those hands look empty to you when a teammate dual wields.'); continue }
+    } elseif ($extra.build -ceq 'story-person-model') {
+        # A person from the story as a player model: Simon's model made just above with that person's mesh and textures from this PC's cutscene model (scripts\character-models.mjs). Optional, as an outfit.
+        if ($extra.source.path -cnotmatch '^models/cutscene/(sophie|david|doctor_talk)\.mdl$' -or $extra.source.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid extra file catalog.' }
+        $sourcePath=Join-Path $gameRoot ($extra.source.path.Replace('/','\')); $extraBytes=$null
+        if ($null -ne $simonBuilt -and [IO.File]::Exists($sourcePath) -and (Get-PatchFileSha $sourcePath) -ceq $extra.source.sha256) { try { $extraBytes=Invoke-StoryRecipe ([Convert]::FromBase64String($extra.recipe)) ([object[]]@($simonBuilt,(Read-CoopBytes $sourcePath))) $extra.fileBytes } catch { $extraBytes=$null } }
+        if ($null -eq $extraBytes -or (Get-PatchSha $extraBytes) -cne $extra.sha256 -or $extraBytes.Length -ne $extra.fileBytes) { Write-Output ('Player model skipped ('+$extra.target+'): '+$extra.source.path+' is missing or a different version.'); continue }
     } elseif ($extra.build -ceq 'simon-outfit-model') {
         # v0.7: built from the Simon model made just above and this PC's costume textures. Optional: a missing or changed one only leaves that outfit out of the box.
         $outfitName=[IO.Path]::GetFileNameWithoutExtension($extra.target); $outfitParts=@(); $outfitTextures=@(); $outfitOk=$null -ne $simonBuilt

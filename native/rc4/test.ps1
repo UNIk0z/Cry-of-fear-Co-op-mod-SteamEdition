@@ -31,6 +31,7 @@ $specs=@(
  @{name='party';sources=@('test-party.cpp','checkpoint.cpp','journal.cpp','puzzle.cpp');extra=@()}
  @{name='achievements';sources=@('test-achievements.cpp','checkpoint.cpp','journal.cpp','puzzle.cpp');extra=@()}
  @{name='relay';sources=@('test-relay.cpp');extra=@()}
+ @{name='restart';sources=@('test-restart.cpp');extra=@()}
 )
 # -Only 'relay,story': some suites, so that several runs with their own output folders can go side by side.
 if ($Only) { $names=$Only.Split(','); foreach ($name in $names) { if ($specs.name -notcontains $name) { throw "No such suite: $name" } }; $specs=@($specs | Where-Object { $names -contains $_.name }) }
@@ -53,7 +54,8 @@ foreach ($test in $specs) {
  elseif ($test.name -eq 'world') { $worldFixture=Join-Path $out 'world-fixture';New-Item -ItemType Directory -Path $worldFixture | Out-Null; & ($out+'\'+$test.name+'-tests.exe') $worldFixture }
  elseif ($test.name -eq 'relay') { $workerArgs=$common+@('/LD',(Join-Path $PSScriptRoot 'test-relay-worker.cpp'),('/Fo'+$out+'\'),('/Fe'+$out+'\relay-worker.dll'))+$link; & ($vc+'\bin\Hostx64\x86\cl.exe') @workerArgs; if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed: relay-worker' }; & ($out+'\relay-tests.exe') (Join-Path $out 'relay-worker.dll') }
  elseif ($test.name -eq 'gamebytes') { $gameFolder=if ($env:COF_GAME_DIRECTORY) { $env:COF_GAME_DIRECTORY } else { 'D:\SteamLibrary\steamapps\common\Cry of Fear\cryoffear' }; & ($out+'\'+$test.name+'-tests.exe') $gameFolder }
+ elseif ($test.name -eq 'restart') { $restart=Join-Path $out 'restart-fixture';New-Item -ItemType Directory -Path $restart | Out-Null; $stubArgs=$common+@('/LD','/DRC4_STEAM_STUB',(Join-Path $PSScriptRoot 'test-restart.cpp'),('/Fo'+$out+'\steam-stub.obj'),('/Fe'+$restart+'\steam_api.dll'))+$link; & ($vc+'\bin\Hostx64\x86\cl.exe') @stubArgs; if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed: steam stub' }; $gameFolder=if ($env:COF_GAME_DIRECTORY) { $env:COF_GAME_DIRECTORY } else { 'D:\SteamLibrary\steamapps\common\Cry of Fear\cryoffear' }; Copy-Item -LiteralPath (Join-Path $gameFolder 'cl_dlls\hl.dll') -Destination $restart; Copy-Item -LiteralPath $Adapter -Destination (Join-Path $restart 'storycoop_rc4.dll'); & ($out+'\restart-tests.exe') (Join-Path $restart 'storycoop_rc4.dll') }
  else { & ($out+'\'+$test.name+'-tests.exe') }
  if ($LASTEXITCODE -ne 0) { throw "Fixture failed: $($test.name)" }
 }
-Write-Output 'PASS all 21 native fixture suites. No Cry of Fear DLL loaded or game launched.'
+Write-Output 'PASS all 22 native fixture suites. No game launched; only the restart suite loads a game DLL (a copy of hl.dll).'

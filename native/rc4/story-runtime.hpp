@@ -241,7 +241,7 @@ constexpr HeldModel HeldModels[]={
  {21,"!models/storycoop/p_revolver_phone.mdl","police/models/weapons/revolver/p_revolver.mdl"},{19,"!models/storycoop/p_vp70_phone.mdl","police/models/weapons/vp70/p_vp70.mdl"},
  {6,"!models/storycoop/p_switchblade_phone.mdl","police/models/weapons/switchblade/p_switchblade.mdl"},{12,"!models/storycoop/p_nightstick_phone.mdl","police/models/weapons/nightstick/p_nightstick.mdl"},
  {16,"!models/storycoop/p_branch_phone.mdl","police/models/weapons/branch/p_branch.mdl"},{2,"!models/storycoop/p_phone.mdl",nullptr}};
-constexpr std::size_t HeldCount=sizeof(HeldModels)/sizeof(HeldModels[0]);constexpr int HeldPosesBit=1<<HeldCount,HeldAll=HeldPosesBit*2-1,ClimbBit=HeldAll+1,LightsBit=ClimbBit*2,LanternBit=LightsBit*2;   // ClimbBit: v0.13.4, climb_state below; LightsBit: every built model has all the lights; LanternBit: and this game draws them (lantern_patches)
+constexpr std::size_t HeldCount=sizeof(HeldModels)/sizeof(HeldModels[0]);constexpr int HeldPosesBit=1<<HeldCount,HeldAll=HeldPosesBit*2-1,ClimbBit=HeldAll+1,LightsBit=ClimbBit*2,LanternBit=LightsBit*2,PeopleBit=LanternBit*2;static_assert(PeopleBit==1<<12);   // ClimbBit: v0.13.4, climb_state below; LightsBit: every built model has all the lights; LanternBit: and this game draws them (lantern_patches)
 bool lanternDrawn=false;   // client-menu.hpp lantern_patches are in place
 // The poses by number: Simon's model has the police model's 85 sequences and then these four.
 struct DualPose {int from;const char* name;int to;const char* dual;};
@@ -280,7 +280,8 @@ int held_files(){
  int mask=0;for(std::size_t i=0;i<HeldCount;++i)if(held_file(HeldModels[i].withPhone+1))mask|=1<<i;
  bool posed=dual_poses_in("simon"),climbs=climb_poses_in("simon");for(const auto& o:ModelOutfits){posed=posed&&dual_poses_in(o.model);climbs=climbs&&climb_poses_in(o.model);}
  const bool lights=std::all_of(std::begin(HeldModels),std::end(HeldModels),[](const HeldModel& m){return lights_in(m.withPhone+1);});
- return mask|(posed?HeldPosesBit:0)|(climbs?ClimbBit:0)|(lights?LightsBit:0)|(lights&&lanternDrawn?LanternBit:0);
+ const bool people=std::all_of(std::begin(StoryPeople),std::end(StoryPeople),[](const StoryPerson& p){return dual_poses_in(p.model)&&climb_poses_in(p.model);});
+ return mask|(people?PeopleBit:0)|(posed?HeldPosesBit:0)|(climbs?ClimbBit:0)|(lights?LightsBit:0)|(lights&&lanternDrawn?LanternBit:0);
 }
 // World spawn, the precache window (adapter.cpp spawn).
 void held_world_spawned(){
@@ -291,7 +292,7 @@ void held_world_spawned(){
   if(m.alone&&held_file(m.alone))heldIndex.alone[i]=precache(m.alone);}
  char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HELD %d of %d models with the phone ready\n",ready,static_cast<int>(HeldCount));log(line);
  // v0.13.4 (climb_state): Simon and the outfits already chosen, as models of their own. The engine keeps the pointer.
- static std::map<std::string,std::string> paths;std::set<std::string> names{"simon"};for(const auto& r:modelReports)if(model_outfit(r.second.model))names.insert(r.second.model);
+ static std::map<std::string,std::string> paths;std::set<std::string> names{"simon"};for(const auto& r:modelReports)if(model_outfit(r.second.model)||(story_person(r.second.model)&&!game_without_people()))names.insert(r.second.model);
  for(const auto& m:names)if(climb_poses_in(m)){auto& path=paths[m];if(path.empty())path="!models/player/"+m+"/"+m+".mdl";climbIndex[m]=precache(path.c_str());}
 }
 bool held_state(void* state,Edict* e,Edict* host){
@@ -308,7 +309,7 @@ bool held_state(void* state,Edict* e,Edict* host){
  const int model=both?heldIndex.withPhone[i]:heldIndex.alone[i];if(!model)return false;
  store<int>(state,StateWeaponModel,model);if(both)store<int>(state,StateBody,(load<int>(state,StateBody)&1)|light*2);bool posed=false;
  if(both&&(has&HeldPosesBit)){const auto s=modelStates.find(player);const std::string shown=s==modelStates.end()?std::string{}:s->second.want;
-  if(shown=="simon"||model_outfit(shown)){auto known=heldPoses.find(shown);if(known==heldPoses.end())known=heldPoses.emplace(shown,dual_poses_in(shown)).first;
+  if(built_model(shown)){auto known=heldPoses.find(shown);if(known==heldPoses.end())known=heldPoses.emplace(shown,dual_poses_in(shown)).first;
    if(known->second){posed=true;const int sequence=load<int>(state,StateSequence);for(const auto& d:DualPoses)if(sequence==d.from)store<int>(state,StateSequence,d.to);}}}
  if(heldLogged.size()<60&&heldLogged.insert({viewer,player,model,(posed?1:0)|(both?light*2:8)}).second){char line[240]{};
   std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HELD player=%d is seen by %d with %s%s%s%s\n",player,viewer,both?HeldModels[i].withPhone+1:HeldModels[i].alone,both?", ":"",both?HeldLightNames[light]:"",posed?" held out":"");log(line);}
@@ -368,7 +369,7 @@ int climb_shown(Edict* climber,Edict* camera,Edict* host){
  const int viewer=eng<int(__cdecl*)(Edict*)>(71)(host),player=eng<int(__cdecl*)(Edict*)>(71)(climber);if(viewer<1||viewer>32||!(heldClients[static_cast<std::size_t>(viewer)]&ClimbBit))return ClimbNone;
  const int sequence=load<int>(vars(camera),0x12c);if(sequence<0||sequence>=ClimbCount)return ClimbNone;
  void* q=nullptr;std::size_t n=0;const bool attached=climb_camera_now(host)||(player_memory(host,q,n)&&ladder_attached(q))||lease_camera(host);
- const auto s=modelStates.find(player);const bool own=s!=modelStates.end()&&(s->second.want=="simon"||model_outfit(s->second.want));
+ const auto s=modelStates.find(player);const bool own=s!=modelStates.end()&&built_model(s->second.want);
  if(own&&!attached)return ClimbAsPlayer;
  return climb_model(player)?ClimbAsModel:ClimbNone;
 }

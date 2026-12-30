@@ -647,7 +647,7 @@ def install_package(game, catalog, verify_only=False, progress=None):
         target = extra['target']
         if extra.get('replaces'):
             raise Stop('This package replaces a game file; the Linux installer does not support that. Nothing installed.')
-        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl|ach)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
+        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/(simon(_[a-z]+)?/simon(_[a-z]+)?|story_sophie/story_sophie|story_david/story_david|story_purnell/story_purnell)\.mdl|gfx/vgui/menu/sc_(host|join|mdl|ach)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
                 or not re.fullmatch(r'[a-f0-9]{64}', extra['sha256']) or extra['fileBytes'] < 1:
             raise Stop('Invalid extra file catalog.')
         path = find(game, target)
@@ -744,6 +744,23 @@ def install_package(game, catalog, verify_only=False, progress=None):
                     data = None
             if data is None or sha(data) != extra['sha256']:
                 say('Teammate weapon model skipped (%s): a weapon model of the game is missing or a different version. Those hands look empty to you when a teammate dual wields.' % target)
+                continue
+        elif extra.get('build') == 'story-person-model':
+            # A person from the story as a player model: Simon's model with that person's mesh and textures from the
+            # player's own cutscene model (scripts/character-models.mjs). Optional, as an outfit.
+            source = extra.get('source') or {}
+            if not re.fullmatch(r'models/cutscene/(sophie|david|doctor_talk)\.mdl', source.get('path') or '') or not re.fullmatch(r'[a-f0-9]{64}', source.get('sha256') or ''):
+                raise Stop('Invalid extra file catalog.')
+            sp = find(game, source['path'])
+            if simon_built is not None and os.path.isfile(sp) and file_sha(sp) == source['sha256']:
+                if progress:
+                    progress('Building player model %s' % os.path.splitext(os.path.basename(target))[0])
+                try:
+                    data = follow_recipe(base64.b64decode(extra['recipe']), [simon_built, read(sp)], extra['fileBytes'])
+                except Exception:
+                    data = None
+            if data is None or sha(data) != extra['sha256']:
+                say('Player model skipped (%s): %s is missing or a different version.' % (target, source['path']))
                 continue
         elif extra.get('build') == 'simon-outfit-model':
             name = os.path.splitext(os.path.basename(target))[0]
@@ -984,6 +1001,55 @@ def proton_too_old(version):
     return bool(m) and int(m.group()) < 7
 
 
+# v1.1.0 (a Linux player, 2026-12-30: "only the resolution is very low"): the engine starts at 640x480 until a size is saved in
+# its settings (CVideoMode_Common::Init), and the game's own launcher window passes none while its list shows "...". So a game
+# that has none yet, or only that 640x480, gets this screen's size once. The engine saves it; from then on the player's choice
+# in the launcher window or in the game's settings counts and nothing is passed here.
+def saved_resolution(game):
+    reg = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.normpath(game)))), 'compatdata', APP_ID, 'pfx', 'user.reg')
+    try:
+        text = open(reg, encoding='utf-8', errors='replace').read()
+    except OSError:
+        return None
+    section = re.search(r'^\[Software\\\\Valve\\\\Cry of Fear\\\\Settings\][^\n]*\n(.*?)(?=^\[|\Z)', text, re.I | re.M | re.S)
+    size = [re.search(r'^"%s"=dword:([0-9a-f]{8})' % name, section.group(1), re.I | re.M) if section else None for name in ('ScreenWidth', 'ScreenHeight')]
+    return tuple(int(m.group(1), 16) for m in size) if all(size) else None
+
+
+def screen_resolution(drm='/sys/class/drm'):
+    try:
+        out = subprocess.run(['xrandr', '--current'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ''
+    screens = re.findall(r'^\S+ connected (primary )?(\d+)x(\d+)\+', out, re.M)
+    if screens:
+        best = next((s for s in screens if s[0]), screens[0])
+        return int(best[1]), int(best[2])
+    for name in sorted(os.listdir(drm)) if os.path.isdir(drm) else []:
+        try:
+            if open(os.path.join(drm, name, 'status')).read().strip() != 'connected':
+                continue
+            m = re.match(r'(\d+)x(\d+)', open(os.path.join(drm, name, 'modes')).read())
+        except OSError:
+            continue
+        if m:
+            size = int(m.group(1)), int(m.group(2))
+            return max(size), min(size)   # a handheld's panel is mounted sideways
+    return None
+
+
+def resolution_args(game):
+    saved = saved_resolution(game)
+    if saved and saved[0] >= 800:   # the smallest size in the launcher window's list
+        return []
+    size = screen_resolution()
+    if not size or size[0] < 800:
+        say('No resolution is picked yet: pick yours in the list of the game\'s own launcher window before you click LAUNCH. Without one the game starts at 640x480.')
+        return []
+    say('Resolution: %dx%d, your screen\'s, because none was picked yet. After this start you can change it in the game\'s own launcher window.' % size)
+    return ['-w', str(size[0]), '-h', str(size[1])]
+
+
 def run(game, dry=False):
     if not exists(game, 'cl_dlls/storycoop_rc4.dll'):
         raise Stop('The co-op mod is not installed in %s. Run the installer first (game closed).' % game)
@@ -1062,6 +1128,7 @@ def run(game, dry=False):
                     say('Hand skin %s (%s) could not be copied: %s' % (skin, part, e))
     # v0.10.8: no +setinfo sc_model (it filled the userinfo and the model was lost); the adapter asks each game (sc_report).
     args += ['-dll', 'cl_dlls/storycoop_rc4.dll', '-num_edicts', '4096', '-heapsize', '1536000', '-hw']
+    args += resolution_args(game)
     log = os.path.join(os.path.dirname(game), 'qconsole.log')
     if os.path.isfile(log) and not dry:
         archive = os.path.join(game, 'storycoop_logs')

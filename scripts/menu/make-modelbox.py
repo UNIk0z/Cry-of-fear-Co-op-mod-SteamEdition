@@ -22,6 +22,11 @@ sc_mbf.tga, titled "Steam Friends", its buttons reading Join and Next, two figur
 
   python -I scripts/menu/make-modelbox.py --friends <game>/cryoffear <out folder>
 
+The story's people (client-menu.hpp StoryPeople, scripts/character-models.mjs) have theirs too, sc_mb12.tga on, drawn
+from their built models (the installed ones, models/player/story_<name>, or a folder with story_<name>.mdl):
+
+  python -I scripts/menu/make-modelbox.py --people <game>/cryoffear <models folder> <out folder>
+
 Needs Pillow (on the packaging PC only).
 """
 import importlib.util
@@ -41,6 +46,7 @@ FONTS = joinbox.FONTS
 OUTFITS = [('sc_mb0', None, None), ('sc_mb1', 'Leatherhoff', 'Leatherhoff'), ('sc_mb2', 'ModDB', 'ModDB'), ('sc_mb3', 'Hello_Kitty', 'Hello_Kitty'),
            ('sc_mb4', 'AoM', 'AoM'), ('sc_mb5', 'Camo', 'Camo'), ('sc_mb6', 'HLC', 'HLC'), ('sc_mb7', 'Black_Metal', 'Black_Metal'),
            ('sc_mb8', 'Team_Psykskallar', 'Team_Psykskallar'), ('sc_mb9', 'Awesome', 'Awesome'), ('sc_mb10', 'Sick_Simon', 'Sick_Simon'), ('sc_mb11', 'Twitcher', 'Twitcher')]
+PEOPLE = [('sc_mb12', 'story_sophie'), ('sc_mb13', 'story_david'), ('sc_mb14', 'story_purnell')]
 BOX = (80, 98, 188, 312)  # the preview frame on the picture
 # v0.10.5 (Katz: "then its hand model selection with hand model skins display"): the Hands page has its
 # own pictures, the first-person arms (models/weapons/v_actions.mdl, "emptyidle") in each costume's
@@ -92,11 +98,11 @@ def bone_matrices(b, sequence=b'idle'):
     return out
 
 
-def triangles(b, sequence=b'idle'):
-    """(texture index, [(x, y, z, s, t) * 3]) of every triangle of the first body group."""
+def triangles(b, sequence=b'idle', group=0):
+    """(texture index, [(x, y, z, s, t) * 3]) of every triangle of one body group."""
     bones = bone_matrices(b, sequence)
     skin = i32(b, 200)
-    part = i32(b, 208)
+    part = i32(b, 208) + 76 * group
     model = i32(b, part + 72)
     nmesh, meshes, nverts, vinfo, verts = i32(b, model + 72), i32(b, model + 76), i32(b, model + 80), i32(b, model + 84), i32(b, model + 88)
     world = []
@@ -141,6 +147,17 @@ def model_textures(b):
     return out
 
 
+def see_through(b):
+    """The pixels a masked texture (flag 0x40) does not draw: {texture index: access to a 1/0 image}."""
+    out = {}
+    for i in range(i32(b, 180)):
+        o = i32(b, 184) + i * 80
+        if i32(b, o + 64) & 0x40:
+            w, h, at = i32(b, o + 68), i32(b, o + 72), i32(b, o + 76)
+            out[i] = Image.frombytes('L', (w, h), bytes(c == 255 for c in b[at:at + w * h])).load()
+    return out
+
+
 def read_costume(path):
     data = open(path, 'rb').read()
     if data[2] != 2 or data[16] != 24:
@@ -165,13 +182,19 @@ def front(x, y, z):
     return -(x * s + y * c), -z, x * c - y * s
 
 
+def front_true(x, y, z):
+    """front() draws a mirror image (Simon's bag on the wrong side; kept, those pictures are out). The number on David's
+    shirt shows it, so the people are drawn the right way round."""
+    return front(x, -y, z)
+
+
 def arm_view(x, y, z):
     """The left first-person arm seen from above the hand, the arm standing up and the hand at the bottom."""
     c, s = math.cos(math.radians(70)), math.sin(math.radians(70))
     return -y, -(-x * s + z * c), -(x * c + z * s)
 
 
-def render(tris, textures, costume, size, project=front):
+def render(tris, textures, costume, size, project=front, holes=None):
     """A z-buffered, flat-lit drawing (project: model space to screen and depth), 3x supersampled."""
     pts = [project(x, y, z) for _tex, tri in tris for x, y, z, _s, _t in tri]
     minx, maxx = min(p[0] for p in pts), max(p[0] for p in pts)
@@ -201,7 +224,7 @@ def render(tris, textures, costume, size, project=front):
         length = math.sqrt(nx * nx + ny * ny + nz * nz) or 1
         light = 0.62 + 0.38 * abs((nx * -0.3 + ny * -0.5 + nz * 0.8) / length)
         tw, th = sizes[tex]
-        tp = pixels[tex]
+        tp, hole = pixels[tex], (holes or {}).get(tex)
         for y in range(max(0, int(min(ay, by, cy))), min(h - 1, int(max(ay, by, cy)) + 1) + 1):
             row = depth[y]
             for x in range(max(0, int(min(ax, bx, cx))), min(w - 1, int(max(ax, bx, cx)) + 1) + 1):
@@ -213,8 +236,11 @@ def render(tris, textures, costume, size, project=front):
                 z = l1 * az + l2 * bz + l3 * cz
                 if z <= row[x]:
                     continue
+                at = int(l1 * v[0][3] + l2 * v[1][3] + l3 * v[2][3]) % tw, int(l1 * v[0][4] + l2 * v[1][4] + l3 * v[2][4]) % th
+                if hole and hole[at]:
+                    continue
                 row[x] = z
-                r, g, b = tp[int(l1 * v[0][3] + l2 * v[1][3] + l3 * v[2][3]) % tw, int(l1 * v[0][4] + l2 * v[1][4] + l3 * v[2][4]) % th]
+                r, g, b = tp[at]
                 px[x, y] = (int(r * light), int(g * light), int(b * light), 255)
     return color.resize(size, Image.LANCZOS)
 
@@ -358,6 +384,18 @@ def hands(game, source, out, size):
     print('made sc_mbhuv')
 
 
+def people(game, models, out):
+    """The pictures of the story's people (PEOPLE)."""
+    header, picture, tail = base_picture(os.path.join(game, 'gfx', 'vgui', 'puzzle', 'computer', 'computer_logon.tga'))
+    size = (BOX[2] - BOX[0] - 3, BOX[3] - BOX[1] - 3)
+    os.makedirs(out, exist_ok=True)
+    for name, model in PEOPLE:
+        data = open(os.path.join(models, model + '.mdl'), 'rb').read()
+        tris = [t for group in range(i32(data, 204)) for t in triangles(data, group=group)]
+        joinbox.write_tga(os.path.join(out, name + '.tga'), header, framed(picture, render(tris, model_textures(data), {}, size, front_true, see_through(data))), tail)
+        print('made', name)
+
+
 def friends(game, out):
     """The Steam Friends page's picture (sc_mbf.tga): Join (OK) and Next (Cancel), two figures in the frame."""
     source = os.path.join(game, 'gfx', 'vgui', 'puzzle', 'computer', 'computer_logon.tga')
@@ -378,6 +416,8 @@ def friends(game, out):
 if __name__ == '__main__':
     if len(sys.argv) == 4 and sys.argv[1] == '--friends':
         friends(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 5 and sys.argv[1] == '--people':
+        people(sys.argv[2], sys.argv[3], sys.argv[4])
     elif len(sys.argv) == 4:
         main(sys.argv[1], sys.argv[2], sys.argv[3])
     else:

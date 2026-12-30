@@ -312,3 +312,16 @@ The game's folder (2026-12-29, branch claude/game-folder), the launcher only:
 231. GAME FOLDER in the launcher: choose cof.exe in the game's folder. The line at the bottom shows that folder, and it is still there after closing the launcher and after a new ZIP. A folder without the game: a box says what the right one looks like.
 232. A player whose game was not found: Install asks for the folder by itself, then installs. Run Co-op Mod starts that copy.
 233. Linux: `bash coop.sh`, 4, type or drag in the folder with cof.exe. Install and Run use it.
+
+Sophie, David and Dr. Purnell (2026-12-30, branch claude/character-skins), EVERY player needs the build and Install:
+234. Player Model page: after the outfits come Sophie, David and Dr. Purnell, each with its picture. Done, then Hands "same as the model": David has the Leatherhoff sleeve, the other two Simon's.
+235. Two players, one as each of the three: the other sees the person walk, crouch, jump, go down and be revived; face, hair and Purnell's visor look right in the dark and in a flashlight. Host log: `MODEL player=1 is story_sophie`.
+236. The same with a gun and the phone, the lantern, a flare, the knife, the shotgun: the things sit in the hands as with Simon.
+237. Up and down a ladder, also while the other one climbs or watches from a keypad: the person climbs, not Simon and not two arms.
+238. A player with v1.0.0 joins a game where someone is Sophie: everyone sees Simon, never a police officer, and Sophie's player reads why. When he leaves, Sophie is back.
+
+Resolution (2026-12-30, docs/LINUX_RESOLUTION.md):
+239. Windows, co-op mod: Options, Video, another resolution, Apply. The game comes back in the new size, the co-op menu is there, Host starts a chapter. Then change it back.
+240. The same with a friend joining afterwards.
+241. Linux, no resolution picked yet: `bash coop.sh`, 2 says "Resolution: ...", the game starts in the screen's size. The next start does not say it again.
+242. Linux: pick another size in the game's launcher window at the second start: it is used.

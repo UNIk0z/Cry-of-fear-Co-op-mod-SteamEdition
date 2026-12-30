@@ -13,7 +13,7 @@ std::unordered_map<Edict*,std::vector<unsigned char>> mem;
 std::array<unsigned char,0xa0> globalData{};
 std::vector<std::string> lines,serverCommands,clientCommands,argv;std::string gameDir;
 std::unordered_map<int,std::map<std::string,std::string>> info;
-const char* strings(int n){switch(n){case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "cof_campaign_story4";case 5:return "police2";case 6:return "Police3";case 7:return "police22";case 8:return "c_start";case 9:return "c_intro";case 10:return "c_lake";case 11:return "c_cof_lake";case 12:return "Chapter-2-Who-is-that-Doctor";case 13:return "Load-Save-Slot-1";}return "";}
+const char* strings(int n){switch(n){case 556:return "story_david";case 1:return "s4_start";case 2:return "player";case 3:return "c_game_menu1";case 4:return "cof_campaign_story4";case 5:return "police2";case 6:return "Police3";case 7:return "police22";case 8:return "c_start";case 9:return "c_intro";case 10:return "c_lake";case 11:return "c_cof_lake";case 12:return "Chapter-2-Who-is-that-Doctor";case 13:return "Load-Save-Slot-1";}return "";}
 float collisionCvarValue=1.f,difficultyValue=0.f,friendsValue=0.f;float cvar_get(const char* n){if(!std::strcmp(n,"sc_friends"))return friendsValue;if(!std::strcmp(n,"sc_collision"))return collisionCvarValue;if(!std::strcmp(n,"difficulty"))return difficultyValue;return 0.f;}
 int map_valid(char* m){for(const char* v:{"s4_start","cof_campaign_story4","s4_lake_e0","s4_lake_e1"})if(!std::strcmp(m,v))return 1;return 0;}
 int index(Edict* e){for(int i=0;i<10;++i)if(e==&entities[i])return i;return -1;}
@@ -36,7 +36,7 @@ void end_(){}
 void int_(int v){message.push_back(v);}
 void text_(const char* s){messageText=s;}
 void set_client_key(int client,char* buffer,char* key,char* value){assert(reinterpret_cast<Edict*>(buffer)==&entities[client]);info[client][key]=value;++keySets;}
-int alloc_string(const char* s){return std::strcmp(s,"simon")==0?555:1;}
+int alloc_string(const char* s){return std::strcmp(s,"simon")==0?555:std::strcmp(s,"story_david")==0?556:1;}
 bool logged(const char* part){for(const auto& l:lines)if(l.find(part)!=std::string::npos)return true;return false;}
 template<class T>void field(GlobalSnapshot& g,int token,T v){const std::uint16_t size=sizeof(v),t=static_cast<std::uint16_t>(token);auto append=[&](const void* p,std::size_t n){auto a=static_cast<const unsigned char*>(p);g.bytes.insert(g.bytes.end(),a,a+n);};append(&size,2);append(&t,2);append(&v,sizeof(v));}
 Checkpoint save_fixture(const char* map){Checkpoint v;v.map=map;v.owner="auto:host";v.recorder=12;v.globals.tokens.resize(1024);v.globals.tokens[1]="GLOBAL";v.globals.tokens[2]="m_listCount";field(v.globals,1,1);field(v.globals,2,0);
@@ -128,6 +128,15 @@ int main(int argc,char** argv_){
  // v0.10.8: a launcher's old "sc_model" key goes before "model" is set (a full userinfo lost "model": the others drew their own skin on him).
  store(globals,0,51.5f);info[1]["model"]="police1";info[1]["sc_model"]="nosuchmodel";lines.clear();model_frame(e);assert(info[1]["sc_model"].empty()&&info[1]["model"]=="simon"&&logged("MODEL player=1 userinfo key sc_model removed"));
  store(globals,0,53.f);info[1]["model"]="police1";lines.clear();model_frame(e);assert(!logged("sc_model removed")&&info[1]["model"]=="simon");
+ // A person from the story: shown while every game that answered has them, Simon for everyone as soon as one does not
+ // (an older version would draw the police officer), and back when that player is gone. The hands follow the model.
+ {hostModels["story_david"]=true;const auto seen=[&](float at){store(globals,0,at);lines.clear();model_frame(e);return info[1]["model"];};
+  modelReports[1]={"story_david","auto",0,true};assert(seen(55.f)=="story_david"&&!logged("shown as Simon"));
+  modelReports[2]={"simon","auto",0,true};assert(seen(57.f)=="story_david");
+  modelReports[2].people=false;assert(seen(59.f)=="simon"&&logged("MODEL player=1 asked for story_david: player 2's game does not have it, shown as Simon"));
+  assert(seen(61.f)=="simon"&&!logged("shown as Simon"));   // told once
+  modelReports.erase(2);assert(seen(63.f)=="story_david");
+  modelReports[1]={"simon","auto"};assert(seen(65.f)=="simon");modelReports.clear();hostModels.erase("story_david");modelStates.erase(1);}
  store(globals,0x0c,1);store(globals,0,5.f);
  // Single player: inert.
  std::memset(world,0,0x200);store(globals,0x90,1);model_activate();assert(load<int>(world,0xe0)==0);store(globals,0x90,2);backend=nullptr;
@@ -204,7 +213,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v1.0.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v1.1.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.
@@ -303,6 +312,11 @@ int main(int argc,char** argv_){
   auto saved=[&]{std::ifstream f(std::filesystem::path(gameDir)/"storycoop_model.txt",std::ios::binary);std::string s;f>>s;return s;};
   assert((local_player_models()==std::vector<std::string>{"simon","simon_aom","simon_twitcher","caps","zed"}));   // Simon, the outfits in their order, then the player's own
   assert(model_outfit("simon_aom")==4&&model_outfit("simon_twitcher")==11&&!model_outfit("simon")&&!model_outfit("zed")&&model_label("simon_aom")=="Afraid of Monsters"&&model_label("simon")=="Simon"&&model_label("zed")=="zed");
+  // The story's people: after the outfits, no clothes state of their own, David's hands are his costume's.
+  for(const char* m:{"story_purnell","story_sophie"}){const auto folder=std::filesystem::path(gameDir)/"models"/"player"/m;std::filesystem::create_directories(folder);std::ofstream(folder/(std::string(m)+".mdl"))<<"x";}
+  assert((local_player_models()==std::vector<std::string>{"simon","simon_aom","simon_twitcher","story_sophie","story_purnell","caps","zed"}));
+  assert(!model_outfit("story_david")&&story_person("story_david")==2&&built_model("story_david")&&built_model("simon")&&!built_model("zed")&&model_label("story_purnell")=="Dr. Purnell"&&own_hands("story_david")=="simon_leatherhoff"&&own_hands("simon_camo")=="simon_camo"&&own_hands("story_sophie")=="simon");
+  for(const char* m:{"story_purnell","story_sophie"})std::filesystem::remove_all(std::filesystem::path(gameDir)/"models"/"player"/m);
   assert(model_box_command(j,"sc_modelbox")&&messageBegins==1&&message[1]==91&&(std::vector<int>(message.begin()+2,message.end())==std::vector<int>{1,0,0,1}));   // logged on: no text fields
   assert(picture()=="gfx/vgui/sc_mb0.tga"&&messageText=="\nSimon\n\nModel 1 of 5\n\nNext: next model\nDone: keep it, then the hands"&&logged("MODEL box open: 5 model(s), current simon"));
   assert(img[0x3EF6A]==0x90&&img[0x3EF6B]==0x90&&std::string(reinterpret_cast<const char*>(img.data()+0x14736C))=="%s\n");   // OK is Next, the text is ours

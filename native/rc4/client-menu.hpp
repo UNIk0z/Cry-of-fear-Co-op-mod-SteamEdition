@@ -518,13 +518,14 @@ std::filesystem::path game_dir_path(){char dir[MAX_PATH]{};if(!engine[99])return
 std::vector<std::string> local_player_models(){
  std::vector<std::string> out{"simon"};const auto dir=game_dir_path();if(dir.empty())return out;std::error_code error;
  for(const auto& o:ModelOutfits){const std::string m=o.model;std::error_code e2;if(std::filesystem::is_regular_file(dir/"models"/"player"/m/(m+".mdl"),e2))out.push_back(m);}
+ for(const auto& p:StoryPeople){const std::string m=p.model;std::error_code e2;if(std::filesystem::is_regular_file(dir/"models"/"player"/m/(m+".mdl"),e2))out.push_back(m);}
  // Names come from the folder: a name outside a-z0-9_- is skipped before it is ever narrowed.
  std::filesystem::directory_iterator it(dir/L"models"/L"player",error),end;
  while(!error&&it!=end&&out.size()<40){
   const auto folder=it->path();const std::wstring wide=folder.filename().wstring();std::string n;
   for(const wchar_t c:wide)n+=c<128?static_cast<char>(std::tolower(static_cast<unsigned char>(c))):'?';
   std::error_code e2;
-  if(model_name_ok(n)&&n!="simon"&&!model_outfit(n)&&!(n.size()==7&&n.rfind("police",0)==0)&&std::filesystem::is_regular_file(folder/(wide+L".mdl"),e2))out.push_back(n);
+  if(model_name_ok(n)&&!built_model(n)&&!(n.size()==7&&n.rfind("police",0)==0)&&std::filesystem::is_regular_file(folder/(wide+L".mdl"),e2))out.push_back(n);
   it.increment(error);
  }
  return out;
@@ -606,14 +607,14 @@ std::string model_box_saved(const std::vector<std::string>& models){
 void model_box_show(Edict* e,const std::vector<std::string>& models){
  if(computerMessage<=0||!live(e))return;
  const std::string& shown=modelBox.handsPage?modelBox.hands:modelBox.current;const auto at=std::find(models.begin(),models.end(),shown);
- const std::string look=shown=="auto"?modelBox.current:shown;const int outfit=model_outfit(look);
+ const std::string look=shown=="auto"?own_hands(modelBox.current):shown;const int outfit=model_outfit(look),person=story_person(look);   // sc_mb12 on: the story's people
  // v0.10.5 (Katz: "first its simon model with simon model skin display and then its hand model selection
  // with hand model skins display"): the Hands page shows the first-person arm in the chosen sleeve
  // (sc_mbh<state>.tga, scripts/menu/make-modelbox.py), not the player model. A custom model has Simon's hands.
  const bool skin=modelBox.handsPage&&hands_skin_name(shown);std::string painted;
  if(skin){painted=hands_skin_picture(shown,static_cast<int>(at-models.begin())%20);if(painted.empty())log("[STORYCOOP_RC4] MODEL hand skin picture not made (sc_mbh0.tga, sc_mbhuv.tga or the skin's files)\n");}
  const std::string picture=skin?(painted.empty()?std::string("gfx/vgui/sc_mbh0.tga"):painted):modelBox.handsPage?"gfx/vgui/sc_mbh"+std::to_string(hands_state(look))+".tga"
-  :look=="simon"?"gfx/vgui/sc_mb0.tga":outfit?"gfx/vgui/sc_mb"+std::to_string(outfit)+".tga":"gfx/vgui/sc_mbx.tga";
+  :look=="simon"?"gfx/vgui/sc_mb0.tga":outfit?"gfx/vgui/sc_mb"+std::to_string(outfit)+".tga":person?"gfx/vgui/sc_mb"+std::to_string(std::size(ModelOutfits)+person)+".tga":"gfx/vgui/sc_mbx.tga";
  if(!model_box_set_picture(picture))return;
  const std::string handsName=skin?shown.substr(3)+"\n(your own skin)":hands_state(look)?model_label(ModelOutfits[hands_state(look)-1].model):std::string("Simon");
  const std::string text=modelBox.handsPage?"\nHands: "+(shown=="auto"?"same as the model\n("+handsName+")":handsName)+"\n\nHands "+std::to_string(at-models.begin()+1)+" of "+std::to_string(models.size())+"\n\nNext: next hands\nDone: keep these"

@@ -8,10 +8,10 @@ const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
 test('v1.0.0 package: v0.14.4 is the parent, its own README and start page',()=>{
  const pack=read('scripts/package-state-rc4.mjs');assert.ok(V0144_PARENT.startsWith('22ffd50f')&&V0144_PARENT.length===64);
- assert.ok(pack.includes("v100=args[6]==='v100',v0144=args[6]==='v0144'||v100,")&&pack.includes("id:'v1.0.0',version:'v1.0.0',parentCatalog:V0144_PARENT"));
- assert.equal(pack.split('(v100?V0144_PARENT:v0144?V0143_PARENT:').length,3);
+ assert.ok(pack.includes("v100=args[6]==='v100'||v110,v0144=args[6]==='v0144'||v100,")&&pack.includes("id:'v1.0.0',version:'v1.0.0',parentCatalog:V0144_PARENT"));
+ assert.equal(pack.split('v100?V0144_PARENT:v0144?V0143_PARENT:').length,3);
  assert.ok(read('docs/V100_RELEASE.md').startsWith('# Cry of Fear co-op v1.0.0')&&read('docs/V100_START.md').includes('"Cry of Fear Co-op v1.0.0.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.0.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.0.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.0 developed by'));
 });
 
 test('v1.0.0 is newer than v0.14.4 for update-coop.ps1 (the launcher has the same comparison)',{skip:process.platform!=='win32'&&'needs Windows'},()=>{

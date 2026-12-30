@@ -19,7 +19,7 @@ import fs from 'node:fs';
 export const SIMON_SOURCES={police:'models/player/police1/police1.mdl',simon:'models/cutscene/simon_clothes.mdl'};
 const SPECIAL={veska:'Bip01 Pelvis'};   // the bag hangs off the pelvis
 
-function readBones(b){
+export function readBones(b){
  const n=b.readInt32LE(0x8c),at=b.readInt32LE(0x90),out=[];
  for(let i=0;i<n;++i){const o=at+i*112;const raw=b.subarray(o,o+32);const end=raw.indexOf(0);
   out.push({name:raw.subarray(0,end<0?32:end).toString('latin1'),parent:b.readInt32LE(o+32),value:[0,1,2,3,4,5].map(k=>b.readFloatLE(o+64+k*4))});}
@@ -31,7 +31,7 @@ function quat(a){const sy=Math.sin(a[2]*.5),cy=Math.cos(a[2]*.5),sp=Math.sin(a[1
 function qmat([x,y,z,w]){return [[1-2*y*y-2*z*z,2*x*y-2*w*z,2*x*z+2*w*y],[2*x*y+2*w*z,1-2*x*x-2*z*z,2*y*z-2*w*x],[2*x*z-2*w*y,2*y*z+2*w*x,1-2*x*x-2*y*y]];}
 const mul=(A,B)=>A.map((_,i)=>[0,1,2].map(j=>A[i][0]*B[0][j]+A[i][1]*B[1][j]+A[i][2]*B[2][j]));
 const mv=(A,v)=>[0,1,2].map(i=>A[i][0]*v[0]+A[i][1]*v[1]+A[i][2]*v[2]);
-function world(bones){const W=[];for(const b of bones){const R=qmat(quat(b.value.slice(3))),t=b.value.slice(0,3);
+export function world(bones){const W=[];for(const b of bones){const R=qmat(quat(b.value.slice(3))),t=b.value.slice(0,3);
  if(b.parent<0)W.push([R,t]);else{const [PR,Pt]=W[b.parent];const r=mv(PR,t);W.push([mul(PR,R),[r[0]+Pt[0],r[1]+Pt[1],r[2]+Pt[2]]]);}}return W;}
 
 // Bone map and 12 doubles per Simon bone (row-major 3x3, then offset):

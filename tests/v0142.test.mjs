@@ -11,7 +11,7 @@ test('v0.14.2 package: the published v0.14.1 is the parent, its own README and s
  assert.ok(pack.includes("v0142=args[6]==='v0142'||v0143,v0141=args[6]==='v0141'||v0142,")&&pack.includes("id:'v0.14.2',version:'v0.14.2',parentCatalog:V0141_PARENT"));
  assert.equal(pack.split('v0142?V0141_PARENT:v0141?V0140_PARENT:').length,3);
  assert.ok(read('docs/V0142_RELEASE.md').startsWith('# Cry of Fear co-op v0.14.2')&&read('docs/V0142_START.md').includes('"Cry of Fear Co-op v0.14.2.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.0.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.0.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.0 developed by'));
 });
 
 test('v0.14.2: no unseen wall holds a teammate behind a monster\'s entrance',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{

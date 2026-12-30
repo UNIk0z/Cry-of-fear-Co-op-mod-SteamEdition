@@ -708,4 +708,8 @@ extern "C" int __cdecl GetEntityAPI2(void* table,int* version){
 // v0.4: leave the exception handlers before the engine unloads this DLL (session-runtime.hpp crash_uninstall).
 // v0.9: a FreeLibrary (the engine quitting) puts the team list line back; at process end nothing runs any more.
 // v0.12.0: the relay thread is parked first, so it never runs in the unloaded DLL (relay-runtime.hpp).
-extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID reserved){if(reason==DLL_PROCESS_DETACH){rc4::relay_shutdown(reserved==nullptr);rc4::menu_hold_stop();if(!reserved){rc4::achievements_client_uninstall();rc4::move_client_uninstall();rc4::spray_client_uninstall();rc4::team_line_unpatch();rc4::hud_steps_unpatch();rc4::menu_click_unpatch();}rc4::session_closed();rc4::crash_uninstall();}return TRUE;}
+// v1.1.0 (a Linux player, 2026-12-30: "When you change it from settings, it closes"): the settings page restarts the engine inside
+// the same process. It frees this DLL, as it frees the game's own hl.dll without the mod, but the hl.dll loaded here stayed: the
+// second run got the old one, 449 of its settings pointing into the freed engine memory (Cvar_RegisterVariable reads them) and
+// its messages never registered again (LinkUserMessages, "Already taken care of?"). It leaves with this DLL now: test-restart.cpp.
+extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID reserved){if(reason==DLL_PROCESS_DETACH){rc4::relay_shutdown(reserved==nullptr);rc4::menu_hold_stop();if(!reserved){rc4::achievements_client_uninstall();rc4::move_client_uninstall();rc4::spray_client_uninstall();rc4::team_line_unpatch();rc4::hud_steps_unpatch();rc4::menu_click_unpatch();}rc4::session_closed();rc4::crash_uninstall();if(!reserved&&rc4::backend){FreeLibrary(rc4::backend);rc4::backend=nullptr;}}return TRUE;}
