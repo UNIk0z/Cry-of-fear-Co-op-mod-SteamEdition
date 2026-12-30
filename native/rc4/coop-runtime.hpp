@@ -54,6 +54,7 @@ void carry_map_changed(){
  if(!gameOverMap.empty()&&!carryEntry.empty()){for(const auto& [id,entry]:carryEntry)carryBank[id]=entry;carry_log("[STORYCOOP_RC4] CARRY game over: every player goes back to what they had on arrival\n");}
  carryEntry.clear();carryDone.clear();carryNext.clear();carryStale.clear();
 }
+bool been_in_metro();   // state-runtime.hpp
 void carry_frame(Edict* e){
  void* p=nullptr;std::size_t n=0;
  if(!scoped()||!globals||checkpointRestoreFailed||!player_memory(e,p,n))return;
@@ -83,7 +84,9 @@ void carry_frame(Edict* e){
    // fuse back locks the stad door to this map again (multipoff2 -> lockshdoor, CCofInterDoorOnOff::Use,
    // decomp effects.cpp 6654), so that fuse never comes in this way; a later entry (s4_subtunnel1 ->
    // s4_subway1st1_e1, a backtrack) keeps whatever fuse the players carry.
-   if(!std::strcmp(map_name(),"s4_subway1st1_e0")&&!state_pickup_masks()){int stripped=0;for(auto& item:saved.inventory)if(_strnicmp(item.c_str(),"fuse",4)==0||item.find("/fuse")!=std::string::npos){item.clear();++stripped;}
+   // 1.0.0: that door stays open now (stad_door_frame), so the Chapter 5 fuse can come in this way. Players who have been
+   // in the metro beyond keep it, also when this map's own state was lost.
+   if(!std::strcmp(map_name(),"s4_subway1st1_e0")&&!state_pickup_masks()&&!been_in_metro()){int stripped=0;for(auto& item:saved.inventory)if(_strnicmp(item.c_str(),"fuse",4)==0||item.find("/fuse")!=std::string::npos){item.clear();++stripped;}
     if(stripped){char note[120]{};std::snprintf(note,sizeof(note),"[STORYCOOP_RC4] CARRY player=%d: %d Chapter 4 fuse(s) left behind\n",index,stripped);carry_log(note);}}
    if(restore_player(e,saved,false,false,false))std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CARRY player=%d kept inventory=%u weapons=%u tapes=%d phone=%d health=%.0f\n",index,static_cast<unsigned>(std::count_if(saved.inventory.begin(),saved.inventory.end(),[](const std::string& s){return !s.empty();})),static_cast<unsigned>(saved.weapons.size()),saved.tapes,saved.phoneMessage,saved.health);
    else std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CARRY player=%d incomplete: %.150s\n",index,checkpointFailure.c_str());
@@ -1262,7 +1265,8 @@ bool boss_fight(){return bossBarSeen&&boss_alive();}
 void boss_bar_lookup(Edict* start,const char* key,const char*,Edict* found){
  if(start||!scoped()||!globals||!key||std::strcmp(key,"targetname")||!live(found)||std::strcmp(classname(found),"cof_bosshealthbar"))return;
  if(!bossBarSeen){bossBarSeen=true;bossBar=found;bossBarSerial=serial(found);int before=0;
-  for(auto e:connected_players()){bossBarShown.insert({e,serial(e)});auto v=vars(e);if(v&&(load<int>(v,0x174)!=0||load<float>(v,0x164)<=0)){bossDownBefore.insert({e,serial(e)});++before;}}
+  for(auto e:connected_players()){if(client_ready(e))bossBarShown.insert({e,serial(e)});auto v=vars(e);   // 1.0.0: one still loading is shown it when he is in (boss_bar_late)
+   if(v&&(load<int>(v,0x174)!=0||load<float>(v,0x164)<=0)){bossDownBefore.insert({e,serial(e)});++before;}}
   char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] BOSS fight starts on %s (%s)%s\n",map_name(),targetname(found),before?"; players down before it do not end it":"");log(line);}
  if(bossSave.done||bossSave.due)return;
  bossSave.due=true;bossSave.until=load<float>(globals,0)+30.f;
@@ -1683,10 +1687,21 @@ Edict* boss_target_pick(Edict* boss){
  if(bossTargetLines<200){++bossTargetLines;char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] BOSS %s targets player=%d (%s)\n",classname(boss),eng<int(__cdecl*)(Edict*)>(71)(best),why);log(line);}
  return best;
 }
+// 1.0.0 (review): the Doctor and the wheelchair Simon keep the player they aim at in a pointer. With one player left, or
+// with everyone down, no target is picked and it stayed as it was: on a player who had left the game (his memory is freed
+// when the slot is used again), so the last one standing was never shot at. It goes to somebody who is here then.
+void boss_aim_present(Edict* boss){
+ const bool doctor=doctor_boss(boss);if(!doctor&&std::strcmp(classname(boss),"monster_booksimon"))return;
+ void* d=eng<void*(__cdecl*)(Edict*)>(64)(boss);if(!d)return;const std::size_t at=doctor?0x368:0x38c;const auto held=load<void*>(d,at);if(!held)return;
+ void* to=nullptr;bool up=false;
+ for(auto e:connected_players()){void* p=eng<void*(__cdecl*)(Edict*)>(64)(e);if(!p)continue;const bool valid=boss_target_valid(e);
+  if(p==held&&(valid||!up)){to=p;up=valid;if(valid)break;}else if(!to||(valid&&!up)){to=p;up=valid;}}
+ if(to&&to!=held)store(d,at,to);
+}
 // Around the boss's think (adapter.cpp think): returns the target, which "the player" answers with.
 Edict* boss_think_begin(Edict* boss){
  bossHidden.clear();if(!scoped()||!globals||!live(boss)||!boss_target_class(classname(boss)))return nullptr;
- Edict* target=boss_target_pick(boss);if(!target)return nullptr;
+ Edict* target=boss_target_pick(boss);if(!target){boss_aim_present(boss);return nullptr;}
  for(auto p:connected_players()){if(p==target)continue;auto v=vars(p);if(!v)continue;const unsigned f=load<unsigned>(v,0x1a8);if(f&FlNotarget)continue;store(v,0x1a8,f|FlNotarget);bossHidden.push_back({p,serial(p)});}
  if(!std::strcmp(classname(boss),"monster_doctorboss")){void* d=eng<void*(__cdecl*)(Edict*)>(64)(boss);target=doctor_line(boss,target);void* p=eng<void*(__cdecl*)(Edict*)>(64)(target);if(d&&p)store(d,0x368,p);}
  // Ending 4b: the wheelchair Simon (CBookSimon, decomp CoF_SickSimon.cpp MonsterThink) caches the first player in

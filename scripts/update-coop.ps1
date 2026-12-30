@@ -49,7 +49,7 @@ if (-not $latestParts -or -not $currentParts) {
     exit 2
 }
 $order=Compare-Version $latestParts $currentParts
-if ($order -le 0) { Write-Output "You have the newest version ($current; newest on GitHub: $latest)."; exit 0 }
+if ($order -le 0) { Write-Output "You have the newest version ($current; newest on GitHub: $latest). CHECK FOR UPDATES in the launcher also finds a newer build of the same version."; exit 0 }
 Write-Output ''
 Write-Output "A NEWER VERSION IS OUT: $latest (you have $current)."
 Write-Output ('Release page: '+[string]$release.html_url)

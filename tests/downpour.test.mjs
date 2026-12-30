@@ -9,7 +9,8 @@ import {main as audit,UNDERGROUND,BLACK_SKY} from '../scripts/audit-downpour.mjs
 import {readMe} from '../scripts/player-package.mjs';
 import {linuxReadMe} from '../scripts/linux-package.mjs';
 import {V0109_PARENT} from '../scripts/package-state-rc4.mjs';
-import {DARK_ENDINGS,DARK_SCALE,lightingRanges,darkPlan} from '../scripts/dark-endings.mjs';
+import {DARK_ENDINGS,DARK_MAPS,DARK_SCALE,lightingRanges,darkPlan} from '../scripts/dark-endings.mjs';
+import {decodeBsp} from '../scripts/bsp.mjs';
 import {DOWNPOUR_MODELS,husk,isFace,downpourModel} from '../scripts/downpour-models.mjs';
 
 const repo=fileURLToPath(new URL('..',import.meta.url));
@@ -89,7 +90,7 @@ test('phase 3, enemies and the balance: the game\'s own darkening, the shared ke
  assert.ok(runtime.includes('if(load<int>(v,0x160)==0)store(v,0x160,t.darkFx);'));   // only a monster with no render effect of its own
  assert.ok(runtime.includes('cls="weapon_syringe"')&&runtime.includes('for(const auto& b:AmmoBoxes)'));
  assert.ok(runtime.includes('downpour_haunt(now,calm);downpour_monsters(now,calm);'));
- assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','').replaceAll('p="models/player/"+m+"/"+m+".mdl"','').replaceAll('"models/booksimon.mdl"','')));   // v0.12.0: model copies only in the DownPour models table (v0.13: the Pursuer's warning shows the game's own, precached; v0.14.1: the twin wears an outfit loaded with the map)
+ assert.ok(!/\.mdl"/.test(runtime.replace(/constexpr DownpourModel DownpourModels\[\]=\{[^;]*;/,'').replaceAll('models/slower3.mdl','').replaceAll('p="models/player/"+m+"/"+m+".mdl"','').replaceAll('"models/booksimon.mdl"','').replaceAll('"models/props/sky_sphere4.mdl"','').replaceAll('"models/props/")+name+".mdl"','')));   // v1.0.0: the game's own night sky; v0.12.0: model copies only in the DownPour models table (v0.13: the Pursuer's warning shows the game's own, precached; v0.14.1: the twin wears an outfit loaded with the map)
 });
 
 test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the release notes, the start page; the v0.10.9 rebuild is the parent',()=>{
@@ -98,7 +99,7 @@ test('v0.11.0 package (the v0.10.10 test builds): DownPour in both READMEs, the 
  assert.equal(V0109_PARENT,'1ad22ef74d55a03571722e5a7328a3b25f98d043ef2d7f26fd9fd77715721db4');
  const pack=read('scripts/package-state-rc4.mjs');
  assert.ok(pack.includes("v0110=args[6]==='v0110'||v0111,v0109=args[6]==='v0109'||v0110,")&&pack.includes("id:'v0.11.0',version:'v0.11.0',parentCatalog:V0109_PARENT"));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.4 developed by'));   // v0.11.2 since 2026-12-04
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.0.0 developed by'));   // v0.11.2 since 2026-12-04
 });
 
 test('the storm table is the audit of the served maps',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
@@ -136,13 +137,14 @@ test('the rain for each player: the game\'s own message, from the sky over him o
  assert.ok(runtime.includes('if(!engine[29])return;   // thunder on every map'));   // Katz: the sounds stopped at a map change
 });
 
-test('dark endings: the adapter, both installers and the package name the same ten day maps and the lighting step',()=>{
+test('dark copies: the adapter, both installers and the package name the same day maps and the lighting step',()=>{
  // Katz: "on the ending maps ... no day maps but rather turn them into rainy thundery and dark maps".
- const names=[...runtime.matchAll(/constexpr const char\* DownpourDarkMaps\[10\]=\{([^}]*)\}/g)][0][1].match(/"([^"]+)"/g).map(s=>s.slice(1,-1));
- assert.deepEqual(names,DARK_ENDINGS);
+ const names=[...runtime.matchAll(/constexpr const char\* DownpourDarkMaps\[\]=\{([^}]*)\}/g)][0][1].match(/"([^"]+)"/g).map(s=>s.slice(1,-1));
+ assert.deepEqual(names,Object.keys(DARK_MAPS));assert.deepEqual(names.slice(0,10),DARK_ENDINGS);assert.equal(names.length,26);
+ assert.ok(read('scripts/package-state-rc4.mjs').includes('for(const name of v100?Object.keys(DARK_MAPS):DARK_ENDINGS){'));
  const adapter=read('native/rc4/adapter.cpp');
  assert.ok(adapter.includes('const char* map_name(){return globals?downpour_base_name(string_at(load<int>(globals,0x0c))):"";}'));
- assert.ok(adapter.includes('std::string routed=downpour_route(map);')&&adapter.includes('if(downpour_drop_spawn(e))return -1;'));
+ assert.ok(adapter.includes('std::string routed=downpour_route(map);')&&adapter.includes('if(result==0&&!prop.empty())downpour_sky_spawned(e,prop);')&&adapter.includes('(2)(e,downpour_sky_model(downpour_model_for(e,s)))')&&adapter.includes('const_cast<char*>(downpour_sky_model(s))'));
  assert.ok(read('native/rc4/session-runtime.hpp').includes('return s+"map "+downpour_route(map.c_str())+"\\n";'));
  assert.ok(read('scripts/install-story-package.ps1').includes('if ($null -ne $Plan.lighting) { Set-DarkLighting $output $Bytes $Plan.lighting }'));
  assert.ok(read('linux/coop-linux.py').includes("    if plan.get('lighting') is not None:\n        dark_lighting(out, data, plan['lighting'])"));
@@ -150,13 +152,14 @@ test('dark endings: the adapter, both installers and the package name the same t
  assert.deepEqual(DARK_SCALE,[87,95,118]);
 });
 
-test('dark endings: the lightmap blocks tile each map, the bump light directions are kept',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
- for(const name of DARK_ENDINGS){
-  const bytes=fs.readFileSync(process.env.COF_SERVED_MAPS+'/'+name+'.bsp'),r=lightingRanges(bytes);
-  assert.ok(r.ranges.length>1000&&r.kept>1000,name);
+test('dark copies: the lightmap blocks tile each map, the bump light directions are kept',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
+ for(const [name,{scale,daylight}] of Object.entries(DARK_MAPS)){
+  const bytes=fs.readFileSync(process.env.COF_SERVED_MAPS+'/'+name+'.bsp'),r=lightingRanges(bytes,daylight);
+  assert.ok(r.ranges.length>(daylight?300:1000)&&r.kept>1000,name);
+  if(daylight){const all=lightingRanges(bytes).ranges.reduce((a,[,l])=>a+l,0),lit=r.ranges.reduce((a,[,l])=>a+l,0);assert.ok(lit>all*0.1&&lit<all*0.5,name+' '+lit/all);}   // the sewers' lamps keep their light
   const {plan,bytes:dark}=darkPlan({map:name,outputSha256:'x',fileBytes:0},bytes);
   assert.equal(plan.map,name+'_dp');assert.equal(dark.length,bytes.length);
-  const [start,length]=r.ranges[0];assert.equal(dark[start],(bytes[start]*87)>>8);
+  const [start,length]=r.ranges[0];assert.equal(dark[start],(bytes[start]*scale[0])>>8);assert.deepEqual(plan.lighting.scale,scale);
   const inside=new Uint8Array(bytes.length);for(const [s,l] of r.ranges)inside.fill(1,s,s+l);
   let outside=0;for(let i=0;i<bytes.length;i++)if(dark[i]!==bytes[i]&&!inside[i])++outside;
   assert.equal(outside,0,name);   // nothing outside the colour lightmaps changes
@@ -187,4 +190,18 @@ test('v0.12.0 DownPour enemy models: one list, a husk palette with deeper blood,
  const ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py');
  assert.ok(ps.includes("} elseif ($extra.build -ceq 'downpour-model') {")&&ps.includes('public static class StoryCoopDownpourModel {')&&ps.includes(String.raw`|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|`));
  assert.ok(py.includes("elif extra.get('build') == 'downpour-model':")&&py.includes('def downpour_model(source, faces):')&&py.includes(String.raw`|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|`));
+});
+
+test('the day sky: every served map with it is a DownPour map with sky, its spheres are the ones the adapter changes, and none is switched by the map',{skip:!process.env.COF_SERVED_MAPS&&'set COF_SERVED_MAPS to the served map build'},()=>{
+ const day=new Set(),value=(e,k)=>e.pairs.find(p=>p[0]===k)?.[1];
+ for(const f of fs.readdirSync(process.env.COF_SERVED_MAPS).filter(n=>n.endsWith('.bsp'))){
+  const entities=decodeBsp(fs.readFileSync(process.env.COF_SERVED_MAPS+'/'+f)).entities;
+  for(const e of entities){const model=(value(e,'model')||'').toLowerCase();if(!/sky_sphere_(rise|dimma|day)|forest3d/.test(model))continue;
+   assert.ok(/^models\/props\/(sky_sphere_(rise|dimma)2?|forest3d)\.mdl$/.test(model)&&value(e,'classname')==='env_model'&&!value(e,'targetname'),f+' '+model);
+   if(model.includes('sky_sphere'))day.add(f.slice(0,-4));}
+ }
+ // Every one of them but the day asylum (its light is night-like already) has a dark copy.
+ assert.deepEqual([...day].filter(m=>!DARK_MAPS[m]).sort(),['s4_asylum1day_e0','s4_asylum1day_e1']);
+ assert.deepEqual(Object.keys(DARK_MAPS).filter(m=>!day.has(m)),[]);
+ for(const m of day)assert.match(runtime,new RegExp('\\{"'+m+'",(1|3)\\}'));
 });

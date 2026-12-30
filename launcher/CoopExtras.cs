@@ -11,6 +11,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -640,6 +641,60 @@ namespace CofCoop
             }
             return false;
         }
+    }
+
+    // 1.0.0: a file on the web read in pieces of 64 KB (HTTP Range), so that one small file can be taken out of a ZIP
+    // without downloading it. The address GitHub forwards to is kept: one check is one request to the release.
+    class RemoteFile : Stream
+    {
+        const int Piece = 65536;
+        readonly HttpClient client;
+        readonly long size;
+        readonly Dictionary<long, byte[]> pieces = new Dictionary<long, byte[]>();
+        Uri address;
+        long position;
+
+        public RemoteFile(HttpClient client, string url, long size) { this.client = client; this.size = size; address = new Uri(url); }
+
+        byte[] Load(long index)
+        {
+            byte[] piece;
+            if (pieces.TryGetValue(index, out piece)) return piece;
+            long from = index * Piece, to = Math.Min(size, from + Piece) - 1;
+            using (HttpRequestMessage ask = new HttpRequestMessage(HttpMethod.Get, address))
+            {
+                ask.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, to);
+                using (HttpResponseMessage reply = client.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+                {
+                    if (reply.StatusCode != HttpStatusCode.PartialContent) throw new IOException("the server sends whole files only");
+                    address = reply.RequestMessage.RequestUri;
+                    piece = reply.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                }
+            }
+            if (piece.Length != to - from + 1) throw new IOException("the answer is incomplete");
+            pieces[index] = piece;
+            return piece;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (position >= size || count <= 0) return 0;
+            byte[] piece = Load(position / Piece);
+            int at = (int)(position % Piece), n = Math.Min(count, piece.Length - at);
+            Buffer.BlockCopy(piece, at, buffer, offset, n);
+            position += n;
+            return n;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) { return Position = offset + (origin == SeekOrigin.Begin ? 0 : origin == SeekOrigin.Current ? position : size); }
+        public override long Position { get { return position; } set { if (value < 0) throw new IOException("before the start"); position = value; } }
+        public override long Length { get { return size; } }
+        public override bool CanRead { get { return true; } }
+        public override bool CanSeek { get { return true; } }
+        public override bool CanWrite { get { return false; } }
+        public override void Flush() { }
+        public override void SetLength(long value) { throw new NotSupportedException(); }
+        public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
     }
 
     class RejoinForm : DarkDialog

@@ -194,7 +194,7 @@ int main(int argc,char** argv){
  assert(logged_line({"CHECKPOINT restored player=1 health=83","equipped=weapon_glock"})&&logged_line({"CHECKPOINT restored player=2 health=41"}));
  // Each restore failure reports its exact step for the next real-client log.
  const auto host=std::find_if(playerBank.begin(),playerBank.end(),[](const SavedPlayer& s){return s.identity=="profile:host";});assert(host!=playerBank.end());
- assert(!restore_player(&edicts[3],*host)&&checkpointFailure.find("slot")!=std::string::npos);
+ {auto poseless=*host;poseless.hasPose=false;assert(!restore_player(&edicts[3],poseless)&&checkpointFailure.find("slot")!=std::string::npos);}
  badLanding=true;assert(!restore_player(&edicts[1],*host)&&checkpointFailure.find("landing-readback")!=std::string::npos&&checkpointFailure.find("dz=500.0")!=std::string::npos);badLanding=false;
  // v0.13 (Katz: a save in the subway tunnels' vent): on a map without landing markers, no spot at all near the saved
  // pose no longer fails the restore before the inventory: it comes back, the player stays, the log says why.
@@ -505,6 +505,34 @@ int main(int argc,char** argv){
   checkpoint_map_changed();assert(!playerRestoreFailed&&!loadingCheckpoint&&logged_line({"Saving allowed again"}));
   checkpoint_save(&edicts[1]);assert(std::filesystem::exists(checkpoint_directory()/"slot3.cofsave"));
   std::filesystem::remove(checkpoint_directory()/"slot3.cofsave");std::filesystem::remove(checkpoint_directory()/"slot3.cofmap");checkpointSlot=1;playerBank.clear();}
+ // 1.0.0 (review): three players at a recorder of c_start: saved (it was refused), and the third is restored without a marker.
+ {const int used=nextEntity;nextEntity=20;for(int i=20;i<61;++i)helpers.erase(&edicts[i]);fresh();carry_reset();store(g.data(),0x0c,2);store(g.data(),0x90,3);player(3,64);give_weapon(&edicts[3],"weapon_glock",5);
+  installIds={{&edicts[1],"aaaaaaaaaaaa"},{&edicts[2],"bbbbbbbbbbbb"},{&edicts[3],"cccccccccccc"}};
+  for(int i:{1,2,3})store(ev(&edicts[i]),8,1700.f+i);requestedRecorder=421;checkpointSlot=3;logged.clear();checkpoint_save(&edicts[1]);
+  Checkpoint kept;bool keptBackup=false;assert(read_checkpoint(checkpoint_directory(),3,kept,keptBackup)&&kept.players.size()==3&&!logged_line({"refused"}));
+  loadedCheckpoint=kept;playerBank=kept.players;loadingCheckpoint=true;hostConfirmed=true;player(3,100);logged.clear();
+  checkpoint_player_frame(&edicts[3]);SavedPlayer now;assert(!playerRestoreFailed&&capture_player(&edicts[3],now)&&now.health==64&&now.weapons.size()==1&&now.weapons[0].clip==5&&logged_line({"CHECKPOINT restored player=3"}));
+  // A refusal is shown to the host, whose save window says "Saved" (it was only in the console).
+  player(2,41);restoredPlayers.erase(&edicts[2]);restoredPlayers[&edicts[1]]=serial(&edicts[1]);printedText.clear();checkpoint_save(&edicts[1]);assert(printedText.find("Could not save:")==0);
+  // A player the save does not know: he starts with what he has after 5 s, or after 60 s while a record has no player yet.
+  const auto wait=[&](float t){store(g.data(),0,t);checkpoint_player_frame(&edicts[2]);const auto r=restoredPlayers.find(&edicts[2]);return r!=restoredPlayers.end();};
+  installIds[&edicts[2]]="dddddddddddd";playerBank={kept.players[0],kept.players[2]};restoredPlayers.erase(&edicts[2]);logged.clear();
+  assert(!wait(600.f)&&!wait(604.f)&&wait(606.f)&&load_newcomer(&edicts[2])&&logged_line({"player=2 is not in this save"}));
+  // He gets the host's weapons once the host has his own back, also when he had caught up before a game over.
+  {const int g0=grants;catch_up_frame(&edicts[2]);assert(grants==g0);for(int i:{1,2})carryDone[&edicts[i]]=serial(&edicts[i]);caughtUp.insert(pref_key(&edicts[2]));restoredPlayers[&edicts[1]]=serial(&edicts[1]);
+   catch_up_frame(&edicts[2]);assert(grants==g0+1&&logged_line({"CATCHUP player=2 joined late: 1"})&&!load_newcomer(&edicts[2]));catch_up_frame(&edicts[2]);assert(grants==g0+1);loadNewcomers[&edicts[2]]=serial(&edicts[2]);caughtUp.clear();carryDone.clear();}
+  // The slot's next player is not the one who was restored in it.
+  player_slot_fresh(&edicts[2]);assert(!restoredPlayers.count(&edicts[2])&&!load_newcomer(&edicts[2]));
+  playerBank=kept.players;{SavedPlayer other=kept.players[1];other.identity="id:eeeeeeeeeeee";playerBank.push_back(other);}
+  assert(!wait(700.f)&&!wait(730.f)&&wait(761.f));
+  // A chapter's start: its weapons once for each player, also when he leaves and comes back, and for the slot's next player.
+  loadingCheckpoint=false;restoredPlayers.clear();newcomerSince.clear();loadNewcomers.clear();release(&edicts[3]);store(&edicts[3],0,1);store(g.data(),0x90,2);fresh();
+  chapterRun={};chapterRun.active=2;const int before=grants;chapter_frame();const int first=grants-before;assert(first==4);chapter_frame();assert(grants==before+first);
+  player_slot_fresh(&edicts[2]);player(2,100);chapter_frame();assert(grants==before+first);
+  player_slot_fresh(&edicts[2]);player(2,100);installIds[&edicts[2]]="ffffffffffff";chapter_frame();assert(grants==before+first+3);chapterRun={};
+  for(int i=20;i<nextEntity;++i){edicts[i]={};store(&edicts[i],0,1);helpers.erase(&edicts[i]);}
+  for(const char* f:{"slot3.cofsave","slot3.cofmap"})std::filesystem::remove(checkpoint_directory()/f);
+  nextEntity=used;installIds.clear();requestedRecorder=421;checkpointSlot=1;playerBank.clear();loadedCheckpoint={};nextEntity=20;fresh();nextEntity=used;logged.clear();}
  // v0.14.0 (Katz: "if i crash while getting killed and rejoin my player location and items dont restore").
  {const auto ghost=&edicts[2],back=&edicts[3];const auto oldNative=original[16];const int entitiesUsed=nextEntity;original[16]=reinterpret_cast<void*>(+[](Edict*){});
   auto start=[&]{nextEntity=20;fresh();store(g.data(),0x0c,2);store(g.data(),0,500.f);carry_reset();rejoin_reset();gameOverMap.clear();fallBacks.clear();playerBank.clear();clientAddresses.clear();commandTicks.clear();knownIdentities.clear();ghostsDropped.clear();serverCommands.clear();logged.clear();

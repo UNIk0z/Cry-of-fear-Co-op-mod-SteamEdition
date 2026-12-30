@@ -95,6 +95,15 @@ int main(int argc,char** argv){
  for(int i=1;i<=2;++i){make(i,"player","");}
  // --- Identity and source map.
  assert(state_source("s4_apartment5_e1")=="s4_apartment5"&&state_source("s4_start_e0")=="s4_start"&&state_source("s4_start2")=="s4_start2"&&state_source("s4_x_e")=="s4_x_e"&&state_source("s4_a_eb")=="s4_a_eb");
+ // --- v1.0.0: the sky's props stay as this visit made them; a kept visit with the day sky never brings it back.
+ assert(state_sky("env_model||models/Props/sky_sphere_rise2.mdl|1561 -1067 -1127#0")&&state_sky("env_model||models/props/sky_sphere_dimma.mdl|1 2 3#0")&&state_sky("env_model||models/Props/forest3d.mdl|1 2 3#0"));
+ assert(!state_sky("env_model|skybox|models/props/sky_sphere4.mdl|1 2 3#0")&&!state_sky("env_model|rope2|models/items/rope2.mdl|38 499 270#0")&&!state_sky("func_wall||models/Props/forest3d.mdl|1 2 3#0"));
+ {const auto visit=[&](const char* map){spawn_map(map,false);make(16,"env_model","",1,2,3,"models/Props/sky_sphere_rise.mdl");const std::string key=state_identity(&entities[16]);world_spawned(&entities[16],false,0,key);bspList.push_back(&entities[16]);state_activate();return key;};
+  const auto key=visit("s4_sky_e0");assert(keepKeys.count(key));store(ev(&entities[16]),0x164,1.f);store(ev(&entities[9]),0x164,7.f);state_level_change("s4_other_e0");state_deactivate();
+  auto& kept=mapStates.at("s4_sky");for(const auto& x:kept.entities)assert(x.key!=key);
+  // a visit kept before v1.0.0 has a record of it: not read back
+  for(auto& x:kept.entities)if(x.key==spawnRecords[7].key){x.key=key;break;}
+  visit("s4_sky_e1");store(ev(&entities[16]),0x164,100.f);assert(load<float>(ev(&entities[16]),0x164)==100.f&&keepKeys.count(key));mapStates.clear();stateChangeTo.clear();}
  // --- First visit: nothing kept yet, the map stays as served.
  spawn_map("s4_test_e1",false);lines.clear();state_activate();
  assert(logged({"MAPSTATE first visit of s4_test"})&&spawnRecords[8].key!=spawnRecords[9].key&&keepKeys.count(spawnRecords[5].key)&&keepKeys.count(spawnRecords[6].key)&&!keepKeys.count(spawnRecords[4].key));
@@ -183,6 +192,18 @@ int main(int argc,char** argv){
   const auto keep=mapStates;mapStates.clear();lines.clear();state_load_slot(4,back);assert(stateLoaded&&mapStates.size()==keep.size()&&mapStates.count("s4_test")&&logged({"MAPSTATE slot4 loaded"}));
   // A save of today's schema reads the same either way.
   assert(commit_checkpoint(dir,5,v)&&read_checkpoint(dir,5,back,backup)&&back.fileCrc==state_checkpoint_crc(v));mapStates=keep;stateLoaded=false;}
+ // --- 1.0.0 (review): map files of saves that were refused after them never push out the file of the last good save.
+ {const auto dir=std::filesystem::path(gameDir)/"storycoop_saves";const auto keep=mapStates;assert(!keep.empty());
+  Checkpoint v;v.map="s4_city2_e1";v.owner="profile:host";v.recorder=1;v.globals.tokens.resize(1024);v.globals.tokens[1]="GLOBAL";const unsigned char none[8]={4,0,1,0,0,0,0,0};v.globals.bytes.assign(none,none+8);
+  SavedPlayer p;p.identity=v.owner;p.health=80;p.hasPose=true;v.players.push_back(p);
+  const auto loads=[&](int slot,bool wantBackup){Checkpoint back;bool backup=false;assert(read_checkpoint(dir,slot,back,backup)&&backup==wantBackup);mapStates.clear();state_load_slot(slot,back);const bool ok=stateLoaded&&mapStates.size()==keep.size();mapStates=keep;return ok;};
+  assert(state_commit(dir,1,state_encode(keep,state_checkpoint_crc(v)))&&commit_checkpoint(dir,1,v)&&loads(1,false));
+  for(std::uint32_t refused:{0x11u,0x22u,0x33u}){assert(state_commit(dir,1,state_encode(keep,refused))&&loads(1,false));}
+  auto next=v;next.players[0].health=55;assert(state_commit(dir,1,state_encode(keep,state_checkpoint_crc(next)))&&commit_checkpoint(dir,1,next)&&loads(1,false));
+  std::filesystem::remove(dir/"slot1.cofsave");assert(loads(1,true));   // the save before it still has its own, too
+  // A save that would not validate writes no map file at all.
+  auto bad=v;bad.players[0].health=-1;std::string why;std::vector<unsigned char> was,now;assert(state_file(state_path(dir,1),was)&&!state_save_slot(dir,1,bad,why)&&!why.empty()&&state_file(state_path(dir,1),now)&&was==now);
+  for(const char* f:{"slot1.cofsave.bak","slot1.cofmap","slot1.cofmap.bak"})std::filesystem::remove(dir/f);mapStates=keep;stateLoaded=false;}
  // --- v0.13: the wall at the end of the s4_city vent goes for a player who comes from the vent, and only then.
  {spawn_map("s4_city_e0",false);auto wall=make(40,"func_wall_toggle","walleees",0,0,0,"*56");store(ev(wall),0x10c,4);
   auto e=&entities[1];const auto asWas=*e;const auto place=[&](float x,float y,float z){store(ev(e),8,x);store(ev(e),12,y);store(ev(e),16,z);};

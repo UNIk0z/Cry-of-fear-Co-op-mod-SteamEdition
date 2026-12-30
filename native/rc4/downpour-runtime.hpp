@@ -377,22 +377,46 @@ void downpour_map_changed(){
  if(!gameOverMap.empty()||downpourCarry.fresh)downpourCarry={};else if(downpour.on)downpourCarry={true,false,downpour.tension,downpour.restFloor,downpour.phase};   // off on this map: the last one's stays
  downpour=Downpour{};downpourFadeUntil.clear();downpourGameFade={};downpourPursuerWarn=false;downpourShapePursuer=false;downpourTwin={};
 }
-// The dark DownPour copies of the day endings (Katz: "on the ending maps ... no day maps but rather turn them into
+// The dark DownPour copies of the day maps, at first of the day endings only (Katz: "on the ending maps ... no day maps but rather turn them into
 // rainy thundery and dark maps ... make sure that before the player is changing the level to that particular map then
 // the map is the downpour version"). The package builds <map>_dp from the player's own map at install time: the
-// lightmaps dimmed and tinted blue (the bump light directions, style 63, kept), the 3D sky marker taken out (the
-// sky is the maps' own "black") and the sun for models dimmed (scripts/dark-endings.mjs). A level change or a
+// lightmaps dimmed (the bump light directions, style 63, kept), and the sun for models is dimmed
+// (scripts/dark-endings.mjs; v1.0.0: the lake, the day forest, the forest sewers and the villages too). A level change or a
 // save load to one of them goes to its copy while sc_downpour is on and the copy is installed (adapter.cpp
 // change_level and server_command_hook, session-runtime.hpp host_start_command). The copy answers to its own map's
 // name (map_name), so every table, save, checkpoint and map state keyed by the name treats it as that map.
-constexpr const char* DownpourDarkMaps[10]={"s4_ending1_e0","s4_ending1_e1","s4_ending2_e0","s4_ending2_e1","s4_ending3_e0","s4_ending3_e1","s4_ending4_e0","s4_ending4_e1","s4_ending5_e0","s4_ending5_e1"};
+constexpr const char* DownpourDarkMaps[]={"s4_ending1_e0","s4_ending1_e1","s4_ending2_e0","s4_ending2_e1","s4_ending3_e0","s4_ending3_e1","s4_ending4_e0","s4_ending4_e1","s4_ending5_e0","s4_ending5_e1",
+ "s4_lake_e0","s4_lake_e1","s4_forestday_e0","s4_forestday_e1","s4_fsewer1_e0","s4_fsewer1_e1","s4_village1_e0","s4_village1_e1","s4_village2_e0","s4_village2_e1",
+ "s4_village3_e0","s4_village3_e1","s4_village3_e2","s4_village3_e3","s4_village3_e4","s4_village3_e5"};
 const char* downpour_base_name(const char* map){
  if(!map)return map;const std::size_t n=std::strlen(map);if(n<4||n>60||std::strcmp(map+n-3,"_dp"))return map;
  static char base[64];std::memcpy(base,map,n-3);base[n-3]=0;
  for(const char* m:DownpourDarkMaps)if(!std::strcmp(base,m))return base;
  return map;
 }
-bool downpour_drop_spawn(Edict* e){return downpourDark&&live(e)&&!std::strcmp(classname(e),"envpos_sky");}   // no 3D sky: the map's own black sky
+// The sky (v1.0.0, Katz 2026-12-28: "the skybox is still daytime skybox"). In multiplayer the game's client always draws a
+// black sky box (decomp gl_sky.cpp CheckSky); the day sky is two env_model spheres around the map's 3D sky marker, drawn
+// with renderfx 137, which ignores the lightmaps and the fog hardly reaches (130-260 units off): sky_sphere_rise(2), the
+// sunrise, and sky_sphere_dimma(2), bright clouds, on the lake, the day forest, the forest sewers, the day asylum, the
+// villages and the day endings. While DownPour is on the first becomes sky_sphere4, the night clouds the game has over
+// s4_start and s4_start2, and the second is hidden. The ring of trees (forest3d) on the villages and the endings has
+// renderfx 137 too and would shine in front of the night: 70, the same sky pass lit by the map, as on the asylum maps.
+// Every player sees it with the game as installed. No map state keeps or restores these props (state-runtime.hpp): a
+// visit or a save from before, or from a game without DownPour, would bring the day back (and the night, the other way).
+constexpr const char* DownpourNightSky="models/props/sky_sphere4.mdl";
+bool downpour_model_is(const char* s,const char* name){   // models/Props/<name>.mdl, any case
+ const std::string want=std::string("models/props/")+name+".mdl";return s&&!_stricmp(s,want.c_str());
+}
+bool downpour_day_sky(const char* s){return downpour_model_is(s,"sky_sphere_rise")||downpour_model_is(s,"sky_sphere_rise2");}
+bool downpour_day_clouds(const char* s){return downpour_model_is(s,"sky_sphere_dimma")||downpour_model_is(s,"sky_sphere_dimma2");}
+const char* downpour_sky_model(const char* s){return downpour.on&&(downpour_day_sky(s)||downpour_day_clouds(s))?DownpourNightSky:s;}   // precache and SetModel (adapter.cpp)
+// Around an env_model's own Spawn: model is what the map gave it.
+void downpour_sky_spawned(Edict* e,const std::string& model){
+ auto v=vars(e);if(!downpour.on||!v)return;
+ if(downpour_day_clouds(model.c_str()))store(v,0x118,load<unsigned>(v,0x118)|0x80u);   // EF_NODRAW
+ else if(downpour_model_is(model.c_str(),"forest3d")&&load<int>(v,0x160)==137)store(v,0x160,70);
+ else if(downpour_day_sky(model.c_str()))downpour_log("[STORYCOOP_RC4] DOWNPOUR sky: the night clouds instead of the day sky\n");
+}
 std::string downpour_route(const char* map){
  const std::string name=map?map:"";if(name.empty()||cvar_value("sc_downpour")==0)return name;
  for(const char* m:DownpourDarkMaps)if(name==m){const auto dir=game_dir_path();std::error_code error;
@@ -429,7 +453,7 @@ void downpour_shape_make(){
 }
 void downpour_first_frame(float now){
  auto& d=downpour;d.last=now;d.nextHaunt=now+downpourTuning.hauntFirst;if(d.phase==1)d.phaseEnd=now+downpourTuning.peakHold;d.ownFog=find_next(nullptr,"classname","env_fog")!=nullptr;
- if(downpourDark&&engine[60])for(const auto& [cvar,value]:{std::pair<const char*,const char*>{"sv_skycolor_r","60"},{"sv_skycolor_g","66"},{"sv_skycolor_b","84"}})eng<void(__cdecl*)(const char*,const char*)>(60)(cvar,value);   // the sun on models: a dim storm light (the map's light_environment set 230 146 89)
+ if(downpourDark&&engine[60])for(const auto& [cvar,value]:{std::pair<const char*,const char*>{"sv_skycolor_r","30"},{"sv_skycolor_g","34"},{"sv_skycolor_b","44"}})eng<void(__cdecl*)(const char*,const char*)>(60)(cvar,value);   // the light on models high over the ground (gl_studiomodel.cpp EXT_LightPoint): as dim as the ground now is
  if(d.storm&&engine[23]&&engine[67]&&original[1]&&original[6]){downpour_lights();if(engine[2])downpour_shape_make();}
  int lights=0;for(auto l:d.light)if(l)++lights;
  const char* weather=!d.storm&&!(d.flags&MapOwnWeather)?"off (no sky or underground)":!d.ourRain?"the map's own":d.snow?"on where each player is (the map's snow turned to rain)":"on where each player is";
@@ -952,6 +976,10 @@ void downpour_bonus_health(Edict* e){
  store(v,0x164,target>max?(std::min)(target,health+(target-max)):(std::min)(health,target));store(v,0x1b4,target);
  auto& s=downpour.players[e];if(!s.bonusLogged){s.bonusLogged=true;char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] DOWNPOUR bonus health: player %d up to %.0f\n",eng<int(__cdecl*)(Edict*)>(71)(e),target);downpour_log(line);}
 }
+void downpour_before_restore(Edict* e){if(downpour.on&&globals)downpour_bonus_health(e);}
+void downpour_after_restore(Edict* e){auto v=vars(e);if(downpour.on&&v&&load<float>(v,0x1b4)>0&&load<float>(v,0x164)>load<float>(v,0x1b4))store(v,0x164,load<float>(v,0x1b4));}   // carried from a map he played alone (175)
+// 1.0.0 (review): the difficulty the host chose, for the save (while DownPour runs, the game's own cvar is 3).
+int downpour_chosen_difficulty(){const auto& s=downpourSkill;return s.applied&&s.difficulty>=1.f&&s.difficulty<=4.f?static_cast<int>(s.difficulty):0;}
 // v0.13: how long each campaign map was played, for tuning the Pursuer's pace (docs/DOWNPOUR_DESIGN.md), at every
 // ServerDeactivate, DownPour or not.
 void downpour_map_time(){

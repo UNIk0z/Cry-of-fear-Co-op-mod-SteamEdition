@@ -21,31 +21,34 @@ std::vector<unsigned char> client_dword(std::uint32_t v){return {static_cast<uns
 std::vector<unsigned char> client_text(const char* s,std::size_t length){std::vector<unsigned char> b(length,0);for(std::size_t i=0;i<length&&s[i];++i)b[i]=static_cast<unsigned char>(s[i]);return b;}
 std::vector<ClientPatch> client_patches(){
  std::vector<ClientPatch> p;
- // Main menu click ids 1..10 (jump table 1002DF68): the rows Host, Join, Player
- // Model, Options and (id 9, the Host Server slot) Quit; the other ids return at once.
+ // Main menu click ids 1..10 (jump table 1002DF68): the rows Host, Join, Player Model,
+ // Achievements, Options (id 9, the Host Server slot) and Quit (id 6, Language); the other ids return at once.
  const std::uint32_t was[10]={0x1002D97C,0x1002D9D2,0x1002DB2E,0x1002DCAD,0x1002DCC2,0x1002DCD7,0x1002DD19,0x1002DD7C,0x1002DDC1,0x1002DDD6};
  // v0.5.1: id 1 (Host Simon's Story) runs the game's own Host Server handler
  // 1002DDC1 ("optionshack 1" -> GameUI's Create Server window, GameUI 10031388).
  // v0.7 (Player Model, Katz 2026-10-27): Host, Join, Player Model, Options, Quit.
  // Id 3 runs 1002DCD7 (id 6's handler, unused since v0.1), rewritten below to
  // send "sc_modelbox" the way id 2 sends "sc_joinbox".
- const std::uint32_t now[10]={0x1002DDC1,0x1002DCAD,0x1002DCD7,0x1002DCC2,0x1002DF61,0x1002DF61,0x1002DF61,0x1002DF61,0x1002DDD6,0x1002DF61};
+ // Achievements (Katz 2026-12-28): the fourth row (id 4), Options and Quit one row down each: the slots of
+ // Host Server (id 9) and Language (id 6). Id 4 runs 1002DD67, the end of id 7's handler, changed below to send "sc_achbox".
+ const std::uint32_t now[10]={0x1002DDC1,0x1002DCAD,0x1002DCD7,0x1002DD67,0x1002DF61,0x1002DDD6,0x1002DF61,0x1002DF61,0x1002DCC2,0x1002DF61};
  for(std::uint32_t i=0;i<10;++i)p.push_back({0x1002DF68+i*4,client_dword(was[i]),client_dword(now[i]),true});
  struct Image {std::uint32_t va;const char* was;const char* is;std::size_t length;};
  for(const auto& m:{Image{0x10143648,"gfx/vgui/menu/newgame.tga","gfx/vgui/menu/sc_host.tga",26},Image{0x10143900,"gfx/vgui/menu/newgame_mo.tga","gfx/vgui/menu/sc_host_mo.tga",29},
    Image{0x10143664,"gfx/vgui/menu/loadgame.tga","gfx/vgui/menu/sc_join.tga",27},Image{0x10143920,"gfx/vgui/menu/loadgame_mo.tga","gfx/vgui/menu/sc_join_mo.tga",30},
    Image{0x10143680,"gfx/vgui/menu/customc.tga","gfx/vgui/menu/sc_mdl.tga",26},Image{0x10143940,"gfx/vgui/menu/customc_mo.tga","gfx/vgui/menu/sc_mdl_mo.tga",29},
-   Image{0x1014369C,"gfx/vgui/menu/jserver.tga","gfx/vgui/menu/options.tga",26},Image{0x10143960,"gfx/vgui/menu/jserver_mo.tga","gfx/vgui/menu/options_mo.tga",29},
-   Image{0x1014372C,"gfx/vgui/menu/hserver.tga","gfx/vgui/menu/quit.tga",26},Image{0x10143A00,"gfx/vgui/menu/hserver_mo.tga","gfx/vgui/menu/quit_mo.tga",29},
-   Image{0x101437B0,"PARSING CUSTOM CAMPAIGN: %s","sc_modelbox",27},   // its print of the campaign list now says sc_modelbox
+   Image{0x1014369C,"gfx/vgui/menu/jserver.tga","gfx/vgui/menu/sc_ach.tga",26},Image{0x10143960,"gfx/vgui/menu/jserver_mo.tga","gfx/vgui/menu/sc_ach_mo.tga",29},
+   Image{0x1014372C,"gfx/vgui/menu/hserver.tga","gfx/vgui/menu/options.tga",26},Image{0x10143A00,"gfx/vgui/menu/hserver_mo.tga","gfx/vgui/menu/options_mo.tga",29},
+   Image{0x101436D4,"gfx/vgui/menu/language.tga","gfx/vgui/menu/quit.tga",27},Image{0x101439A0,"gfx/vgui/menu/language_mo.tga","gfx/vgui/menu/quit_mo.tga",30},
+   Image{0x101437B0,"PARSING CUSTOM CAMPAIGN: %s","sc_modelbox",12},Image{0x101437BC,"OM CAMPAIGN: %s","sc_achbox",15},   // its print of the campaign list now says sc_modelbox and sc_achbox
    Image{0x1014389C,"gfx/vgui/menu_logo.tga","gfx/vgui/sc_logo.tga",23}})
   p.push_back({m.va,client_text(m.was,m.length),client_text(m.is,m.length),false});
- // Every setVisible(1) of the buttons and images of Options, Language, Unlockables,
- // Extras and Quit -> setVisible(0). Host Server stays: its slot is the fifth row on
- // screen (decomp GameMenu_guess.cpp: Options is the fifth in the code, but its
- // row is the second from the bottom), and it is Quit now.
- for(const std::uint32_t va:{0x1002DE39u,0x1002DE46u,0x1002DE53u,0x1002DE60u,0x1002DE7Au,0x1002ED67u,0x1002ED74u,0x1002ED81u,0x1002ED8Eu,0x1002EDA8u,
-   0x1002CAF1u,0x1002CB57u,0x1002CBBDu,0x1002CC23u,0x1002CCEDu,0x1002DEC8u,0x1002DED5u,0x1002DEE2u,0x1002DEEFu,0x1002DF0Bu,0x1002EDF6u,0x1002EE03u,0x1002EE10u,0x1002EE1Du,0x1002EE37u})
+ // Every setVisible(1) of the buttons and images of Options, Unlockables, Extras and
+ // Quit -> setVisible(0). Host Server and Language stay: their slots are the fifth and
+ // sixth rows on screen (decomp GameMenu_guess.cpp: Options is the fifth in the code, but
+ // its row is the second from the bottom), and they are Options and Quit now.
+ for(const std::uint32_t va:{0x1002DE39u,0x1002DE53u,0x1002DE60u,0x1002DE7Au,0x1002ED67u,0x1002ED81u,0x1002ED8Eu,0x1002EDA8u,
+   0x1002CAF1u,0x1002CBBDu,0x1002CC23u,0x1002CCEDu,0x1002DEC8u,0x1002DEE2u,0x1002DEEFu,0x1002DF0Bu,0x1002EDF6u,0x1002EE10u,0x1002EE1Du,0x1002EE37u})
   p.push_back({va,{0x6a,0x01},{0x6a,0x00},false});
  // The Simon's Story page lists maps/storyc*m (the co-op entries only).
  p.push_back({0x10143888,client_text("*.custom",8),client_text("storyc*m",8),false});
@@ -83,6 +86,11 @@ std::vector<ClientPatch> client_patches(){
  p.push_back({0x1002DCFA,client_dword(0x101B2660),client_dword(0x101B2654),true});
  p.push_back({0x1002DD05,{0x08},{0x04},false});
  p.push_back({0x1002DD06,{0x8b,0x88,0x78,0x14,0x00,0x00,0x85},{0x5f,0x5b,0x5e,0x5d,0xc2,0x04,0x00},false});
+ // Achievements: the end of id 7's handler, "push click sound; call [101B2660]; add esp,8; pop edi; pop ebx; pop esi;
+ // pop ebp; ret 4", becomes "push 101437BC (sc_achbox); call [101B2654]; add esp,4; ...".
+ p.push_back({0x1002DD68,client_dword(0x1014078C),client_dword(0x101437BC),true});
+ p.push_back({0x1002DD6E,client_dword(0x101B2660),client_dword(0x101B2654),true});
+ p.push_back({0x1002DD74,{0x08},{0x04},false});
  // v0.7: the single-player save window (SaveLoad_guess.cpp) reads and writes its slot
  // labels as SAVE/coopinfo<slot>.cof in co-op launches, never the single-player
  // SAVE/saveinfo<slot>.cof (ReadSlot 10144xxx "%ssaveinfo%i.cof", COM_LoadFile and
@@ -229,6 +237,13 @@ void* __fastcall hud_water_shader(void* self,void*,const char* file,int type){
  return none.data();
 }
 struct HudCall {std::uint32_t va,to;unsigned char op;const void* ours;};
+// Calls and jumps of client.dll that go to this DLL instead.
+std::vector<ClientPatch> client_calls(const std::vector<HudCall>& calls,std::uint32_t base){
+ std::vector<ClientPatch> p;
+ for(const auto& c:calls){auto from=client_dword(c.to-(c.va+5)),to=client_dword(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(c.ours))-(base+(c.va-ClientPreferredBase)+5));
+  from.insert(from.begin(),c.op);to.insert(to.begin(),c.op);p.push_back({c.va,from,to,false});}
+ return p;
+}
 std::vector<ClientPatch> hud_step_patches(std::uint32_t base){
  const auto address=[](auto f){return reinterpret_cast<const void*>(f);};
  const HudCall calls[]={{0x1006FF0F,0x10089840,0xe8,address(&hud_textures)},{0x1006FF19,0x1008A210,0xe8,address(&hud_shadow)},{0x1006FF23,0x10086640,0xe8,address(&hud_cg_stop)},
@@ -236,10 +251,7 @@ std::vector<ClientPatch> hud_step_patches(std::uint32_t base){
   {0x10086A16,0x10088140,0xe8,address(&hud_water_texture)},{0x10086A3A,0x10088140,0xe8,address(&hud_water_texture)},{0x10086A5C,0x10088140,0xe8,address(&hud_water_texture)},{0x10086A80,0x10088140,0xe8,address(&hud_water_texture)},
   {0x10086B24,0x10069630,0xe8,address(&hud_water_noise)},
   {0x10086B38,0x100863F0,0xe8,address(&hud_water_shader)},{0x10086BA9,0x100863F0,0xe8,address(&hud_water_shader)},{0x10086BB9,0x100863F0,0xe8,address(&hud_water_shader)},{0x10086BCD,0x100863F0,0xe8,address(&hud_water_shader)}};
- std::vector<ClientPatch> p;
- for(const auto& c:calls){auto from=client_dword(c.to-(c.va+5)),to=client_dword(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(c.ours))-(base+(c.va-ClientPreferredBase)+5));
-  from.insert(from.begin(),c.op);to.insert(to.begin(),c.op);p.push_back({c.va,from,to,false});}
- return p;
+ return client_calls({std::begin(calls),std::end(calls)},base);
 }
 bool hudStepsOn=false;
 bool clientMenuTried=false;unsigned char* clientImage=nullptr;std::size_t clientImageSize=0;
@@ -258,11 +270,10 @@ void hud_steps_patch(){
  why.clear();const bool spare=patch_apply(texture_buffer_patches(),clientImage,clientImageSize,base,why)!=0;log(spare?"[STORYCOOP_RC4] MEMORY unused water texture buffers off\n":("[STORYCOOP_RC4] MEMORY unused water texture buffers stay: "+why+"\n").c_str());
 }
 // Before the engine unloads this DLL: client.dll must not call into it any more (only if client.dll is still the same, loaded one).
-void hud_steps_unpatch(){
- if(!hudStepsOn||!clientImage)return;hudStepsOn=false;HMODULE module=nullptr;
- if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(clientImage),&module)||reinterpret_cast<unsigned char*>(module)!=clientImage)return;
- std::string why;hud_steps(false,why);
+bool client_still_loaded(){
+ HMODULE module=nullptr;return clientImage&&GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(clientImage),&module)&&reinterpret_cast<unsigned char*>(module)==clientImage;
 }
+void hud_steps_unpatch(){if(!hudStepsOn||!client_still_loaded())return;hudStepsOn=false;std::string why;hud_steps(false,why);}
 // on: the join box texts and picture; off: the game's own again. Each site must
 // hold one of the two values; anything else changes nothing.
 bool join_box_text(bool on){
@@ -278,13 +289,13 @@ bool join_box_text(bool on){
 // the window's map list at the Join button's height logged "JOIN box open",
 // and one at the Options button's height opened the game's Options window.
 // While GameUI is active (its window and its own menu are up), the four
-// button ids return at once (1002DF61, as ids 5..10 do); they work again as
+// button ids return at once (1002DF61, as the unused ids do); they work again as
 // soon as GameUI closes. Checked every 50 ms by a timer of the game's own
 // main thread (its message loop runs the timer): the menu map's server
 // frames stop while GameUI is up, so a server frame never sees it. Inside the
 // timer only the adapter log file is written, never the engine console.
 std::vector<ClientPatch> menu_hold_patches(){
- std::vector<ClientPatch> p;const std::uint32_t now[5][2]={{0,0x1002DDC1},{1,0x1002DCAD},{2,0x1002DCD7},{3,0x1002DCC2},{8,0x1002DDD6}};
+ std::vector<ClientPatch> p;const std::uint32_t now[6][2]={{0,0x1002DDC1},{1,0x1002DCAD},{2,0x1002DCD7},{3,0x1002DD67},{5,0x1002DDD6},{8,0x1002DCC2}};
  for(const auto& id:now)p.push_back({0x1002DF68+id[0]*4,client_dword(id[1]),client_dword(0x1002DF61),true});
  return p;
 }
@@ -688,6 +699,53 @@ void syringe_limit_patch(){
  std::string why;const int r=patch_apply(ammo_limit_patches(),base,nt->OptionalHeader.SizeOfImage,reinterpret_cast<std::uint32_t>(backend),why);
  log(r==1?"[STORYCOOP_RC4] AMMO limits as in single player (syringes 10)\n":r==2?"[STORYCOOP_RC4] AMMO limits already as in single player\n":("[STORYCOOP_RC4] AMMO limits not changed: "+why+"\n").c_str());
 }
+// --- The click of the menu's buttons (Katz 2026-12-28: "the sound of the buttons is non existent, can you please make that
+// computer sound when they get clicked?") -----------------------------------------------------------------------------------
+// The co-op rows run handlers without the game's own click, and the computer panel's buttons (Friends, Join, Player Model,
+// Achievements) never had one. Both kinds go through one 14-byte function each (decomp GameMenu_guess.cpp, Computer_guess.cpp:
+// actionPerformed), whose call comes here first: the game's computer key, the sound typing in the Join box makes.
+// Windows plays it, not the engine: Host and Options pause the menu map in the same frame, a paused engine mixes nothing
+// (decomp SND_MIX.C S_PaintChannels), and the click would come when the window closes again.
+constexpr const wchar_t* MenuClickFile=L"sound/buttons/keyboard_type.wav";
+// The file as a plain 16-bit WAV at a volume of 0 to 1; empty if it is anything else.
+std::vector<std::uint8_t> click_wave(const std::vector<std::uint8_t>& f,float volume){
+ const auto word=[&](std::size_t at){return static_cast<std::uint32_t>(f[at]|f[at+1]<<8|f[at+2]<<16)|static_cast<std::uint32_t>(f[at+3])<<24;};
+ if(f.size()<12||std::memcmp(f.data(),"RIFF",4)||std::memcmp(f.data()+8,"WAVE",4))return {};
+ std::vector<std::uint8_t> out(44,0);bool format=false;
+ for(std::size_t at=12;at+8<=f.size();){const std::size_t n=word(at+4),from=at+8;if(n>f.size()-from)return {};
+  if(!std::memcmp(f.data()+at,"fmt ",4)){if(n<16||f[from]!=1||f[from+1]||f[from+14]!=16||f[from+15])return {};std::memcpy(out.data()+20,f.data()+from,16);format=true;}
+  else if(format&&!std::memcmp(f.data()+at,"data",4)){
+   const auto bytes=static_cast<std::uint32_t>(n&~std::size_t{1});const auto put=[&](std::size_t to,std::uint32_t v){for(int i=0;i<4;++i)out[to+i]=static_cast<std::uint8_t>(v>>(8*i));};
+   std::memcpy(out.data(),"RIFF",4);put(4,36+bytes);std::memcpy(out.data()+8,"WAVEfmt ",8);put(16,16);std::memcpy(out.data()+36,"data",4);put(40,bytes);
+   for(std::size_t i=0;i<bytes;i+=2){const auto v=static_cast<std::int16_t>(static_cast<float>(static_cast<std::int16_t>(f[from+i]|f[from+i+1]<<8))*std::clamp(volume,0.f,1.f));
+    out.push_back(static_cast<std::uint8_t>(v));out.push_back(static_cast<std::uint8_t>(v>>8));}
+   return out;}
+  at=from+n+(n&1);}
+ return {};
+}
+using PlayWave=BOOL(WINAPI*)(const void*,HMODULE,DWORD);PlayWave playWave=nullptr;
+void menu_click(){
+ static bool off=false;static float made=-1.f;static const std::vector<std::uint8_t>* wave=nullptr;if(off)return;
+ if(!playWave){HMODULE m=LoadLibraryExW(L"winmm.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);playWave=m?reinterpret_cast<PlayWave>(GetProcAddress(m,"PlaySoundW")):nullptr;}
+ const float volume=engine[57]?eng<float(__cdecl*)(const char*)>(57)("volume"):1.f;if(!(volume>0.f))return;   // the game's own volume slider
+ // Windows reads the copy while it plays, also past an unload of this DLL: a new volume makes a new copy, the old one stays.
+ if(!wave||volume!=made){const auto dir=game_dir_path();wave=new std::vector<std::uint8_t>(click_wave(dir.empty()?std::vector<std::uint8_t>{}:file_bytes(dir/MenuClickFile),volume));made=volume;}
+ if(!playWave||wave->empty()){off=true;session_log("[STORYCOOP_RC4] MENU click off: sound/buttons/keyboard_type.wav or the Windows sound player missing\n");return;}
+ playWave(wave->data(),nullptr,1|2|4);   // SND_ASYNC, SND_NODEFAULT, SND_MEMORY
+}
+bool menu_box_open();   // achievements-runtime.hpp
+void __fastcall menu_row_pressed(void* menu,void*,int id){if(!menuHeld)menu_click();client_code<void(__thiscall*)(void*,int)>(0x1002D8D0)(menu,id);}
+void __fastcall menu_box_pressed(void* panel,void*,int id){if(menu_box_open())menu_click();client_code<void(__thiscall*)(void*,int)>(0x1003EEF0)(panel,id);}   // the story's own computers stay as they are
+std::vector<ClientPatch> menu_click_patches(std::uint32_t base){
+ return client_calls({{0x1002EBC6,0x1002D8D0,0xe8,reinterpret_cast<const void*>(&menu_row_pressed)},{0x1003F396,0x1003EEF0,0xe8,reinterpret_cast<const void*>(&menu_box_pressed)}},base);
+}
+bool menuClickOn=false;
+bool menu_clicks(bool on,std::string& why){
+ const auto base=reinterpret_cast<std::uint32_t>(clientImage);auto list=menu_click_patches(base);if(!on)for(auto& p:list)std::swap(p.from,p.to);
+ return patch_apply(list,clientImage,clientImageSize,base,why)!=0;
+}
+void menu_click_patch(){std::string why;menuClickOn=menu_clicks(true,why);log(menuClickOn?"[STORYCOOP_RC4] MENU buttons click\n":("[STORYCOOP_RC4] MENU buttons stay silent: "+why+"\n").c_str());}
+void menu_click_unpatch(){if(!menuClickOn||!client_still_loaded())return;menuClickOn=false;std::string why;menu_clicks(false,why);}
 void client_menu_patch(){
  if(clientMenuTried)return;clientMenuTried=true;
  HMODULE own=nullptr;wchar_t path[MAX_PATH]{};
@@ -701,7 +759,7 @@ void client_menu_patch(){
  std::error_code error;const auto bytes=std::filesystem::file_size(file,error);
  if(dos->e_magic!=IMAGE_DOS_SIGNATURE||nt->Signature!=IMAGE_NT_SIGNATURE||error||bytes!=1754112){log("[STORYCOOP_RC4] MENU co-op menu off: client.dll is not the expected game version\n");return;}
  std::string why;const int result=client_menu_apply(base,nt->OptionalHeader.SizeOfImage,reinterpret_cast<std::uint32_t>(base),why);
- if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();hud_steps_patch();
+ if(result){clientImage=base;clientImageSize=nt->OptionalHeader.SizeOfImage;team_line_patch();hud_steps_patch();menu_click_patch();
   std::string light;teammateLights=patch_apply(teammate_light_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),light)!=0;
   std::string lamp;lanternDrawn=patch_apply(lantern_patches(),clientImage,clientImageSize,reinterpret_cast<std::uint32_t>(base),lamp)!=0;
   log(lanternDrawn?"[STORYCOOP_RC4] LIGHT teammates' lanterns drawn and lit\n":("[STORYCOOP_RC4] LIGHT teammates' lanterns not drawn: "+lamp+"\n").c_str());

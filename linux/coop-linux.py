@@ -11,6 +11,7 @@
 #   coop-linux.py run        start Cry of Fear with the co-op menu
 #   coop-linux.py uninstall  set the co-op files aside
 #   coop-linux.py check      say what install would do, change nothing
+#   coop-linux.py folder ["<...>/Cry of Fear"]   choose where the game is, when it is not found
 #   coop-linux.py spray <picture.png|.bmp>   make it your spray logo (tempdecal.wad)
 # Options: --game "<...>/steamapps/common/Cry of Fear/cryoffear"
 import base64, datetime, hashlib, json, math, os, re, shutil, struct, subprocess, sys, urllib.parse, uuid, zlib
@@ -79,20 +80,83 @@ def steam_roots():
     return roots
 
 
+# 1.0.0 (Katz 2026-12-29: a player has the game, but the mod did not find it): "folder" keeps the folder the player
+# chose in this file, outside this package, so an update still has it (GAME FOLDER in the Windows launcher).
+def choice_file():
+    return os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config'), 'cry-of-fear-coop', 'game-folder')
+
+
+def is_game(folder):
+    return exists(folder, 'cl_dlls/hl.dll') and os.path.isdir(find(folder, 'maps'))
+
+
+# The game's cryoffear folder for whatever was typed or dragged into the terminal: that folder, one above it or a file in it.
+def game_from(picked):
+    picked = picked.strip()
+    if len(picked) > 1 and picked[0] == picked[-1] and picked[0] in '"\'':
+        picked = picked[1:-1]
+    if picked.startswith('file://'):
+        picked = urllib.parse.unquote(picked[7:])
+    if not picked:
+        return None
+    at = os.path.realpath(os.path.expanduser(picked))
+    if not os.path.exists(at) and '\\' in picked:   # a terminal writes "Cry\ of\ Fear" for a dragged folder
+        at = os.path.realpath(os.path.expanduser(re.sub(r'\\(.)', r'\1', picked)))
+    while True:
+        for below in ('', 'cryoffear', 'Cry of Fear/cryoffear', 'common/Cry of Fear/cryoffear', 'steamapps/common/Cry of Fear/cryoffear'):
+            folder = find(at, below)
+            if os.path.basename(folder).lower() == 'cryoffear' and is_game(folder):
+                return os.path.realpath(folder)
+        if os.path.dirname(at) == at:
+            return None
+        at = os.path.dirname(at)
+
+
+def choose_game(picked=None):
+    if picked is None:
+        say('Type or drag in the folder of Cry of Fear, the one with cof.exe in it. In Steam: right-click Cry of Fear > Manage > Browse local files.')
+        try:
+            picked = input('Game folder: ')
+        except EOFError:
+            picked = ''
+    game = game_from(picked)
+    if not game:
+        raise Stop('Cry of Fear is not in that folder. The right one has cof.exe and a folder named cryoffear in it.')
+    os.makedirs(os.path.dirname(choice_file()), exist_ok=True)
+    with open(choice_file(), 'w', encoding='utf-8') as f:
+        f.write(game)
+    say('Game folder: %s' % os.path.dirname(game))
+    return game
+
+
 def find_game():
+    try:
+        with open(choice_file(), encoding='utf-8') as f:
+            chosen = f.read().strip()
+        if chosen and is_game(chosen):
+            return chosen
+    except (OSError, ValueError):
+        pass
     libraries = []
     for root in steam_roots():
         libraries.append(root)
-        vdf = find(root, 'steamapps/libraryfolders.vdf')
-        if os.path.isfile(vdf):
-            text = open(vdf, encoding='utf-8', errors='replace').read()
-            libraries += [m.replace('\\\\', '\\') for m in re.findall(r'"path"\s+"([^"]+)"', text)]
+        # Steam keeps the list in two places; before 2021 a line was "1" "/mnt/games" instead of "path" "...".
+        for name in ('steamapps/libraryfolders.vdf', 'config/libraryfolders.vdf'):
+            vdf = find(root, name)
+            if os.path.isfile(vdf):
+                text = open(vdf, encoding='utf-8', errors='replace').read()
+                libraries += [m.replace('\\\\', '\\') for m in re.findall(r'"(?:path|\d+)"\s+"(/[^"]*)"', text)]
     first = None
     for library in libraries:
-        candidate = find(library, 'steamapps/common/Cry of Fear/cryoffear')
+        # The install record also names the game's folder.
+        record, folder = find(library, 'steamapps/appmanifest_223710.acf'), 'Cry of Fear'
+        if os.path.isfile(record):
+            m = re.search(r'"installdir"\s+"([^"]+)"', open(record, encoding='utf-8', errors='replace').read())
+            folder = m.group(1) if m else folder
+        candidate = find(library, 'steamapps/common/%s/cryoffear' % folder)
         if not exists(candidate, 'cl_dlls/hl.dll'):
             continue
-        if exists(library, 'steamapps/appmanifest_223710.acf'):
+        if os.path.isfile(record):
             return os.path.realpath(candidate)
         first = first or os.path.realpath(candidate)
     return first
@@ -583,7 +647,7 @@ def install_package(game, catalog, verify_only=False, progress=None):
         target = extra['target']
         if extra.get('replaces'):
             raise Stop('This package replaces a game file; the Linux installer does not support that. Nothing installed.')
-        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
+        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/simon(_[a-z]+)?/simon(_[a-z]+)?\.mdl|gfx/vgui/menu/sc_(host|join|mdl|ach)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
                 or not re.fullmatch(r'[a-f0-9]{64}', extra['sha256']) or extra['fileBytes'] < 1:
             raise Stop('Invalid extra file catalog.')
         path = find(game, target)
@@ -640,7 +704,7 @@ def install_package(game, catalog, verify_only=False, progress=None):
             if data is None or sha(data) != extra['sha256']:
                 raise Stop('Generated extra mismatch. Nothing installed.')
         elif extra.get('file'):
-            if not re.fullmatch(r'extras/(storycoop_[a-z0-9]+\.(custom|coopm)|sc_(host|join|mdl)(_mo)?\.tga|sc_joinbox\.tga|sc_setup\.scr|storycoop_(server|comfort)\.cfg|storycoop_hints\.txt|spray\.wav)', extra['file']):
+            if not re.fullmatch(r'extras/(storycoop_[a-z0-9]+\.(custom|coopm)|sc_(host|join|mdl|ach)(_mo)?\.tga|sc_joinbox\.tga|sc_setup\.scr|storycoop_(server|comfort)\.cfg|storycoop_hints\.txt|spray\.wav)', extra['file']):
                 raise Stop('Invalid extra package file.')
             data = read(os.path.join(HERE, extra['file']))
         elif extra.get('build') == 'downpour-model':
@@ -1196,14 +1260,20 @@ def main(argv):
         with open(argv[3], 'wb') as f:
             f.write(spray_wad(width, height, rgba)[0])
         return 0
-    if command not in ('install', 'uninstall', 'check', 'run', 'run-dry', 'spray') or (command == 'spray' and (len(argv) < 3 or argv[2] == '--game')):
-        print(__doc__ if __doc__ else '', 'Usage: coop-linux.py install|run|uninstall|check|spray <picture.png> [--game <...>/Cry of Fear/cryoffear]')
+    if command not in ('install', 'uninstall', 'check', 'run', 'run-dry', 'folder', 'spray') or (command == 'spray' and (len(argv) < 3 or argv[2] == '--game')):
+        print(__doc__ if __doc__ else '', 'Usage: coop-linux.py install|run|uninstall|check|folder [<...>/Cry of Fear]|spray <picture.png> [--game <...>/Cry of Fear/cryoffear]')
         return 2
     try:
+        if command == 'folder':
+            choose_game(argv[2] if len(argv) > 2 else None)
+            return 0
         if not game:
             game = find_game()
         if not game:
-            raise Stop('Cry of Fear was not found in any Steam library. Run again with --game "<...>/steamapps/common/Cry of Fear/cryoffear".')
+            say('Cry of Fear was not found in your Steam libraries.')
+            if not sys.stdin.isatty():
+                raise Stop('Choose its folder first: bash coop.sh folder "<...>/steamapps/common/Cry of Fear"')
+            game = choose_game()
         game = os.path.realpath(game)
         if not exists(game, 'cl_dlls/hl.dll') or not os.path.isdir(find(game, 'maps')):
             raise Stop('Not a Cry of Fear game folder: %s' % game)

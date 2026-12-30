@@ -34,3 +34,11 @@ Fixtures: test-qol2 ("bosses"): no game over before the bar, a player down befor
 | Late join catch-up during a fight | The joiner gets the host's weapons and lands beside the host (inside the arena), now with the bar. |
 | Hardcore no saves / no respawn | No saves: no boss autosave (skipped once, v0.10 review); a game over restarts the map with what everyone had on arrival. No respawn: a death in the fight is a game over anyway. |
 | Timer, outlines, ping, scare | No interaction with the boss code. |
+
+## Second pass for 1.0.0 (2026-12-28)
+
+The target code of v0.11.2 to v0.14.2 and the fights with 1, 2, 3 and 4 players, the Doctor first. Fixture and decompile only, not run in the game.
+
+- Fixed: the Doctor and the wheelchair Simon kept a player who had left as their target (boss_aim_present); one player's choice of the Doctor's weapon was undone by the next player's old value (story_adopt); a player still loading when the bar appears gets it once he is in (boss_bar_lookup).
+- The Doctor, unchanged since v0.14.2: he looks from his gun arm, takes turns of 5 s between the players in his line, lets go after 1 s without a line, and whoever his line meets takes the damage (no kills through a wall). Reached with changelevel he has the P345.
+- Chainsaw, Mace, Carcass, sledgehammer Simon: one target each, changed when it is down, gone, 3 s out of sight, or 10 s held with another one nearer. Nothing to change.

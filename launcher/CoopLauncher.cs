@@ -18,6 +18,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -36,6 +37,18 @@ namespace CofCoop
         {
             // v0.9, for tests: --make-spray <picture> <out.wad> (no window).
             if (args.Length == 3 && args[0] == "--make-spray") { try { return Spray.Command(args[1], args[2]); } catch { return 3; } }
+            // 1.0.0, for tests: --published-build <url of a ZIP> <its size> <out.txt> writes the package's build time (no window).
+            if (args.Length == 4 && args[0] == "--published-build")
+            {
+                try { DateTime? at = LauncherForm.BuiltAt(LauncherForm.PublishedRelease(args[1], long.Parse(args[2]))); File.WriteAllText(args[3], at == null ? "none" : at.Value.ToString("o")); return 0; }
+                catch (Exception ex) { try { File.WriteAllText(args[3], "failed: " + ex.Message); } catch { } return 3; }
+            }
+            // 1.0.0, for tests: --game-folder <out.txt> [picked file or folder] writes the game folder found, or keeps the picked one (no window).
+            if (args.Length >= 2 && args[0] == "--game-folder")
+            {
+                string game = args.Length > 2 ? LauncherForm.GameFrom(args[2]) : LauncherForm.FindGameDirectory();
+                try { if (args.Length > 2 && game != null) LauncherForm.KeepGame(game); File.WriteAllText(args[1], game ?? "none"); return 0; } catch { return 3; }
+            }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new LauncherForm());
@@ -98,7 +111,7 @@ namespace CofCoop
         readonly float scale;
         readonly Font menuFont, smallFont, tinyFont;
         readonly List<MenuLine> scriptLines = new List<MenuLine>();
-        MenuLine runLine, updateLine, installLine, uninstallLine, settingsLine, sprayLine, readMeLine, quitLine;
+        MenuLine runLine, updateLine, installLine, uninstallLine, settingsLine, sprayLine, folderLine, readMeLine, quitLine;
         // v0.9: when the game started (the rejoin offer only reads a session file written after it).
         DateTime gameStartedAt = DateTime.MinValue;
         string infoText = "", messageText = "", hintText = "";
@@ -110,6 +123,7 @@ namespace CofCoop
         bool gameRunning, busy;
         Dictionary<string, object> newerAsset;
         string newerTag, releasePage, updateRoot;
+        DateTime? newerBuilt;   // 1.0.0: set when the update has the same version number as this folder
         // Progress bar: -1 = hidden, otherwise 0..100; sweep while no percent is known.
         int progress = -1, sweep;
         bool progressKnown, progressFailed;
@@ -145,13 +159,14 @@ namespace CofCoop
             BackgroundImage = MakeBackground(ClientSize.Width, ClientSize.Height);
             BackgroundImageLayout = ImageLayout.None;
 
-            int y = S(150), step = S(34), x = S(30);
+            int y = S(146), step = S(31), x = S(30);
             runLine = AddLine("RUN CO-OP MOD", "Starts Cry of Fear with the co-op main menu. Host or join from the game's menu.", x, ref y, step, true);
             updateLine = AddLine("CHECK FOR UPDATES", "Asks GitHub for a newer version and installs it if there is one. Saves stay.", x, ref y, step, false);
             installLine = AddLine("INSTALL", "Installs this version into the game. Your saves stay. Close the game first.", x, ref y, step, true);
             uninstallLine = AddLine("UNINSTALL", "Removes the co-op mod. Saves and your playermodels folder stay.", x, ref y, step, true);
             settingsLine = AddLine("SETTINGS", "Field of view, head bob and the co-op keys (unstuck, HUD off, spray).", x, ref y, step, false);
             sprayLine = AddLine("SPRAY", "Turns a picture into your spray logo.", x, ref y, step, false);
+            folderLine = AddLine("GAME FOLDER", "Choose where Cry of Fear is, if it wasn't found or this is the wrong copy.", x, ref y, step, true);
             readMeLine = AddLine("READ ME", "Opens the instructions.", x, ref y, step, false);
             quitLine = AddLine("QUIT", "Closes this window.", x, ref y, step, false);
 
@@ -161,6 +176,7 @@ namespace CofCoop
             uninstallLine.Click += delegate { Uninstall(); };
             settingsLine.Click += delegate { OpenPage(true); };
             sprayLine.Click += delegate { OpenPage(false); };
+            folderLine.Click += delegate { ChooseGame(); };
             readMeLine.Click += delegate { OpenReadMe(); };
             quitLine.Click += delegate { Close(); };
 
@@ -402,7 +418,7 @@ namespace CofCoop
                 return;
             }
             string game = FindGameDirectory();
-            if (game == null) { infoText = "Cry of Fear was not found in your Steam libraries."; Invalidate(StatusArea()); return; }
+            if (game == null) { infoText = "Game: not found"; Say(NotFound); return; }
             string dll = Path.Combine(game, "cl_dlls\\storycoop_rc4.dll");
             string state;
             if (!File.Exists(dll)) state = "co-op not installed yet";
@@ -434,34 +450,131 @@ namespace CofCoop
         static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); }
         static string Shorten(string s, int max) { return s.Length <= max ? s : "..." + s.Substring(s.Length - max + 3); }
 
+        // 1.0.0 (Katz 2026-12-29: "ability to chose or atleast point the mod where the game is installed"): GAME FOLDER.
+        // The player's choice is kept outside this folder, so an update or a new ZIP still has it; find-cof.ps1 reads the
+        // same file. A choice that is no longer the game is ignored.
+        const string NotFound = "Cry of Fear was not found. Click GAME FOLDER and choose cof.exe in the game's folder.";
+
+        static string ChoiceFile() { return Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "", "Cry of Fear Co-op\\game-folder.txt"); }
+
+        static bool IsGame(string folder) { return File.Exists(Path.Combine(folder, "cl_dlls\\hl.dll")) && Directory.Exists(Path.Combine(folder, "maps")); }
+
+        internal static string FindGameDirectory()
+        {
+            try
+            {
+                string chosen = File.Exists(ChoiceFile()) ? File.ReadAllText(ChoiceFile()).Trim() : "";
+                if (chosen.Length > 0 && IsGame(chosen)) return Path.GetFullPath(chosen);
+            }
+            catch { }
+            return SearchGame();
+        }
+
+        // The game's cryoffear folder for whatever was picked: cof.exe, a file further in, or a folder above the game.
+        internal static string GameFrom(string picked)
+        {
+            try
+            {
+                for (string at = Directory.Exists(picked) ? picked : Path.GetDirectoryName(picked); at != null; at = Path.GetDirectoryName(at))
+                    foreach (string below in new string[] { "", "cryoffear", "Cry of Fear\\cryoffear", "common\\Cry of Fear\\cryoffear", "steamapps\\common\\Cry of Fear\\cryoffear" })
+                    {
+                        string folder = Path.GetFullPath(Path.Combine(at, below)).TrimEnd('\\');
+                        // The game starts with -game cryoffear, so only a folder of that name counts.
+                        if (string.Equals(Path.GetFileName(folder), "cryoffear", StringComparison.OrdinalIgnoreCase) && IsGame(folder)) return folder;
+                    }
+            }
+            catch { }
+            return null;
+        }
+
+        // The copy the search finds by itself needs no note; it then follows the game when Steam moves it.
+        internal static void KeepGame(string game)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ChoiceFile()));
+            if (string.Equals(SearchGame(), game, StringComparison.OrdinalIgnoreCase)) { File.Delete(ChoiceFile()); return; }
+            File.WriteAllText(ChoiceFile(), game);
+        }
+
+        // GAME FOLDER, and every button that needs the game while it is not found. Null when nothing was chosen.
+        string ChooseGame()
+        {
+            string now = FindGameDirectory();
+            using (OpenFileDialog dialog = new OpenFileDialog())
+            {
+                dialog.Title = "Where is Cry of Fear? Choose cof.exe in the game's folder";
+                dialog.Filter = "Cry of Fear (cof.exe)|cof.exe;CoFLaunchApp.exe|All files|*.*";
+                if (now != null) dialog.InitialDirectory = Path.GetDirectoryName(now);
+                while (dialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    string game = GameFrom(dialog.FileName);
+                    if (game == null)
+                    {
+                        MessageBox.Show(this, "Cry of Fear is not in that folder.\n\nThe right folder has cof.exe and a folder named cryoffear in it. To see it: in Steam, right-click Cry of Fear > Manage > Browse local files.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        continue;
+                    }
+                    try { KeepGame(game); }
+                    catch (Exception ex) { Say("The game folder could not be saved: " + ex.Message); return null; }
+                    RefreshInstallState();
+                    Say("Game folder: " + Path.GetDirectoryName(game));
+                    return game;
+                }
+            }
+            if (now == null) Say(NotFound);
+            return null;
+        }
+
         // find-cof.ps1 Find-CofGameDirectory: Steam's libraries, the one with
         // Cry of Fear's appmanifest first.
-        static string FindGameDirectory()
+        static string SearchGame()
         {
-            List<string> roots = new List<string>();
+            List<string> roots = new List<string>(), spare = new List<string>();
             AddRoot(roots, Registry.CurrentUser, "Software\\Valve\\Steam", "SteamPath");
             AddRoot(roots, Registry.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath");
             AddRoot(roots, Registry.LocalMachine, "SOFTWARE\\Valve\\Steam", "InstallPath");
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+                try { if (drive.DriveType == DriveType.Fixed && drive.IsReady) { spare.Add(drive.Name + "SteamLibrary"); spare.Add(drive.Name + "Steam"); } } catch { }
+            // Windows' own list of installed programs, where Steam writes each game's folder.
+            List<string> records = new List<string>();
+            AddRoot(records, Registry.LocalMachine, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 223710", "InstallLocation");
+            AddRoot(records, Registry.LocalMachine, "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 223710", "InstallLocation");
+            return SearchGame(roots, spare, records);
+        }
+
+        static string SearchGame(List<string> roots, List<string> spare, List<string> records)
+        {
             List<string> libraries = new List<string>(roots);
+            // Steam keeps the list in two places; before 2021 a line was "1" "D:\\SteamLibrary" instead of "path" "...".
             foreach (string root in roots)
-            {
-                try
+                foreach (string list in new string[] { "steamapps\\libraryfolders.vdf", "config\\libraryfolders.vdf" })
                 {
-                    string vdf = Path.Combine(root, "steamapps\\libraryfolders.vdf");
-                    if (!File.Exists(vdf)) continue;
-                    foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
-                        libraries.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
+                    try
+                    {
+                        string vdf = Path.Combine(root, list);
+                        if (!File.Exists(vdf)) continue;
+                        foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"(?:path|\\d+)\"\\s+\"((?:[A-Za-z]:|\\\\\\\\)[^\"]*)\""))
+                            libraries.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
+                    }
+                    catch { }
                 }
-                catch { }
-            }
+            libraries.AddRange(spare);
             string first = null;
             foreach (string library in libraries)
             {
-                string candidate = Path.Combine(library, "steamapps\\common\\Cry of Fear\\cryoffear");
-                if (!File.Exists(Path.Combine(candidate, "cl_dlls\\hl.dll"))) continue;
-                if (File.Exists(Path.Combine(library, "steamapps\\appmanifest_223710.acf"))) return Path.GetFullPath(candidate);
-                if (first == null) first = Path.GetFullPath(candidate);
+                try
+                {
+                    // The install record also names the game's folder.
+                    string record = Path.Combine(library, "steamapps\\appmanifest_223710.acf"), folder = "Cry of Fear";
+                    bool recorded = File.Exists(record);
+                    if (recorded) { Match m = Regex.Match(File.ReadAllText(record), "\"installdir\"\\s+\"([^\"]+)\""); if (m.Success) folder = m.Groups[1].Value; }
+                    string candidate = Path.Combine(library, "steamapps\\common", folder, "cryoffear");
+                    if (!File.Exists(Path.Combine(candidate, "cl_dlls\\hl.dll"))) continue;
+                    if (recorded) return Path.GetFullPath(candidate);
+                    if (first == null) first = Path.GetFullPath(candidate);
+                }
+                catch { }
             }
+            foreach (string record in records)
+                try { if (File.Exists(Path.Combine(record, "cryoffear\\cl_dlls\\hl.dll"))) return Path.GetFullPath(Path.Combine(record, "cryoffear")); } catch { }
             return first;
         }
 
@@ -519,9 +632,11 @@ namespace CofCoop
             if (IsGameRunning()) { CheckGame(true); EndUpdate(false); return; }
             string path = Path.Combine(files, script);
             if (!File.Exists(path)) { Say("The \"files\" folder is incomplete. Extract the whole ZIP again."); EndUpdate(false); return; }
+            string game = FindGameDirectory() ?? ChooseGame();
+            if (game == null) { if (progress >= 0) EndProgress(false); EndUpdate(false); return; }
             ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell\\v1.0\\powershell.exe"));
             // -NoProfile, -ExecutionPolicy Bypass, the script and its arguments.
-            psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + path + "\"" + args;
+            psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + path + "\"" + args + " -GameDirectory \"" + game + "\"";
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
@@ -631,8 +746,8 @@ namespace CofCoop
 
         void OpenPage(bool settings)
         {
-            string game = FindGameDirectory();
-            if (game == null) { Say("Cry of Fear was not found in your Steam libraries."); return; }
+            string game = FindGameDirectory() ?? ChooseGame();
+            if (game == null) return;
             using (Form page = settings ? (Form)new SettingsForm(game) : new SprayForm(game)) page.ShowDialog(this);
         }
 
@@ -691,6 +806,26 @@ namespace CofCoop
             return 0;
         }
 
+        // 1.0.0 (Katz 2026-12-28): two builds with the same version number. Each package says when it was made
+        // (release.json coopFixes.built); null in packages before 1.0.0.
+        internal static DateTime? BuiltAt(Dictionary<string, object> release)
+        {
+            DateTime at;
+            return DateTime.TryParse(Str(Get(release, "coopFixes", "built")), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out at) ? (DateTime?)at : null;
+        }
+
+        // release.json out of the ZIP on GitHub: only the ZIP's list of files and that one file are downloaded.
+        internal static Dictionary<string, object> PublishedRelease(string url, long size)
+        {
+            using (HttpClient client = MakeClient(15))
+            using (ZipArchive archive = new ZipArchive(new RemoteFile(client, url, size), ZipArchiveMode.Read))
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                    if (entry.FullName.Replace('\\', '/').EndsWith("/files/release.json", StringComparison.Ordinal))
+                        using (StreamReader reader = new StreamReader(entry.Open()))
+                            return new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+            return null;
+        }
+
         static HttpClient MakeClient(int seconds)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -740,7 +875,8 @@ namespace CofCoop
                 int[] theirs = VersionParts(latest);
                 if (mine == null || theirs == null) { if (!atStart) Say("Could not check for updates: unexpected version names. Nothing was changed."); return; }
                 ok = true;
-                if (CompareVersions(theirs, mine) <= 0) { if (!atStart) Say("You have the newest version (" + version + ")."); return; }
+                int order = CompareVersions(theirs, mine);
+                if (order < 0) { if (!atStart) Say("You have the newest version (" + version + ")."); return; }
                 releasePage = Str(Get(release, "html_url"));
                 newerAsset = null; newerTag = latest;
                 IEnumerable assets = Get(release, "assets") as IEnumerable;
@@ -752,16 +888,34 @@ namespace CofCoop
                         // v0.8 (Katz: the update took the Linux ZIP): never the Linux package.
                         if (Str(Get(asset, "name")).EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && Str(Get(asset, "name")).IndexOf("linux", StringComparison.OrdinalIgnoreCase) < 0 && Str(Get(asset, "browser_download_url")).StartsWith(DownloadPrefix, StringComparison.Ordinal)) { newerAsset = asset; break; }
                     }
+                newerBuilt = null;
+                if (order == 0)
+                {
+                    // The same number: only a package made later than this one is an update.
+                    Dictionary<string, object> same = newerAsset;
+                    newerAsset = null;
+                    DateTime? here = BuiltAt(catalog), there = null;
+                    // A package that turned out not to be newer is not asked for again (files\build-check.txt).
+                    string seen = Path.Combine(filesDir, "build-check.txt"), mark = Str(Get(same, "id")) + " " + Str(Get(same, "updated_at")) + " " + (here == null ? "" : here.Value.ToString("o"));
+                    bool known = false;
+                    try { known = File.Exists(seen) && File.ReadAllText(seen) == mark; } catch { }
+                    if (same != null && here != null && !known)
+                        try { there = await Task.Run(delegate { return BuiltAt(PublishedRelease(Str(Get(same, "browser_download_url")), Convert.ToInt64(Get(same, "size") ?? 0L))); }); } catch { }
+                    if (there != null && there.Value <= here.Value) try { File.WriteAllText(seen, mark); } catch { }
+                    if (there == null || here == null || there.Value <= here.Value) { if (!atStart) Say(there == null && !known && same != null && here != null ? "You have " + version + ", the newest version number. Could not check for a newer build of it." : "You have the newest version (" + version + ")."); return; }
+                    newerAsset = same; newerBuilt = there;
+                }
+                string label = newerBuilt != null ? "a newer build of " + latest : latest;
                 if (newerAsset == null)
                 {
                     Say("A newer version is out: " + latest + ".");
                     if (!atStart || MessageBox.Show(this, latest + " is out (you have " + version + "). Open its download page?", "Cry of Fear Co-op", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) OpenPage(releasePage);
                     return;
                 }
-                updateLine.Text = "UPDATE TO " + latest;
-                updateLine.Hint = "Downloads " + latest + " into this folder and installs it. Saves stay.";
-                Say("A newer version is out: " + latest + " (you have " + version + "). Click UPDATE TO " + latest + ".");
-                install = !atStart || MessageBox.Show(this, latest + " is out (you have " + version + ").\n\nUpdate now? It downloads the new version into this folder and installs it. Your saves stay.", "Cry of Fear Co-op", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
+                updateLine.Text = newerBuilt != null ? "UPDATE " + latest + " (NEW BUILD)" : "UPDATE TO " + latest;
+                updateLine.Hint = "Downloads " + label + " into this folder and installs it. Saves stay.";
+                Say(newerBuilt != null ? "A newer build of " + latest + " is out. Click " + updateLine.Text + "." : "A newer version is out: " + latest + " (you have " + version + "). Click UPDATE TO " + latest + ".");
+                install = !atStart || MessageBox.Show(this, (newerBuilt != null ? "A newer build of " + latest + " is out. It has the same version number as yours." : latest + " is out (you have " + version + ").") + "\n\nUpdate now? It downloads the new version into this folder and installs it. Your saves stay.", "Cry of Fear Co-op", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
             }
             catch (Exception)
             {
@@ -794,9 +948,11 @@ namespace CofCoop
                 await Task.Run(delegate { Unpack(zipPath, target); });
                 string root = FindPackageRoot(target);
                 if (root == null) throw new IOException("the downloaded ZIP is not a co-op package");
-                int[] got = VersionParts(Str(Get(ReadRelease(Path.Combine(root, "files")), "coopFixes", "id")));
+                Dictionary<string, object> package = ReadRelease(Path.Combine(root, "files"));
+                int[] got = VersionParts(Str(Get(package, "coopFixes", "id")));
                 int[] want = VersionParts(newerTag);
                 if (got == null || want == null || CompareVersions(got, want) != 0) throw new IOException("the downloaded ZIP holds a different version than " + newerTag);
+                if (newerBuilt != null && BuiltAt(package) != newerBuilt) throw new IOException("the downloaded ZIP is not the newer build of " + newerTag);
                 if (inPlace)
                 {
                     Say("Updating this folder to " + newerTag + "...");

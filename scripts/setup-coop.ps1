@@ -20,7 +20,7 @@ $ErrorActionPreference='Stop'
 function Get-Sha([string]$Path) { return Get-CofSha $Path }
 Write-CofStep 2 'Finding Cry of Fear'
 if (-not $GameDirectory) { $GameDirectory=Find-CofGameDirectory }
-if (-not $GameDirectory) { throw 'Cry of Fear was not found in any Steam library. Run again with -GameDirectory "<...>\steamapps\common\Cry of Fear\cryoffear".' }
+if (-not $GameDirectory) { throw 'Cry of Fear was not found. Click GAME FOLDER in "Cry of Fear Co-op.exe" and choose cof.exe in the game''s folder.' }
 $game=[IO.Path]::GetFullPath($GameDirectory).TrimEnd('\')
 if (-not [IO.File]::Exists((Join-Path $game 'cl_dlls\hl.dll')) -or -not [IO.Directory]::Exists((Join-Path $game 'maps'))) { throw "Not a Cry of Fear game folder: $game" }
 if (Get-Process -Name $CofProcessNames -ErrorAction SilentlyContinue) { throw 'Close Cry of Fear first (every copy, including one running in Sandboxie). Nothing changed.' }
@@ -30,12 +30,19 @@ Write-CofAddonWarning $game
 # v0.3: a protected game folder needs administrator rights to install into.
 if (-not $CheckOnly -and (-not (Test-CofWritable $game) -or -not (Test-CofWritable (Split-Path $game -Parent)))) {
     if (Test-CofAdmin) { throw "Windows does not allow writing to $game even as administrator. Nothing changed." }
-    $again=@(); if ($Uninstall) { $again+='-Uninstall' }; if ($PSBoundParameters.ContainsKey('GameDirectory')) { $again+=@('-GameDirectory',("'"+$GameDirectory.Replace("'","''")+"'")) }
+    $again=@(); if ($Uninstall) { $again+='-Uninstall' }; $again+=@('-GameDirectory',("'"+$game.Replace("'","''")+"'"))   # always: another account's Windows may not find it
     Invoke-CofElevated $PSCommandPath $again 'The Cry of Fear folder is protected by Windows (for example under Program Files), so installing needs administrator rights.'
 }
 $catalog=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'release.json') | ConvertFrom-Json
 $known=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'known-builds.json') | ConvertFrom-Json
 $version=[string]$catalog.coopFixes.id
+# 1.0.0: a folder can be chosen by hand now, so another copy of the game (the old one outside Steam) is named here,
+# before anything is moved. Every co-op file is built from Steam's version.
+if (-not $Uninstall -and $catalog.nativeDllSha256 -and (Get-Sha (Join-Path $game 'cl_dlls\hl.dll')) -cne $catalog.nativeDllSha256) {
+    Write-Output 'HELP: This Cry of Fear is not the version Steam has now, and the co-op mod needs that one. Nothing changed.'
+    Write-Output 'HELP: Update the game in Steam, or click GAME FOLDER and choose the Steam copy.'
+    throw "Another version of Cry of Fear (cl_dlls\hl.dll): $game. Nothing changed."
+}
 # Expected files of this package.
 $expected=@{}
 foreach ($m in $catalog.maps) { $expected['maps\'+$m.map+'.bsp']=$m.outputSha256 }

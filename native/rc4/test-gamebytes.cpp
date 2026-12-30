@@ -106,11 +106,46 @@ void hud_run(const std::vector<unsigned char>& image,bool ours,int width,int hei
   std::string why;assert(hud_steps(false,why));hudStepsOn=false;auto spare=image;std::memcpy(spare.data()+0x88184,at+0x88184,4);assert(!std::memcmp(at+0x6FF00,spare.data()+0x6FF00,0x40)&&!std::memcmp(at+0x86A00,spare.data()+0x86A00,0x240));clientImage=nullptr;clientImageSize=0;}
  VirtualFree(at,0,MEM_RELEASE);
 }
+// 2026-12-28, the click of the menu's buttons: the game's own actionPerformed of the menu's rows (1002EBC0) and of the computer
+// panel's buttons (1003F390) run for real. Each press must reach the game's handler as before, with one click where it belongs.
+std::vector<std::pair<void*,int>> pressed;std::vector<std::vector<unsigned char>> clicks;std::string clickFolder;float clickVolume=1.f;
+void __fastcall press_seen(void* self,void*,int id){pressed.push_back({self,id});}
+void __cdecl click_folder(char* s){strcpy_s(s,MAX_PATH,clickFolder.c_str());}
+float __cdecl click_volume(const char* n){assert(!std::strcmp(n,"volume"));return clickVolume;}
+BOOL WINAPI click_played(const void* p,HMODULE m,DWORD flags){assert(!m&&flags==7);const auto* b=static_cast<const unsigned char*>(p);clicks.emplace_back(b,b+8+load<unsigned>(p,4));return TRUE;}
+void click_run(const std::vector<unsigned char>& image,const std::filesystem::path& game){
+ auto at=reinterpret_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(ClientPreferredBase),image.size(),MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE));
+ if(at!=reinterpret_cast<unsigned char*>(ClientPreferredBase)){std::puts("FAIL no room for client.dll at its base");std::exit(1);}
+ std::memcpy(at,image.data(),image.size());const auto save99=engine[99],save57=engine[57];
+ // A folder of its own with a copy of the sound: the adapter writes its logs beside the game (and removes the oldest).
+ const auto folder=std::filesystem::temp_directory_path()/("storycoop-click-"+std::to_string(GetCurrentProcessId()));std::filesystem::create_directories((folder/MenuClickFile).parent_path());std::filesystem::copy_file(game/MenuClickFile,folder/MenuClickFile);
+ sessionLogTried=true;clickFolder=folder.string();engine[99]=reinterpret_cast<void*>(&click_folder);engine[57]=reinterpret_cast<void*>(&click_volume);playWave=&click_played;
+ for(const std::uint32_t va:{0x1002D8D0u,0x1003EEF0u}){at[va-ClientPreferredBase]=0xe9;const auto to=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(reinterpret_cast<const void*>(&press_seen)))-(va+5);std::memcpy(at+(va-ClientPreferredBase)+1,&to,4);}
+ int menu=0,panel=0;const auto press=[&](std::uint32_t va,void* owner,int id){struct {void* table;void* owner;int id;} handler{nullptr,owner,id};int mark=0x5a5a;
+  reinterpret_cast<void(__thiscall*)(void*,void*)>(va)(&handler,nullptr);assert(mark==0x5a5a&&pressed.back()==std::make_pair(owner,id));};
+ press(0x1002EBC0,&menu,9);assert(clicks.empty());
+ clientImage=at;clientImageSize=image.size();menu_click_patch();assert(menuClickOn);pressed.clear();
+ for(const int id:{1,2,3,4,6,9})press(0x1002EBC0,&menu,id);assert(clicks.size()==6&&pressed.size()==6);
+ menuHeld=true;press(0x1002EBC0,&menu,9);menuHeld=false;assert(clicks.size()==6);   // under a game window
+ press(0x1003F390,&panel,2);assert(clicks.size()==6);                               // a computer in the story
+ int who=0;for(Edict** box:{&joinBox.who,&modelBox.who,&achBox.who,&friendsBox.who}){*box=reinterpret_cast<Edict*>(&who);press(0x1003F390,&panel,1);press(0x1003F390,&panel,2);*box=nullptr;}assert(clicks.size()==14);
+ // The sound itself: the game's file, every sample, then at half volume, then nothing at 0.
+ const auto file=file_bytes(game/MenuClickFile);std::size_t from=12;while(std::memcmp(file.data()+from,"data",4)){const auto n=load<unsigned>(file.data(),from+4);from+=8+n+(n&1);}
+ const auto n=load<unsigned>(file.data(),from+4);const auto& full=clicks[0];assert(full.size()==44+n&&load<unsigned>(full.data(),40)==n&&load<unsigned>(full.data(),24)==22050&&!std::memcmp(full.data()+44,file.data()+from+8,n));
+ clickVolume=0.5f;press(0x1002EBC0,&menu,4);assert(clicks.size()==15&&clicks[14].size()==full.size());int loud=0;
+ for(std::size_t i=44;i<full.size();i+=2){const int a=load<short>(full.data(),i),b=load<short>(clicks[14].data(),i);assert(b==a/2);loud=(std::max)(loud,std::abs(b));}assert(loud>3000);
+ clickVolume=0.f;press(0x1002EBC0,&menu,4);assert(clicks.size()==15);
+ assert(click_wave({},1.f).empty()&&click_wave(std::vector<std::uint8_t>(file.begin(),file.begin()+from+20),1.f).empty()&&click_wave(std::vector<std::uint8_t>(64,0),1.f).empty());
+ std::string why;assert(menu_clicks(false,why));menuClickOn=false;assert(!std::memcmp(at+0x2EBC0,image.data()+0x2EBC0,14)&&!std::memcmp(at+0x3F390,image.data()+0x3F390,14));
+ clientImage=nullptr;clientImageSize=0;engine[99]=save99;engine[57]=save57;playWave=nullptr;VirtualFree(at,0,MEM_RELEASE);std::filesystem::remove_all(folder);
+ std::puts("PASS menu clicks: rows and page buttons click once, story computers and buttons under a window do not");
+}
 }
 int main(int argc,char** argv){
  if(argc<2||!std::filesystem::is_regular_file(std::filesystem::path(argv[1])/"cl_dlls"/"client.dll")){std::puts("SKIP patch lists: no game folder given");return 0;}
  const std::filesystem::path game=argv[1];
  auto client=mapped(game/"cl_dlls"/"client.dll");
+ click_run(client,game);
  // v0.12.8, teammates' flashlights: the function they sit in (the loop's start after the nop, the beam's "mulss"), and the -3.0.
  {auto own=client;const auto at=[&](std::uint32_t va,std::vector<unsigned char> want){return std::equal(want.begin(),want.end(),own.begin()+(va-ClientPreferredBase));};
   if(!at(0x1006528F,{0x89,0x45,0xf4})||!at(0x100652A0,{0x50,0xff,0x15})||!at(0x1006562B-5,{0xff,0x75,0xf4})||!at(0x1006559C,{0xf3,0x0f,0x59,0x05})||!at(0x1013EFA4,{0x00,0x00,0x40,0xc0})){std::puts("FAIL teammate light addresses");return 1;}
@@ -232,6 +267,11 @@ int main(int argc,char** argv){
  assert(std::equal(poolRef.begin(),poolRef.end(),hardware.begin()+(0x01D6F7F2-SprayHwBase)));
  const std::vector<unsigned char> sdkRef{0xff,0x15,0x38,0x9c,0xfb,0x02};
  assert(std::equal(sdkRef.begin(),sdkRef.end(),hardware.begin()+(0x01D22D6C-SprayHwBase)));
+ // The achievement popup (achievements-runtime.hpp): the video setup puts the flip into its pointer, and the frame's end calls it.
+ {const std::vector<unsigned char> set{0xc7,0x05,0x90,0xd9,0x50,0x02,0xea,0x3e,0xdf,0x01},call{0xff,0x15,0x90,0xd9,0x50,0x02};int calls=0;
+  assert(FlipSlotVa==0x0250D990&&FlipVa==0x01DF3EEA&&std::equal(set.begin(),set.end(),hardware.begin()+(0x01DF40DB-SprayHwBase)));
+  for(auto it=hardware.begin();(it=std::search(it,hardware.end(),call.begin(),call.end()))!=hardware.end();++it)++calls;assert(calls==1);
+  std::puts("PASS frame end: one flip pointer, one caller");}
  // v0.12.1 (testers: Steam friends saw the host's game in the server browser, and connecting said it was LAN only):
  // with sv_lan 1 (the relay) the engine's address check (01DD8E02, its only caller 01DD9906 refuses with "LAN servers
  // are restricted to local clients (class C)") lets in only the host's own /16 and private addresses. Patched, its

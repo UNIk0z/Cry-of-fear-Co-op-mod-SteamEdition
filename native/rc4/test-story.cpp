@@ -247,6 +247,9 @@ int main(int argc,char** argv_){
  lines.clear();gameOverMap="s4_asylum1";story_adopt();reset_players();story_map_changed();gameOverMap.clear();story_frame();
  assert(endingShared==1&&doctorShared==0&&load<unsigned char>(pd(e),0x4cd)==1&&!load<unsigned char>(pd(e),0x4ce)&&load<int>(pd(e),0x5b0)==0);
  assert(logged("ENDING game over on s4_asylum1: back to flags=1 doctor=0 as everyone entered the map"));
+ // 1.0.0 (review): the first player changes the doctor's weapon; the second still has the old value and does not undo it.
+ reset_players();story_reset();store(pd(e),0x5b0,1);store(pd(other),0x5b0,1);story_frame();store(pd(e),0x5b0,2);story_frame();
+ assert(doctorShared==2&&load<int>(pd(e),0x5b0)==2&&load<int>(pd(other),0x5b0)==2);store(pd(other),0x5b0,1);story_frame();assert(doctorShared==1&&load<int>(pd(e),0x5b0)==1);
  {Checkpoint v;v.endingFlags=7;v.doctorWeapon=2;story_load(v);gameOverMap="s4_asylum1";story_map_changed();gameOverMap.clear();assert(endingShared==7&&doctorShared==2);}
  story_reset();
 

@@ -47,7 +47,26 @@ function Assert-CofAdapter([string]$GameDirectory) {
     Write-CofBlocked (Join-Path $GameDirectory 'cl_dlls\storycoop_rc4.dll')
     throw 'storycoop_rc4.dll is missing from cryoffear\cl_dlls although the co-op maps are installed: Windows Defender (or another antivirus) most likely removed it (a false alarm). See the steps above.'
 }
+# 1.0.0 (Katz 2026-12-29: a player has the game, but the mod did not find it): GAME FOLDER in the launcher keeps the
+# folder the player chose in this file, outside the co-op folder, so it is still there after an update or a new ZIP.
+# launcher\CoopLauncher.cs reads and writes the same one. A choice that is no longer the game is ignored.
+function Get-CofChosenDirectory {
+    try {
+        $file=[IO.Path]::Combine($env:LOCALAPPDATA,'Cry of Fear Co-op\game-folder.txt')
+        if (-not [IO.File]::Exists($file)) { return $null }
+        $chosen=[IO.File]::ReadAllText($file).Trim()
+        if ([IO.File]::Exists([IO.Path]::Combine($chosen,'cl_dlls\hl.dll')) -and [IO.Directory]::Exists([IO.Path]::Combine($chosen,'maps'))) { return [IO.Path]::GetFullPath($chosen) }
+    } catch {}
+    return $null
+}
+# Stand-ins in tests: the libraries looked at besides Steam's own list, a SteamLibrary or Steam folder on any fixed drive.
+function Get-CofSpareLibraries {
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) { try { if ($drive.DriveType -eq 'Fixed' -and $drive.IsReady) { $drive.Name+'SteamLibrary'; $drive.Name+'Steam' } } catch {} }
+}
+# Paths are put together with [IO.Path]::Combine: Join-Path stops with "Cannot find drive" at a library on a drive that
+# is not plugged in, so Install failed although the game was in the next library and the launcher showed it.
 function Find-CofGameDirectory {
+    $chosen=Get-CofChosenDirectory; if ($chosen) { return $chosen }
     $roots=New-Object System.Collections.Generic.List[string]
     foreach ($key in @(@('HKCU:\Software\Valve\Steam','SteamPath'),@('HKLM:\SOFTWARE\WOW6432Node\Valve\Steam','InstallPath'),@('HKLM:\SOFTWARE\Valve\Steam','InstallPath'))) {
         try { $value=(Get-ItemProperty -LiteralPath $key[0] -Name $key[1] -ErrorAction Stop).($key[1]); if ($value) { $roots.Add(([string]$value).Replace('/','\')) } } catch {}
@@ -55,19 +74,31 @@ function Find-CofGameDirectory {
     $libraries=New-Object System.Collections.Generic.List[string]
     foreach ($root in $roots) {
         $libraries.Add($root)
-        $vdf=Join-Path $root 'steamapps\libraryfolders.vdf'
-        if ([IO.File]::Exists($vdf)) { foreach ($m in [regex]::Matches([IO.File]::ReadAllText($vdf),'"path"\s+"([^"]+)"')) { $libraries.Add($m.Groups[1].Value.Replace('\\','\')) } }
+        # Steam keeps the list in two places; before 2021 a line was "1" "D:\\SteamLibrary" instead of "path" "...".
+        foreach ($list in 'steamapps\libraryfolders.vdf','config\libraryfolders.vdf') {
+            try { foreach ($m in [regex]::Matches([IO.File]::ReadAllText([IO.Path]::Combine($root,$list)),'"(?:path|\d+)"\s+"((?:[A-Za-z]:|\\\\)[^"]*)"')) { $libraries.Add($m.Groups[1].Value.Replace('\\','\')) } } catch {}
+        }
     }
-    $libraries.Add('D:\SteamLibrary')
+    foreach ($spare in @(Get-CofSpareLibraries)) { $libraries.Add($spare) }
     # v0.5 ("not installed" reports): a library can hold an old copy of the game
     # Steam no longer uses. The library with Steam's own install record for Cry
     # of Fear (steamapps\appmanifest_223710.acf) wins; otherwise the first copy.
     $first=$null
     foreach ($library in $libraries) {
-        $candidate=Join-Path $library 'steamapps\common\Cry of Fear\cryoffear'
-        if (-not [IO.File]::Exists((Join-Path $candidate 'cl_dlls\hl.dll'))) { continue }
-        if ([IO.File]::Exists((Join-Path $library 'steamapps\appmanifest_223710.acf'))) { return [IO.Path]::GetFullPath($candidate) }
-        if (-not $first) { $first=[IO.Path]::GetFullPath($candidate) }
+        try {
+            # The install record also names the game's folder.
+            $record=[IO.Path]::Combine($library,'steamapps\appmanifest_223710.acf'); $folder='Cry of Fear'
+            $recorded=[IO.File]::Exists($record)
+            if ($recorded) { $m=[regex]::Match([IO.File]::ReadAllText($record),'"installdir"\s+"([^"]+)"'); if ($m.Success) { $folder=$m.Groups[1].Value } }
+            $candidate=[IO.Path]::Combine($library,'steamapps\common',$folder,'cryoffear')
+            if (-not [IO.File]::Exists([IO.Path]::Combine($candidate,'cl_dlls\hl.dll'))) { continue }
+            if ($recorded) { return [IO.Path]::GetFullPath($candidate) }
+            if (-not $first) { $first=[IO.Path]::GetFullPath($candidate) }
+        } catch {}
+    }
+    # Windows' own list of installed programs, where Steam writes each game's folder.
+    foreach ($key in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 223710','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 223710') {
+        try { $candidate=[IO.Path]::Combine([string](Get-ItemProperty -LiteralPath $key -Name InstallLocation -ErrorAction Stop).InstallLocation,'cryoffear'); if ([IO.File]::Exists([IO.Path]::Combine($candidate,'cl_dlls\hl.dll'))) { return [IO.Path]::GetFullPath($candidate) } } catch {}
     }
     return $first
 }
@@ -166,7 +197,7 @@ function Get-CofExe([string]$GameDirectory) {
 # Install: makes the copy when it can and says so. The mod works without it, so nothing here stops the installation.
 function Install-CofCopy([string]$GameDirectory) {
     $root=Split-Path ([IO.Path]::GetFullPath($GameDirectory)) -Parent
-    $own=Join-Path $root 'cof.exe'; $copy=Join-Path $root $CofCopyName
+    $own=Join-Path $root 'cof.exe'; $copy=Join-Path $root $CofCopyName; $new=$copy+'.storycoop-new'
     try {
         if (-not [IO.File]::Exists($own)) { return '4 GB mode: not available (cof.exe is missing).' }
         $bytes=[IO.File]::ReadAllBytes($own)
@@ -177,10 +208,13 @@ function Install-CofCopy([string]$GameDirectory) {
             return '4 GB mode: not available (a different cof_coop.exe is in the game folder; it was left alone).'
         }
         $pe=[BitConverter]::ToInt32($bytes,0x3c); $bytes[$pe+22]=$bytes[$pe+22] -bor 0x20
-        [IO.File]::WriteAllBytes($copy,$bytes)
-        if ((Get-CofSha $copy) -cne $CofCopySha) { [IO.File]::Delete($copy); return '4 GB mode: not available (the copy did not come out right). The co-op game starts as before.' }
+        # 1.0.0 (review): written under another name first. A copy cut short (full disk, antivirus) kept the name and was
+        # taken for somebody else's file by every later Install: never repaired, never removed.
+        [IO.File]::WriteAllBytes($new,$bytes)
+        if ((Get-CofSha $new) -cne $CofCopySha) { [IO.File]::Delete($new); return '4 GB mode: not available (the copy did not come out right). The co-op game starts as before.' }
+        [IO.File]::Move($new,$copy)
         return '4 GB mode: ready (cof_coop.exe, made from your own cof.exe; cof.exe is not changed).'
-    } catch { return ('4 GB mode: not available ('+$_.Exception.Message+'). The co-op game starts as before.') }
+    } catch { try { if ([IO.File]::Exists($new)) { [IO.File]::Delete($new) } } catch {}; return ('4 GB mode: not available ('+$_.Exception.Message+'). The co-op game starts as before.') }
 }
 # Uninstall: only a file that is exactly our copy goes.
 function Remove-CofCopy([string]$GameDirectory) {
@@ -191,10 +225,38 @@ function Remove-CofCopy([string]$GameDirectory) {
         [IO.File]::Delete($copy); return 'Removed cof_coop.exe (the co-op copy of cof.exe; cof.exe itself was never changed).'
     } catch { return ('cof_coop.exe could not be removed: '+$_.Exception.Message) }
 }
+# 1.0.0 (Katz 2026-12-28): with Steam closed the game went through Steam -applaunch: the game's own launcher window, the
+# old cof.exe and 2 GB, and nothing said so. Steam is opened first now and the game waits until it is signed in.
+# Signed in: Steam's own connection_log.txt gets a "[Logged On" line, or its ActiveUser value goes from 0 to an account
+# (that value alone can be left over from before). Read only. Offline mode shows neither: the message asks for one more click.
+function Test-SteamRunning { return [bool](Get-Process -Name 'steam' -ErrorAction SilentlyContinue) }
+function Get-SteamActiveUser { try { return [int64](Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam\ActiveProcess' -Name ActiveUser -ErrorAction Stop).ActiveUser } catch { return 0 } }
+function Read-SteamLog([string]$Path,[long]$From) {
+    try {
+        $file=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { if ($file.Length -lt $From) { $From=0 }; [void]$file.Seek($From,[IO.SeekOrigin]::Begin); return (New-Object IO.StreamReader($file)).ReadToEnd() } finally { $file.Dispose() }
+    } catch { return '' }
+}
+function Open-CofSteam([string]$Steam,[int]$Seconds=90) {
+    $log=Join-Path (Split-Path $Steam -Parent) 'logs\connection_log.txt'
+    $from=if ([IO.File]::Exists($log)) { (New-Object IO.FileInfo($log)).Length } else { 0 }
+    $before=Get-SteamActiveUser
+    Write-Host 'Steam is closed. Opening Steam first...'
+    Start-Process -FilePath $Steam -ArgumentList '-silent'
+    for ($i=0; $i -lt $Seconds; $i++) {
+        Start-Sleep -Seconds 1
+        if (-not (Test-SteamRunning)) { continue }
+        if ((Read-SteamLog $log $from).Contains('[Logged On') -or ($before -eq 0 -and (Get-SteamActiveUser) -ne 0)) { Start-Sleep -Seconds 2; return }
+        if ($i -eq 10) { Write-Host 'Waiting for Steam to sign in...' }
+    }
+    Write-Host 'HELP: Steam was closed and is not ready yet. When Steam is open and you are signed in, click Run Co-op Mod again.'
+    throw 'Steam is not ready yet. When Steam is open and you are signed in, click Run Co-op Mod again.'
+}
 function Start-CofGame([string]$GameDirectory,[string[]]$Arguments) {
     $root=Split-Path ([IO.Path]::GetFullPath($GameDirectory)) -Parent
     $exe=Join-Path $root 'cof.exe'
-    if ([IO.File]::Exists($exe) -and (Get-Process -Name 'steam' -ErrorAction SilentlyContinue)) {
+    if ([IO.File]::Exists($exe)) {
+        if (-not (Test-SteamRunning)) { $steam=Find-SteamExe; if (-not $steam) { throw 'Steam was not found.' }; Open-CofSteam $steam }
         $appId=Join-Path $root 'steam_appid.txt'
         if (-not [IO.File]::Exists($appId)) { [IO.File]::WriteAllText($appId,'223710') }
         $start=Get-CofExe $GameDirectory; $env:STORYCOOP_4GB=$(if ($start.on) { 'on: ' } else { 'off: ' })+$start.why

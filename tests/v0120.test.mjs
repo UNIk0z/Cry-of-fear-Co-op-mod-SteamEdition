@@ -13,7 +13,7 @@ test('v0.12.0 package: the delivered v0.11.2 is the parent, its own README and s
  assert.ok(pack.includes("v0120=args[6]==='v0120'||v0121,v0112=args[6]==='v0112'||v0120,")&&pack.includes("id:'v0.12.0',version:'v0.12.0',parentCatalog:V0112_PARENT"));
  assert.ok(pack.includes("v0120&&target==='README.md'?'docs/V0120_RELEASE.md'")&&pack.includes("v0120?'docs/V0120_START.md'"));
  assert.ok(read('docs/V0120_RELEASE.md').startsWith('# Cry of Fear co-op v0.12.0')&&read('docs/V0120_START.md').includes('"Cry of Fear Co-op v0.12.0.zip"'));
- assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.4 developed by'));
+ assert.ok(read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.0.0 developed by'));
 });
 
 test('v0.12.0 package: the DownPour models are catalog extras with their source and faces; an unchanged v0.11.2 server file is replaced once',()=>{
@@ -38,7 +38,7 @@ test('Steam friends join with buttons: Join opens the Steam Friends page (Join, 
  // Katz 2026-12-06: "make buttons in the menu for steam friends instead of commands". The page's picture is built at
  // install like the Player Model ones (an XOR delta of computer_logon.tga); its text is tested in test-relay.cpp.
  const pack=read('scripts/package-state-rc4.mjs'),adapter=read('native/rc4/adapter.cpp'),relay=read('native/rc4/relay-runtime.hpp');
- assert.ok(pack.includes("...(friends?['sc_mbf']:[])]")&&pack.includes('extras.push(...modelboxExtras(v0105,v0120),'));
+ assert.ok(pack.includes("...(friends?['sc_mbf']:[])")&&pack.includes('extras.push(...modelboxExtras(v0105,v0120,achievements),'));
  assert.ok(read('scripts/install-story-package.ps1').includes(String.raw`'^gfx/vgui/(sc_mb[a-z0-9]+)\.tga$'`));   // sc_mbf passes the installer's name check
  assert.ok(read('scripts/menu/make-modelbox.py').includes("base_picture(source, 'Steam Friends', 'Join', 'Next')"));
  assert.ok(adapter.includes('friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)')&&adapter.includes('friends_box_close(nullptr);join_box_close(nullptr);'));

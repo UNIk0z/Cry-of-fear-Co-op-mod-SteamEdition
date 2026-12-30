@@ -187,11 +187,14 @@ void dodge_frame(Edict* e){
 std::set<std::string> caughtUp;
 void catch_up_frame(Edict* e){
  if(!scoped()||!globals||!client_ready(e)||!view_alive(e)||checkpoint_host(e)||in_scene(e)||!carry_settled(e))return;
- const auto key=pref_key(e);if(caughtUp.count(key))return;caughtUp.insert(key);
+ const bool newcomer=load_newcomer(e);   // 1.0.0: not in the loaded save (checkpoint_newcomer); once the host has his things back
+ if(newcomer){Edict* first=eng<Edict*(__cdecl*)(int)>(72)(1);if(!checkpoint_host(first)||!carry_settled(first)||!view_alive(first))return;loadNewcomers.erase(e);}
+ // Joined after the boss autosave, then a game over: the save has nothing of him, so he catches up once more.
+ const auto key=pref_key(e);if(caughtUp.count(key)&&!newcomer)return;caughtUp.insert(key);
  // Review 2026-11-06: only a player who got here more than 15 s after the first (the objective's own
  // "joined late"); the players who start a game together get the story's weapons from the story.
- {auto late=lateObjectives.find(e);if(late==lateObjectives.end()||late->second.serial!=serial(e)||late->second.due<0)return;}
- if(carry_record(e)&&!carry_record(e)->weapons.empty())return;   // he had his own (rejoin, map change)
+ if(!newcomer){auto late=lateObjectives.find(e);if(late==lateObjectives.end()||late->second.serial!=serial(e)||late->second.due<0)return;}
+ if(!newcomer&&carry_record(e)&&!carry_record(e)->weapons.empty())return;   // he had his own (rejoin, map change)
  Edict* host=eng<Edict*(__cdecl*)(int)>(72)(1);if(!checkpoint_host(host)||!view_alive(host))return;
  SavedPlayer have,want;if(!capture_player(e,have,false)||!capture_player(host,want,false)||want.weapons.empty())return;
  int given=0;const int limit=post_crash_map()?2:5;

@@ -520,9 +520,9 @@ void send_health_cap(Edict* e,int cap){
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,healthCapMessage,nullptr,e);eng<void(__cdecl*)(int)>(48)(cap);eng<void(__cdecl*)()>(47)();
 }
 void story_adopt(){
- if(!scoped()||!globals)return;
+ if(!scoped()||!globals)return;const int before=doctorShared;   // 1.0.0 (review): a choice is what differs from the value everyone had; the next player's old value undid it
  for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))continue;
-  const int doctor=load<int>(p,0x5b0);if(doctor>=1&&doctor<=2&&doctor!=doctorShared){doctorShared=doctor;char d[120]{};std::snprintf(d,sizeof(d),"[STORYCOOP_RC4] DOCTOR weapon=%d (1 P345, 2 revolver) from player=%d, kept for everyone\n",doctor,i);log(d);}
+  const int doctor=load<int>(p,0x5b0);if(doctor>=1&&doctor<=2&&doctor!=before&&doctor!=doctorShared){doctorShared=doctor;char d[120]{};std::snprintf(d,sizeof(d),"[STORYCOOP_RC4] DOCTOR weapon=%d (1 P345, 2 revolver) from player=%d, kept for everyone\n",doctor,i);log(d);}
   const int fresh=ending_bits(p)&~endingShared;if(!fresh)continue;endingShared|=fresh;
   char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] ENDING flags=%d (roof boss %d, P345 given %d, package %d) from player=%d\n",endingShared,endingShared&1,(endingShared>>1)&1,(endingShared>>2)&1,i);log(line);
  }

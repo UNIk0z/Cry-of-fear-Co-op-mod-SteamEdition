@@ -176,6 +176,15 @@ int main(int argc,char** argv){
   assert((load<unsigned>(ev(&entities[1]),0x1a8)&0x4000u)&&load<float>(ev(&entities[1]),0x180)==12.f&&sized[2]==-18.f&&sized[5]==18.f&&origin(&entities[1])==at&&load<float>(ev(&entities[1]),0x54)==90.f&&load<int>(ev(&entities[1]),0xa0)==1);
   assert(find_landing_crouched({0,0,36},&entities[1],at,crouched)&&!crouched);   // open floor: standing (entity 2 at 0 0 36: a ring)
   engine[5]=nullptr;store(ev(&entities[1]),0x1a8,0u);place(&entities[1],0,0,36);}
+ // 1.0.0 (review): a room full of players. With their collision off the next one shares the spot, with it on he stays out;
+ // a spot inside a wall is never used.
+ {void* const before=engine[34];const auto options=sessionOptions;const int map=load<int>(globals,0x0c);store(globals,0x0c,intern("s4_apartment1_e0"));static bool wall=false;wall=false;
+  engine[34]=reinterpret_cast<void*>(+[](const float* a,const float* b,int noMonsters,int,Edict*,Trace* t){*t={};t->fraction=1.f;const bool still=a[2]==b[2]&&a[0]==b[0]&&a[1]==b[1];
+   if(still)t->startSolid=wall||!noMonsters||std::fabs(a[0]-300.f)>1.f;else if(b[2]<a[2])t->fraction=0.3f;});
+  place(&entities[1],0,0,36);sessionOptions=SessionOptions{};assert(land_player(&entities[1],{300.f,0.f,36.f},90.f)&&load<float>(ev(&entities[1]),8)==300.f);
+  place(&entities[1],0,0,36);wall=true;assert(!land_player(&entities[1],{300.f,0.f,36.f},90.f));wall=false;
+  sessionOptions.have=true;sessionOptions.collision=1;assert(!land_player(&entities[1],{300.f,0.f,36.f},90.f)&&load<float>(ev(&entities[1]),8)==0.f);
+  sessionOptions=options;engine[34]=before;store(globals,0x0c,map);}
  // --- Boat: the rower docks; the partner far away joins beside them.
  spawn_map();place(&entities[2],-3000,0,36);place(&entities[1],0,0,36);lines.clear();
  auto p1=pd(&entities[1]);store(p1,0x2500,8);store(p1,0x380,reinterpret_cast<std::uint32_t>(&entities[10]));store(p1,0x384,serial(&entities[10]));
@@ -776,6 +785,13 @@ int main(int argc,char** argv){
    cabins("s4_park3_e3",{},{"s4_subway2st1"});store(pd(&entities[6]),0x190,0);step();assert(lock(0)==1&&lock(1)==0&&gone(8));
    cabins("s4_park2_e1",{"statewood1"},{"s4_subway2st1"});step();assert(lock(0)==1);
    state=world;fired.clear();}
+  // --- 1.0.0 (Katz 2026-12-28: backtrack doors stay open): the stadium's metro door once its fuse was placed.
+  {const auto stad=[&](const char* name,bool box,bool locked){city(name);lines.clear();make(5,"inter_door","shitdoor",950);allocate(&entities[5],0x1b0);store(pd(&entities[5]),0x190,locked?intern("gabriella"):0);
+     make(6,"cof_interdooronoff","lockshdoor",951);make(7,"cof_interdooronoff","unlshitdoor",952);if(box)make(8,"func_button","elbutton1",953);t+=1.f;store(globals,0,t);stad_door_frame();return door_locked(&entities[5]);};
+   assert(stad("s4_stad_e0",true,true)==1&&gone(6)&&!gone(7)&&lines.empty());                    // no fuse yet: shut, its own switch stays
+   assert(stad("s4_stad_e0",false,false)==0&&gone(6)&&lines.empty());                             // open: the switch that locked it again is gone
+   assert(stad("s4_stad_e2",false,true)==0&&logged({"STADDOOR s4_stad_e2"}));                    // a save from before, locked again
+   assert(stad("s4_subway2st1_e0",false,true)==1&&!gone(6));}                                      // the metro map has a door of the same name
   // --- v0.14.2 (Katz 2026-12-25): the unseen wall behind the sledgehammer, and those like it, are gone from the start.
   {city("s4_subway2st3_e2");make(5,"func_wall_toggle","slowerwall",940);make(6,"func_wall_toggle","trainblock",941);make(7,"monstermaker","slowerwall",942);
    floorWallsDone=false;floor_walls_frame();assert(gone(5)&&!gone(6)&&!gone(7)&&logged({"APPEARWALL s4_subway2st3_e2: 1 unseen wall(s) slowerwall"}));

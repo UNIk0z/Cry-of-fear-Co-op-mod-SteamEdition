@@ -162,7 +162,7 @@ Nothing in v0.10 has run in the game yet. Close Cry of Fear, open "Cry of Fear C
 111. DownPour on: walk around s4_start, the church yard of the asylum and the village. It rains wherever you stand outdoors, also next to buildings and under a tall church; never inside a room. Say where it stops.
 112. Maps with birds or crickets (the lake, the village, the parks): none to hear with DownPour on; with it off they are back.
 113. The picture is slightly grey all the time, also after a cutscene that goes black and white and back. With Noir on, full black and white as before.
-114. Play to an ending (or load a save just before one): the ending's daytime village is dark, a little blue, with a black sky, rain and lightning. Host log `DOWNPOUR s4_ending..: its dark copy s4_ending.._dp`. With DownPour off the ending is daytime as before.
+114. Play to an ending (or load a save just before one): the ending's daytime village is dark, a little blue, with dark night clouds, rain and lightning. Host log `DOWNPOUR s4_ending..: its dark copy s4_ending.._dp`. With DownPour off the ending is daytime as before.
 
 ## DownPour after the fifth build
 
@@ -278,3 +278,37 @@ AMD and memory (2026-12-27, branch claude/amd-memory, version not chosen), EVERY
 207. The AMD player from the error box: host the same map as then. If a box comes again, send the log: it must have a `FATAL` line.
 208. The host whose game stops at the first picture: once with this build, and send the log either way.
 209. Uninstall: cof_coop.exe is gone, cof.exe is still there and the normal game starts from Steam.
+
+v1.0.0 (2026-12-28), EVERY player needs the build:
+210. Three or four players, Chapter 1 (s4_start): save at the recorder after the wake-up scene. It says saved. Load it: all four stand where they were, with their things.
+211. Load a save made by two players with a third who is not in it. After about 5 seconds he gets the host's weapons (up to a minute if one of the two is missing). He picks something up; it is still there on the next map.
+212. s4_stad: put the fuse in the box, go into the metro, come back in Chapter 5 and take the fuse out. The metro door still opens. Save and load there: still open. Host log: `STADDOOR` only for a save in which it was already locked.
+213. The fuse way back once more: metro, bus map, giants, park, s4_stad, take the fuse, back. Save and load on two of the maps. No door behind you is shut again.
+214. Try to save when it is not possible (a player still loading): the reason is on the screen. Then save properly, load: every map is as you left it.
+215. s4_asylum1: the JOINER chooses the Doctor's weapon. s4_attic: the Doctor holds that one. Host log: `DOCTOR weapon=N ... from player=2`.
+216. The Doctor with three players: he shoots at each in turn, nobody is hit through a wall. The one he aims at closes the game: he goes on with the others, also when only one is left.
+217. DownPour, 60 health: the next map starts with 60, not more.
+218. Chapter start from the menu, a player leaves on that map and rejoins: he has his own things and is not moved to the chapter's start.
+219. Four players through the scenes that end in a small room: nobody stays behind in a black room.
+220. Steam closed, click Run Co-op Mod: the launcher says it opens Steam, then the game starts by itself. Task Manager shows cof_coop.exe. Signed out of Steam: nothing starts and the launcher says to sign in and click again.
+
+Achievements (2026-12-28, branch claude/achievements), EVERY player needs the build:
+221. Main menu: six rows, Host, Join, Player Model, Achievements, Options, Quit, and each one opens its own thing. Achievements: Next turns the six pages, Close and the red button close it.
+222. Two players: one goes down, the other revives him. The one who revived sees the popup at the bottom right for 6 seconds with a sound; the other reads who earned it. Again: no popup.
+223. Kill the Sawer: both get "Eye for an Eye". Quit the game, start it, open Achievements: it is in colour, the count at the top right is right.
+224. Finish a chapter in DownPour: "Bring a Coat" shows when the name of the next chapter appears.
+225. The popup during a scene, with the HUD hidden (it waits), and right before a level change: no black picture, no wrong colours, nothing missing from the HUD after it.
+
+DownPour on the day maps (2026-12-28, branch claude/downpour-day), EVERY player needs the build and Install:
+226. DownPour on, the boat lake: dark night clouds, no sunrise, dark ground and jetty, no birds. Host log: `DOWNPOUR s4_lake_e..: its dark copy s4_lake_e.._dp` and `DOWNPOUR sky: the night clouds instead of the day sky`. Row across: the sky stays in place around you, also for the joiner.
+227. The same on the day forest, the forest sewers (the lamps below are as bright as before), the day asylum and the three villages. Say where it is too dark to find the way with the light on.
+228. Save on the lake or in a village, leave, load it: still night. Load a save made there with an older version: night too. Go on to the next map and back.
+229. DownPour off, the same maps: the day sky, daylight and birds as in the game.
+
+The click of the menu's buttons (2026-12-28, branch claude/menu-click):
+230. Main menu: each row (Host, Join, Player Model, Achievements, Options, Quit) clicks once when pressed, Host and Options at once and not again when their window closes. Next, Done, Cancel on the pages click too. The game's sound volume at half and at 0: the click follows. A computer in the story: as in the game, no new click. Host log: `MENU buttons click`.
+
+The game's folder (2026-12-29, branch claude/game-folder), the launcher only:
+231. GAME FOLDER in the launcher: choose cof.exe in the game's folder. The line at the bottom shows that folder, and it is still there after closing the launcher and after a new ZIP. A folder without the game: a box says what the right one looks like.
+232. A player whose game was not found: Install asks for the folder by itself, then installs. Run Co-op Mod starts that copy.
+233. Linux: `bash coop.sh`, 4, type or drag in the folder with cof.exe. Install and Run use it.

@@ -6,7 +6,7 @@ param([string]$HostAddress,[string]$GameDirectory)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'find-cof.ps1')
 if (-not $GameDirectory) { $GameDirectory=Find-CofGameDirectory }
-if (-not $GameDirectory) { throw 'Cry of Fear was not found in any Steam library.' }
+if (-not $GameDirectory) { throw 'Cry of Fear was not found. Click GAME FOLDER in "Cry of Fear Co-op.exe" and choose cof.exe in the game''s folder.' }
 $catalog=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'release.json') | ConvertFrom-Json
 $first=$catalog.maps | Where-Object { $_.map -ceq 'cof_campaign_story4' }
 $map=Join-Path $GameDirectory 'maps\cof_campaign_story4.bsp'
@@ -26,7 +26,7 @@ if ($HostAddress -notmatch ':') { $HostAddress+=':27015' }
 if (Get-Process -Name $CofProcessNames -ErrorAction SilentlyContinue) { throw 'Cry of Fear is already running. Close it, or type "connect '+$HostAddress+'" in its console (~).' }
 $steam=Find-SteamExe; if (-not $steam) { throw 'Steam was not found.' }
 # v0.3: Steam running as administrator ignores a launch request from a normal window.
-if ((Test-SteamElevated) -and -not (Test-CofAdmin)) { Invoke-CofElevated $PSCommandPath @('-HostAddress',("'"+$HostAddress.Replace("'","''")+"'")) 'Steam is running as administrator, so the game must be started as administrator too (or restart Steam normally).' }
+if ((Test-SteamElevated) -and -not (Test-CofAdmin)) { Invoke-CofElevated $PSCommandPath @('-HostAddress',("'"+$HostAddress.Replace("'","''")+"'"),'-GameDirectory',("'"+$GameDirectory.Replace("'","''")+"'")) 'Steam is running as administrator, so the game must be started as administrator too (or restart Steam normally).' }
 # v0.1: the co-op adapter is loaded on the friend's side too (-dll), so the
 # friend gets the co-op main menu and the player list; a normal launch of the
 # game keeps the game's own menu. sc_name: see host-story-coop.ps1.

@@ -85,6 +85,13 @@ std::string state_identity(Edict* e){
  char key[240]{};std::snprintf(key,sizeof(key),"%.40s|%.60s|%.60s|%.0f %.0f %.0f",classname(e),name?name:"",model?model:"",load<float>(p,8),load<float>(p,12),load<float>(p,16));
  const int n=stateOrdinals[key]++;return std::string(key)+"#"+std::to_string(n);
 }
+// v1.0.0: the props of the sky (downpour-runtime.hpp downpour_sky_model) are as the map and DownPour make them, on every
+// map: a kept visit or a save holds the day sky or the night one, whichever the game had then.
+bool state_sky(const std::string& key){
+ if(key.rfind("env_model|",0)!=0)return false;std::string k=key;for(auto& c:k)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+ for(const char* m:{"|models/props/sky_sphere_rise","|models/props/sky_sphere_dimma","|models/props/forest3d.mdl"})if(k.find(m)!=std::string::npos)return true;
+ return false;
+}
 std::set<std::string> state_exit_names(){
  std::set<std::string> out;Edict* e=nullptr;
  for(int n=0;n<256;++n){e=find_next(e,"classname","cof_changelevel");if(!e)break;const char* name=targetname(e);if(name&&*name)out.insert(name);}
@@ -261,6 +268,8 @@ void metro_fuses_frame(){
  if(Edict* first=one_shot_for("spawnmulti")){entity_retire(first);fire("spawnmulti");return;}
  for(const auto& s:FuseSockets)if(named_here(s.lock)&&fire(s.placed))say(s.lock[7]=='1'?"the first socket had no fuse in Chapter 5, filled":"the second socket had no fuse in Chapter 5, filled");
 }
+// The metro of Chapter 5 was visited: its map has a kept state, or the story flag its far side sets (sub3) is on.
+bool been_in_metro(){if(mapStates.count("s4_subway2st1"))return true;GlobalSnapshot g;return global_capture(g)&&checkpoint_global(g,"sub3")==1;}
 // Taken out, but neither held, nor lying somewhere, nor in the gate: given back. Once per visit, when everyone is settled.
 void metro_fuses_lost(const std::vector<Edict*>& players){
  if(state_source(map_name())!="s4_subway2st1"||named_here("shitdoor")||key_on_floor(FuseCard))return;
@@ -345,6 +354,18 @@ void cabin_doors_frame(){
   store<int>(allocations.find(d)->second.memory,0x190,0);drop(c);
   if(known&&!flag)helper_use_pairs("env_global",{{"globalstate",c.flag},{"triggermode","1"}},eng<Edict*(__cdecl*)(int)>(72)(0));
   char line[220]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CABIN %s: %s is open and stays open (%s, %d plank(s) gone)\n",map_name(),park?c.parkDoor:c.busDoor,flag?"its planks were broken before":through?"the players came through it":"the players come back from the metro",planks);log(line);}
+}
+// 1.0.0 (Katz 2026-12-28: "make sure that the doors that should be opened for backtracking areas like fuses stay open
+// aswell"). The metro door of the stadium (s4_stad, "shitdoor") opens when the fuse goes into its box (elbutton1, gone
+// then). In Chapter 5 the players come back for that fuse, and taking it out (multipoff2 -> lockshdoor, a toggle) locked
+// the door again, for good: the box takes no second fuse. Once open it stays open now, also in a save made after that.
+void stad_door_frame(){
+ if(!scoped()||!globals||!engine[64]||state_source(map_name())!="s4_stad")return;
+ static float next=0;const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+0.5f;
+ for(auto e:skip_named("lockshdoor"))if(!std::strcmp(classname(e),"cof_interdooronoff")&&!state_doomed(e))entity_retire(e);
+ if(named_here("elbutton1"))return;
+ for(auto e:skip_named("shitdoor")){if(state_doomed(e)||door_locked(e)!=1)continue;store<int>(allocations.find(e)->second.memory,0x190,0);
+  char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STADDOOR %s: the metro door is open and stays open (its fuse was placed before)\n",map_name());log(line);}
 }
 // v0.14.1: PassedEvents (coop-runtime.hpp). Also in a save made while the way was shut. Nothing happens once the event has played
 // (its one-shot trigger is gone then), so a visit whose state was kept stays as it is.
@@ -473,7 +494,7 @@ void state_activate(){
  loadRuntime.clear();keepKeys.clear();stateChangeTo.clear();stateOrphans.clear();lostKeys={};
  if(!state_scope()||!globals||!engine[72])return;
  const auto exits=state_exit_names();std::set<std::string> keptGroups;
- for(std::size_t i=1;i<spawnRecords.size();++i){const auto& r=spawnRecords[i];if(r.e&&!r.key.empty()&&serial(r.e)==r.serial&&state_keep(r.e,r.type,exits)){keepKeys.insert(r.key);const auto g=state_group(r.e);if(!g.empty())keptGroups.insert(g);}}
+ for(std::size_t i=1;i<spawnRecords.size();++i){const auto& r=spawnRecords[i];if(r.e&&!r.key.empty()&&serial(r.e)==r.serial&&(state_sky(r.key)||state_keep(r.e,r.type,exits))){keepKeys.insert(r.key);const auto g=state_group(r.e);if(!g.empty())keptGroups.insert(g);}}
  if(!keptGroups.empty())for(std::size_t i=1;i<spawnRecords.size();++i){const auto& r=spawnRecords[i];if(r.e&&!r.key.empty()&&serial(r.e)==r.serial&&keptGroups.count(state_group(r.e)))keepKeys.insert(r.key);}
  std::set<Edict*> bsp;for(const auto& r:spawnRecords)if(r.e&&serial(r.e)==r.serial)bsp.insert(r.e);
  std::map<std::string,int> order;const int clients=load<int>(globals,0x90),maxEntities=load<int>(globals,0x94);
@@ -597,6 +618,11 @@ bool state_file(const std::filesystem::path& p,std::vector<unsigned char>& out){
 }
 // Atomic like commit_checkpoint: a new temp file, then ReplaceFile keeps the
 // previous pair's file as .bak (it still matches the previous checkpoint).
+// 1.0.0 (review; Katz 2026-12-25: "when i saved and loaded, the door where we came from ... is closed"): this file is
+// written before the save it names. When that save was then refused, this file belonged to no save, and the next one made
+// it the .bak: the file of the last good save was gone, and that save loaded with every map as on a first visit, its
+// doors shut again. The .bak is now only replaced by a file that matches the save in the slot.
+std::uint32_t state_slot_crc(const std::filesystem::path& dir,int slot){Checkpoint v;bool backup=false;return read_checkpoint(dir,slot,v,backup)&&!backup?v.fileCrc:0;}
 bool state_commit(const std::filesystem::path& dir,int slot,const std::vector<unsigned char>& bytes){
  if(bytes.empty())return false;if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return false;
  const auto p=state_path(dir,slot),backup=std::filesystem::path(p.wstring()+L".bak"),tmp=std::filesystem::path(p.wstring()+L".tmp-"+std::to_wstring(GetCurrentProcessId()));
@@ -604,7 +630,10 @@ bool state_commit(const std::filesystem::path& dir,int slot,const std::vector<un
  DWORD written=0;bool okay=WriteFile(h,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)&&written==bytes.size()&&FlushFileBuffers(h);CloseHandle(h);
  if(okay){std::vector<unsigned char> old;
   if(GetFileAttributesW(p.c_str())==INVALID_FILE_ATTRIBUTES)okay=MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
-  else if(state_file(p,old))okay=ReplaceFileW(p.c_str(),tmp.c_str(),backup.c_str(),0,nullptr,nullptr)!=0;
+  else if(state_file(p,old)){
+   std::uint32_t names=0;std::memcpy(&names,old.data()+12,4);
+   if(GetFileAttributesW(backup.c_str())==INVALID_FILE_ATTRIBUTES||(names&&names==state_slot_crc(dir,slot)))okay=ReplaceFileW(p.c_str(),tmp.c_str(),backup.c_str(),0,nullptr,nullptr)!=0;
+   else okay=MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;}
   else okay=DeleteFileW(p.c_str())&&MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_WRITE_THROUGH)!=0;   // unreadable primary: the .bak stays
  }DeleteFileW(tmp.c_str());return okay;
 }
@@ -617,7 +646,8 @@ bool state_save_slot_inner(const std::filesystem::path& dir,int slot,const Check
  if(state_off()){log("[STORYCOOP_RC4] MAPSTATE off: save has no map-state file\n");return true;}
  auto states=mapStates;
  if(state_scope()){MapState now;if(!state_capture(now,why))return false;state_log_kept("saved",now);states[state_source(now.map)]=std::move(now);}
- const auto bytes=state_encode(states,state_checkpoint_crc(value));if(bytes.empty()){why="too large";return false;}
+ const auto crc=state_checkpoint_crc(value);if(!crc){why="not written, the save itself did not validate";return false;}   // 1.0.0: nothing is written for a save that cannot be
+ const auto bytes=state_encode(states,crc);if(bytes.empty()){why="too large";return false;}
  if(!state_commit(dir,slot,bytes)){why="file write failed";return false;}
  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MAPSTATE slot%d written: %u map(s), %u bytes\n",slot,static_cast<unsigned>(states.size()),static_cast<unsigned>(bytes.size()));log(line);return true;
 }

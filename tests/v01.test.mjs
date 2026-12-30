@@ -18,7 +18,7 @@ const read=(...p)=>fs.readFileSync(path.join(...p));
 test('v0.1 adapter source: no forced title-train send, exact credits, host-only saves, names, carry at ChangeLevel',()=>{
  const adapter=src('native/rc4/adapter.cpp'),coop=src('native/rc4/coop-runtime.hpp'),session=src('native/rc4/session-runtime.hpp'),checkpoint=src('native/rc4/checkpoint-runtime.hpp');
  for(const gone of ['check_visibility','cinematicPackVehicle','cinematicViews','VEHICLE_PACK retry'])assert.ok(!adapter.includes(gone),gone);
- assert.ok(['v0.1','v0.2','v0.3','v0.4','v0.5','v0.6','v0.6.1','v0.6.2','v0.6.3','v0.7','v0.7.1','v0.7.2','v0.8','v0.8.1','v0.9','v0.10','v0.10.1','v0.10.2','v0.10.3','v0.10.4','v0.10.5','v0.10.6','v0.10.7','v0.10.8','v0.10.9','v0.10.10','v0.11.0','v0.11.1','v0.11.2','v0.12.0','v0.12.1','v0.12.2','v0.12.3','v0.12.4','v0.12.5','v0.12.6','v0.12.7','v0.12.8','v0.13','v0.13.1','v0.13.2','v0.13.3','v0.13.4','v0.14.0','v0.14.1','v0.14.2','v0.14.3','v0.14.4'].some(n=>session.includes('constexpr const char* MenuCredit="Co-op mod '+n+' developed by Anas Sammak (koolkat)\\nSpecial thanks: Mesilll, Michal Eminov, caixa')));   // v0.2 since 2026-10-16
+ assert.ok(['v0.1','v0.2','v0.3','v0.4','v0.5','v0.6','v0.6.1','v0.6.2','v0.6.3','v0.7','v0.7.1','v0.7.2','v0.8','v0.8.1','v0.9','v0.10','v0.10.1','v0.10.2','v0.10.3','v0.10.4','v0.10.5','v0.10.6','v0.10.7','v0.10.8','v0.10.9','v0.10.10','v0.11.0','v0.11.1','v0.11.2','v0.12.0','v0.12.1','v0.12.2','v0.12.3','v0.12.4','v0.12.5','v0.12.6','v0.12.7','v0.12.8','v0.13','v0.13.1','v0.13.2','v0.13.3','v0.13.4','v0.14.0','v0.14.1','v0.14.2','v0.14.3','v0.14.4','v1.0.0'].some(n=>session.includes('constexpr const char* MenuCredit="Co-op mod '+n+' developed by Anas Sammak (koolkat)\\nSpecial thanks: Mesilll, Michal Eminov, caixa')));   // v0.2 since 2026-10-16
  assert.ok(!session.includes('"Co-op mod developed by Anas Sammak (koolkat)\\nSpecial thanks to Michael Eminov"'));
  assert.ok(coop.includes('constexpr const char* HostOnlySave="Only host can save the game";')||checkpoint.includes('"Only host can save the game"'));   // v0.2: shown on Use only
  assert.ok(checkpoint.includes('if(actor!=host){checkpoint_notice(actor,"[STORYCOOP] Save refused: only the host can save the game.\\n");return;}'));
@@ -39,8 +39,8 @@ test('v0.1 in-memory menu: the adapter table is the reviewed client.dll patch pl
  const table=src('native/rc4/client-menu.hpp'),js=clientPatches();
  const vas=[...table.matchAll(/0x(1[0-9A-Fa-f]{7})u?\b/g)].map(m=>parseInt(m[1],16)).filter(v=>v>=0x10001000&&v<0x10200000);
  // The ten click-id jump-table entries are written as 0x1002DF68+i*4 in the adapter.
- // v0.7: the Host Server slot stays visible (it is Quit, the fifth row), so its five setVisible patches are gone.
- const hostSlot=[0x1002DE6D,0x1002ED9B,0x1002CC8B,0x1002DEFC,0x1002EE2A];
+ // v0.7: the Host Server slot stays visible (it is Quit, the fifth row), so its five setVisible patches are gone. Achievements: so does Language's (Quit, the sixth row).
+ const hostSlot=[0x1002DE6D,0x1002ED9B,0x1002CC8B,0x1002DEFC,0x1002EE2A,0x1002DE46,0x1002ED74,0x1002CB57,0x1002DED5,0x1002EE03];
  for(const p of js.filter(p=>!hostSlot.includes(p.va)))assert.ok(p.why.startsWith('menu click id')?p.va>=0x1002DF68&&p.va<0x1002DF68+40&&vas.includes(0x1002DF68):vas.includes(p.va),p.why);
  for(const va of hostSlot)assert.ok(!vas.includes(va));
  assert.ok(table.includes('p.push_back({0x1002DF68+i*4,client_dword(was[i]),client_dword(now[i]),true});'));

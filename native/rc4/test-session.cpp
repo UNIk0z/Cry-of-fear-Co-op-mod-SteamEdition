@@ -204,7 +204,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v0.14.4 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v1.0.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.
@@ -406,9 +406,9 @@ int main(int argc,char** argv_){
   // An older install's patched file (everything but the new title path) is completed.
   auto older=once;const auto logo=client_text("gfx/vgui/menu_logo.tga",23);std::copy(logo.begin(),logo.end(),older.begin()+0x14389C);
   assert(client_menu_apply(older.data(),older.size(),loaded,why)==1&&older==once);
-  auto foreign=once;foreign[0x2DE46+1]=0x07;const auto before=foreign;assert(client_menu_apply(foreign.data(),foreign.size(),loaded,why)==0&&foreign==before&&why.find("1002DE46")!=std::string::npos);
+  auto foreign=once;foreign[0x2DE39+1]=0x07;const auto before=foreign;assert(client_menu_apply(foreign.data(),foreign.size(),loaded,why)==0&&foreign==before&&why.find("1002DE39")!=std::string::npos);
  }
- assert(client_patches().size()==69);
+ assert(client_patches().size()==70);
  // Every adapter line is also kept in a per-session log beside the saves.
  {bool found=false;std::error_code error;for(const auto& item:std::filesystem::directory_iterator(std::filesystem::path(gameDir)/"storycoop_logs",error)){const auto n=item.path().filename().string();if(n.rfind("rc4-",0)==0){std::ifstream in(item.path());std::string all((std::istreambuf_iterator<char>(in)),{});found=all.find("MENU host new co-op game")!=std::string::npos;}}assert(found);}
  // v0.3 crash report: code, module+offset, map, the last steps and stack code addresses in one line, then a minidump.

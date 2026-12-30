@@ -487,9 +487,10 @@ void everyone(bool capture){if(!globals)return;for(int i=1;i<=load<int>(globals,
 #include "downpour-runtime.hpp"
 #include "parity-runtime.hpp"
 #include "relay-runtime.hpp"
+#include "achievements-runtime.hpp"
 void frame_evidence();
-void __cdecl start_frame(){crumb("start_frame");steam_id_announce();++netFrame;collision_restore();gameui_patch();firstPlayerLookup=false;pause_poll();menu_credit_frame();give_flush();three_slots_frame();chapter_frame();party_moves_ready();join_wait_frame();regroup_frame();checkpoint_start_frame();keypad_frame();story_frame();logo_frame();score_sync();keydoor_frame();ladder_frame();pp_frame();half_frame();skip_frame();party_counters_frame();prologue_skip_frame();boss_frame();city_vent_frame();city_bus_door_frame();passed_doors_frame();passed_events_frame();cabin_doors_frame();metro_fuses_frame();plates_frame();train_escape_frame();follow_frame();floor_walls_frame();stayout_fades_frame();wardrobe_frame();join_connect_frame();load_wait_frame();door_lock_frame();pickup_extras_frame();item_copies_frame();team_cards_frame();lost_keys_frame();story_teleport_frame();climb_follow_frame();scene_watch_frame();boss_save_frame();arrival_save_frame();player_overlap_frame();wheelchair_frame();team_hud_frame();language_frame();qol2_frame();downpour_frame();relay_frame();lag_record_frame();frame_evidence();}
-void __cdecl game_init(){crash_install();state_buffer();reset();native<void(__cdecl*)()>(0)();if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_load",&checkpoint_load_command);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&collisionCvar);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&extrasCvar);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_prepare",&checkpoint_prepare_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_door_music",&door_music_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_report",&model_report_send);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_speed",&speed_command);qol_register_commands();qol2_register();relay_register();install_id_announce();steam_id_announce();log("[STORYCOOP_RC4] GameInit forwarded; checkpoint command registered\n");}
+void __cdecl start_frame(){crumb("start_frame");steam_id_announce();++netFrame;collision_restore();gameui_patch();firstPlayerLookup=false;pause_poll();menu_credit_frame();give_flush();three_slots_frame();chapter_frame();party_moves_ready();join_wait_frame();regroup_frame();checkpoint_start_frame();keypad_frame();story_frame();logo_frame();score_sync();keydoor_frame();ladder_frame();pp_frame();half_frame();skip_frame();party_counters_frame();prologue_skip_frame();boss_frame();city_vent_frame();city_bus_door_frame();passed_doors_frame();passed_events_frame();cabin_doors_frame();stad_door_frame();metro_fuses_frame();plates_frame();train_escape_frame();follow_frame();floor_walls_frame();stayout_fades_frame();wardrobe_frame();join_connect_frame();load_wait_frame();door_lock_frame();pickup_extras_frame();item_copies_frame();team_cards_frame();lost_keys_frame();story_teleport_frame();climb_follow_frame();scene_watch_frame();boss_save_frame();arrival_save_frame();player_overlap_frame();wheelchair_frame();team_hud_frame();language_frame();qol2_frame();downpour_frame();relay_frame();achievements_frame();lag_record_frame();frame_evidence();}
+void __cdecl game_init(){crash_install();state_buffer();reset();native<void(__cdecl*)()>(0)();if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_load",&checkpoint_load_command);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&collisionCvar);if(engine[56])eng<void(__cdecl*)(cvar_t*)>(56)(&extrasCvar);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_checkpoint_prepare",&checkpoint_prepare_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_door_music",&door_music_command);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_report",&model_report_send);if(engine[140])eng<void(__cdecl*)(const char*,void(__cdecl*)())>(140)("sc_speed",&speed_command);qol_register_commands();qol2_register();achievements_register();relay_register();install_id_announce();steam_id_announce();log("[STORYCOOP_RC4] GameInit forwarded; checkpoint command registered\n");}
 // v0.3 audit: the main menu map (c_game_menu1) ends every game. Only the mod's
 // New Game/Load entries and cof_campaign_story4 reset the session, so a game
 // started another way in the same process (the tester went c_game_menu1 ->
@@ -500,10 +501,9 @@ void menu_reset(){
  auto value=std::move(loadedCheckpoint);const bool prepared=checkpointPrepared,backup=checkpointPreparedBackup;const int slot=checkpointSlot;
  reset();extrasUnlocked=false;loadedCheckpoint=std::move(value);checkpointPrepared=prepared;checkpointPreparedBackup=backup;checkpointSlot=slot;
 }
-bool downpour_drop_spawn(Edict* e);   // downpour-runtime.hpp: a dark copy's 3D sky marker
+void downpour_sky_spawned(Edict* e,const std::string& model);   // downpour-runtime.hpp: the night sky
 int __cdecl spawn(Edict* e){
  const bool world=std::strcmp(classname(e),"worldspawn")==0;crumb("spawn",e);
- if(downpour_drop_spawn(e))return -1;   // the engine frees it (ED_LoadFromFile)
  if(world)melee_damage_world();   // v0.14.1 (downpour-runtime.hpp)
  if(world)downpour_difficulty_world();   // v0.13: before the game rules read skill.cfg's values (downpour-runtime.hpp phase 4)
  if(world){camera_reset();netLogged.clear();openingThinks.clear();vehiclePackets.clear();openingViews.clear();openingTimeline=-1;checkpointMapTime=load<float>(globals,0);if(verified&&std::strcmp(map_name(),"cof_campaign_story4")==0)reset();else if(verified&&std::strcmp(map_name(),"c_game_menu1")==0){menu_reset();team_hud_reset();unstuckHinted.clear();}}
@@ -511,7 +511,8 @@ int __cdecl spawn(Edict* e){
  story_door_locked_sound(e);
  // v0.3 map state: the entity's BSP identity, read before its own Spawn runs.
  std::string stateKey;bool dm=false;if(scoped()){if(world)state_map_begin();stateKey=state_identity(e);auto p=vars(e);dm=p&&(load<unsigned>(p,0x1a4)&2048u);}
- int result=native<int(__cdecl*)(Edict*)>(1)(e);if(world)downpour_difficulty_spawned();if(world){checkpoint_world_ready();level_change_release();chapter_world_started();}
+ std::string prop;if(!world&&std::strcmp(classname(e),"env_model")==0)if(auto p=vars(e)){const char* m=string_at(load<int>(p,0xb8));if(m)prop=m;}
+ int result=native<int(__cdecl*)(Edict*)>(1)(e);if(result==0&&!prop.empty())downpour_sky_spawned(e,prop);if(world)downpour_difficulty_spawned();if(world){checkpoint_world_ready();level_change_release();chapter_world_started();}
  if(world&&scoped()){deathmatch_open();groans_precache();spray_precache();qol2_world_spawned();}   // v0.5 RC-2048 (world-runtime.hpp); v0.9 revive groans
  if(world)chair_world_spawned();
  if(world)held_world_spawned();   // v0.13.3: the models of a dual wielder's hands
@@ -544,11 +545,14 @@ void __cdecl think(Edict* e){crumb("think",e);LadderQueueScope ladderQueue(e);  
 // The fresh player's values were then read as changes: his padlock code 9999 and his health cap 0 became everyone's, and
 // the key the last one had held counted as used and was taken from the whole team. He also got the running scene camera
 // before his game was in (the v0.10.9 crash), no arrival spot, no help out of a wall and no boss bar.
-// Not here: restoredPlayers and bagLoss.wiped, which are right for the slot's next player too (rejoin_frame).
+// Not here: bagLoss.wiped, which is right for the slot's next player too (rejoin_frame). restoredPlayers is cleared since
+// 1.0.0 (review): in a loaded save, a player whose record is in it and who took the slot of one who had left counted as
+// restored and got nothing. The same player back is marked again at once (checkpoint_player_frame, rejoin_pending).
 template<class M> void slot_forget(M& m,Edict* e){for(auto it=m.begin();it!=m.end();)it=it->first.first==e?m.erase(it):std::next(it);}
 template<> void slot_forget(std::set<std::pair<Edict*,int>>& m,Edict* e){for(auto it=m.begin();it!=m.end();)it=it->first==e?m.erase(it):std::next(it);}
 void player_slot_fresh(Edict* e){
  if(!e)return;
+ chapterRun.done.erase(e);restoredPlayers.erase(e);newcomerSince.erase(e);loadNewcomers.erase(e);checkpointWait.erase(e);
  camera_forget(e);clientViews.erase(e);joinViews.erase(e);commandsSeen.erase(e);keypadSeen.erase(e);objectiveSeen.erase(e);quickNotices.erase(e);
  {const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index>0&&index<33){beamClients[index]=false;heldClients[index]=0;}}
  score_forget(e);doorHides.erase(e);for(auto it=climbBodies.begin();it!=climbBodies.end();)it=it->first.first==e||it->first.second==e?climbBodies.erase(it):std::next(it);
@@ -562,7 +566,7 @@ void player_slot_fresh(Edict* e){
 void __cdecl put(Edict* e){crumb("putinserver",e);player_slot_fresh(e);command_tick(e);native<void(__cdecl*)(Edict*)>(18)(e);if(verified)mp9_open(e,false);void* p=nullptr;std::size_t n=0;if(scoped()&&player_memory(e,p,n))puzzle_on_player_initialized(e,p,n);}
 void __cdecl client_command(Edict* e){
  crumb("command",e);dual_owner(e);
- const char* early=eng<const char*(__cdecl*)(int)>(83)(0);menu_command(early);stuck_command(e,early);if(qol_client_command(e,early)||qol2_client_command(e,early)||friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)||skip_client_command(e,early)||away_command(e,early)||model_report_command(e,early)||climb_keys_command(e,early))return;
+ const char* early=eng<const char*(__cdecl*)(int)>(83)(0);menu_command(early);stuck_command(e,early);if(qol_client_command(e,early)||qol2_client_command(e,early)||achievements_command(e,early)||friends_box_command(e,early)||model_box_command(e,early)||join_box_command(e,early)||skip_client_command(e,early)||away_command(e,early)||model_report_command(e,early)||climb_keys_command(e,early))return;
  // Every story co-op map, the passive opening included: no police flashlight.
  if(campaign_map()&&early&&!std::strcmp(early,"flashlight")){if(!light_command(e,early)&&!openingLightLogged){openingLightLogged=true;log("[STORYCOOP_RC4] LIGHT police flashlight refused (F key); other lights allowed\n");}return;}
  if(!scoped()){native<void(__cdecl*)(Edict*)>(19)(e);return;}
@@ -598,7 +602,7 @@ void __cdecl activate(Edict* list,int count,int clients){
  localServerActive=true;memory_line("at the map's start");memory_use_line();model_checks_line();stall_start(map_name());frameMapAt=GetTickCount64();session_state("local");server_cfg_exec();language_activate();
  relay_level(false);   // last: the engine sends "reconnect" to each player after this
 }
-void __cdecl deactivate(){relay_level(true);deathmatch_close();checkpoint_game_over_check();state_deactivate();stall_stop();frameMapAt=0;localServerActive=false;qol_map_changed();qol2_map_changed();downpour_map_changed();friends_box_close(nullptr);join_box_close(nullptr);model_box_close(nullptr);crumb("deactivate");everyone(true);for(int i=1;i<=load<int>(globals,0x90);++i){checkpoint_capture_departing(eng<Edict*(__cdecl*)(int)>(72)(i));carry_departing(eng<Edict*(__cdecl*)(int)>(72)(i));}carry_map_changed();coop_map_changed();story_adopt();story_map_changed();rejoin_map_changed();logo_reset();score_reset();netTuned.clear();pose_reset();checkpoint_map_changed();native<void(__cdecl*)()>(22)();camera_reset();keydoor_reset();ladder_map_reset();pp_reset();boat_reset();keypad_map_changed();objective_reset();light_reset();pause_reset();menu_credit_reset();saveChoice={};mirror={};spawnRecords.clear();allocations.clear();puzzle_map_changed();}
+void __cdecl deactivate(){relay_level(true);deathmatch_close();checkpoint_game_over_check();state_deactivate();stall_stop();frameMapAt=0;localServerActive=false;qol_map_changed();qol2_map_changed();downpour_map_changed();achievements_map_changed();ach_box_close(nullptr);friends_box_close(nullptr);join_box_close(nullptr);model_box_close(nullptr);crumb("deactivate");everyone(true);for(int i=1;i<=load<int>(globals,0x90);++i){checkpoint_capture_departing(eng<Edict*(__cdecl*)(int)>(72)(i));carry_departing(eng<Edict*(__cdecl*)(int)>(72)(i));}carry_map_changed();coop_map_changed();story_adopt();story_map_changed();rejoin_map_changed();logo_reset();score_reset();netTuned.clear();pose_reset();checkpoint_map_changed();native<void(__cdecl*)()>(22)();camera_reset();keydoor_reset();ladder_map_reset();pp_reset();boat_reset();keypad_map_changed();objective_reset();light_reset();pause_reset();menu_credit_reset();saveChoice={};mirror={};spawnRecords.clear();allocations.clear();puzzle_map_changed();}
 // Movement/jitter evidence: each client's own network settings once per map,
 // and server frame gaps. Observational only; no rate or prediction changes.
 void client_net_evidence(Edict* e){
@@ -665,8 +669,8 @@ void wrap(Table& t){
 
 // v0.12.0 DownPour: the enemies' own models (downpour-runtime.hpp DownpourModels).
 namespace rc4 {
-int __cdecl precache_model_hook(char* s){const int r=eng<int(__cdecl*)(char*)>(0)(s);downpour_precached(s);return r;}
-void __cdecl set_model_hook(Edict* e,const char* s){eng<void(__cdecl*)(Edict*,const char*)>(2)(e,downpour_model_for(e,s));}
+int __cdecl precache_model_hook(char* s){const int r=eng<int(__cdecl*)(char*)>(0)(const_cast<char*>(downpour_sky_model(s)));downpour_precached(s);return r;}
+void __cdecl set_model_hook(Edict* e,const char* s){eng<void(__cdecl*)(Edict*,const char*)>(2)(e,downpour_sky_model(downpour_model_for(e,s)));}
 }
 
 extern "C" void __stdcall GiveFnptrsToDll(void* table,void* globals){
@@ -704,4 +708,4 @@ extern "C" int __cdecl GetEntityAPI2(void* table,int* version){
 // v0.4: leave the exception handlers before the engine unloads this DLL (session-runtime.hpp crash_uninstall).
 // v0.9: a FreeLibrary (the engine quitting) puts the team list line back; at process end nothing runs any more.
 // v0.12.0: the relay thread is parked first, so it never runs in the unloaded DLL (relay-runtime.hpp).
-extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID reserved){if(reason==DLL_PROCESS_DETACH){rc4::relay_shutdown(reserved==nullptr);rc4::menu_hold_stop();if(!reserved){rc4::move_client_uninstall();rc4::spray_client_uninstall();rc4::team_line_unpatch();rc4::hud_steps_unpatch();}rc4::session_closed();rc4::crash_uninstall();}return TRUE;}
+extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID reserved){if(reason==DLL_PROCESS_DETACH){rc4::relay_shutdown(reserved==nullptr);rc4::menu_hold_stop();if(!reserved){rc4::achievements_client_uninstall();rc4::move_client_uninstall();rc4::spray_client_uninstall();rc4::team_line_unpatch();rc4::hud_steps_unpatch();rc4::menu_click_unpatch();}rc4::session_closed();rc4::crash_uninstall();}return TRUE;}

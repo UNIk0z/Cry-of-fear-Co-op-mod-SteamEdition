@@ -46,7 +46,7 @@ test('launcher: checks for an update when it opens, asks once, one click updates
  const l=read('launcher/CoopLauncher.cs').replaceAll('\r\n','\n');
  assert.ok(l.includes('protected override void OnShown(EventArgs e)')&&l.includes('if (!busy && working == null) CheckForUpdates(true);'));
  assert.ok(l.includes('if (newerAsset != null) InstallUpdate(); else CheckForUpdates(false);'));   // the button: install, or check and install
- assert.ok(l.includes('install = !atStart || MessageBox.Show(this, latest + " is out (you have " + version + ").\\n\\nUpdate now?')&&l.includes('if (install) InstallUpdate();'));
+ assert.ok(l.includes('latest + " is out (you have " + version + ").") + "\\n\\nUpdate now?')&&l.includes('if (install) InstallUpdate();'));
  assert.ok(l.includes('Say("No connection to the internet: could not check for updates.");'));
- assert.ok(l.includes('if (CompareVersions(theirs, mine) <= 0) { if (!atStart) Say("You have the newest version ('));   // newest at start: nothing said
+ assert.ok(l.includes('if (order < 0) { if (!atStart) Say("You have the newest version ('));   // newest at start: nothing said
 });

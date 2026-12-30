@@ -16,5 +16,5 @@ test('v0.14.3 package: the published v0.14.2 is the parent, its own README and s
  assert.ok(pack.includes("v0143=args[6]==='v0143'||v0144,v0142=args[6]==='v0142'||v0143,")&&pack.includes("id:'v0.14.3',version:'v0.14.3',parentCatalog:V0142_PARENT"));
  assert.equal(pack.split('v0143?V0142_PARENT:v0142?V0141_PARENT:').length,3);
  assert.ok(read('docs/V0143_RELEASE.md').startsWith('# Cry of Fear co-op v0.14.3')&&read('docs/V0143_START.md').includes('"Cry of Fear Co-op v0.14.3.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v0.14.4"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v0.14.4 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.0.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.0.0 developed by'));
 });

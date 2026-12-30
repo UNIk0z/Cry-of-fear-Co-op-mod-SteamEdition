@@ -41,9 +41,9 @@ same on Linux.
 powershell -NoProfile -ExecutionPolicy Bypass -File native/rc4/test.ps1 -Adapter <build folder>\storycoop_rc4.dll -OutputDirectory <new empty folder>
 ```
 
-It builds the 18 fixture programs from `native/rc4/test-*.cpp` and runs them.
+It builds the 21 fixture programs from `native/rc4/test-*.cpp` and runs them.
 No game DLL is loaded and the game is not started. Expect
-`PASS all 18 native fixture suites`.
+`PASS all 21 native fixture suites`.
 
 ## Node tests
 

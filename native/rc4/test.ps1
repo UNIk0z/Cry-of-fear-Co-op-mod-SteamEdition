@@ -29,6 +29,7 @@ $specs=@(
  @{name='spray';sources=@('test-spray.cpp','checkpoint.cpp','journal.cpp','puzzle.cpp');extra=@()}
  @{name='qol2';sources=@('test-qol2.cpp','checkpoint.cpp','journal.cpp','puzzle.cpp');extra=@()}
  @{name='party';sources=@('test-party.cpp','checkpoint.cpp','journal.cpp','puzzle.cpp');extra=@()}
+ @{name='achievements';sources=@('test-achievements.cpp','checkpoint.cpp','journal.cpp','puzzle.cpp');extra=@()}
  @{name='relay';sources=@('test-relay.cpp');extra=@()}
 )
 # -Only 'relay,story': some suites, so that several runs with their own output folders can go side by side.
@@ -48,10 +49,11 @@ foreach ($test in $specs) {
  elseif ($test.name -eq 'mapstate') { $mapFixture=Join-Path $out 'mapstate-fixture';New-Item -ItemType Directory -Path $mapFixture | Out-Null; & ($out+'\'+$test.name+'-tests.exe') $mapFixture }
  elseif ($test.name -eq 'qol') { $qolFixture=Join-Path $out 'qol-fixture';New-Item -ItemType Directory -Path $qolFixture | Out-Null; & ($out+'\'+$test.name+'-tests.exe') $qolFixture }
  elseif ($test.name -eq 'qol2') { $qol2Fixture=Join-Path $out 'qol2-fixture';New-Item -ItemType Directory -Path $qol2Fixture | Out-Null; & ($out+'\'+$test.name+'-tests.exe') $qol2Fixture }
+ elseif ($test.name -eq 'achievements') { $achFixture=Join-Path $out 'achievements-fixture';New-Item -ItemType Directory -Path $achFixture | Out-Null; & ($out+'\'+$test.name+'-tests.exe') $achFixture }
  elseif ($test.name -eq 'world') { $worldFixture=Join-Path $out 'world-fixture';New-Item -ItemType Directory -Path $worldFixture | Out-Null; & ($out+'\'+$test.name+'-tests.exe') $worldFixture }
  elseif ($test.name -eq 'relay') { $workerArgs=$common+@('/LD',(Join-Path $PSScriptRoot 'test-relay-worker.cpp'),('/Fo'+$out+'\'),('/Fe'+$out+'\relay-worker.dll'))+$link; & ($vc+'\bin\Hostx64\x86\cl.exe') @workerArgs; if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed: relay-worker' }; & ($out+'\relay-tests.exe') (Join-Path $out 'relay-worker.dll') }
  elseif ($test.name -eq 'gamebytes') { $gameFolder=if ($env:COF_GAME_DIRECTORY) { $env:COF_GAME_DIRECTORY } else { 'D:\SteamLibrary\steamapps\common\Cry of Fear\cryoffear' }; & ($out+'\'+$test.name+'-tests.exe') $gameFolder }
  else { & ($out+'\'+$test.name+'-tests.exe') }
  if ($LASTEXITCODE -ne 0) { throw "Fixture failed: $($test.name)" }
 }
-Write-Output 'PASS all 20 native fixture suites. No Cry of Fear DLL loaded or game launched.'
+Write-Output 'PASS all 21 native fixture suites. No Cry of Fear DLL loaded or game launched.'

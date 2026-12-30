@@ -8,6 +8,7 @@ $ErrorActionPreference='Stop'
 $cof=[IO.File]::Exists((Join-Path $PSScriptRoot 'find-cof.ps1')); if ($cof) { . (Join-Path $PSScriptRoot 'find-cof.ps1') }
 if (-not $PSBoundParameters.ContainsKey('GameDirectory') -and $cof) {
     $found=Find-CofGameDirectory; if ($found) { $GameDirectory=$found }
+    elseif ($MenuOnly) { throw 'Cry of Fear was not found. Click GAME FOLDER in "Cry of Fear Co-op.exe" and choose cof.exe in the game''s folder.' }
 }
 $launchMap=$Map
 # coop-fixes-005: open the game's real main menu with the co-op adapter loaded.
@@ -100,7 +101,7 @@ $launchArguments+=@('+map',$launchMap)
 if ($ShowCommand) { Write-Output ('"'+$SteamExe+'" '+($launchArguments -join ' ')); return }
 if (Get-Process -Name 'cof','cof_coop','cryoffear' -ErrorAction SilentlyContinue) { throw 'Close Cry of Fear normally before launching this Steam session.' }
 # v0.3: Steam running as administrator ignores a launch request from a normal window.
-if ($MenuOnly -and (Get-Command Test-SteamElevated -ErrorAction SilentlyContinue) -and (Test-SteamElevated) -and -not (Test-CofAdmin)) { Invoke-CofElevated $PSCommandPath @('-MenuOnly') 'Steam is running as administrator, so the game must be started as administrator too (or restart Steam normally).' }
+if ($MenuOnly -and (Get-Command Test-SteamElevated -ErrorAction SilentlyContinue) -and (Test-SteamElevated) -and -not (Test-CofAdmin)) { Invoke-CofElevated $PSCommandPath @('-MenuOnly','-GameDirectory',("'"+$GameDirectory.Replace("'","''")+"'")) 'Steam is running as administrator, so the game must be started as administrator too (or restart Steam normally).' }
 # v0.10.7: the co-op maps without the adapter is an antivirus that removed it (find-cof.ps1 Assert-CofAdapter).
 if ($NativeRC4 -and $cof) { Assert-CofAdapter $GameDirectory }
 if ($NativeRC4 -and -not [IO.File]::Exists((Join-Path $GameDirectory 'cl_dlls\storycoop_rc4.dll'))) { throw ('The co-op mod is not installed in '+$GameDirectory+'. Click Install in "Cry of Fear Co-op.exe" first (game closed), then start it again.') }

@@ -1,0 +1,76 @@
+// v1.0.0 (Katz 2026-12-28): Steam is opened first when it is closed (no quiet start with 2 GB), and the launcher finds a
+// newer build of the same version number. The small folders these tests make stay in the system's temp folder.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawn,spawnSync} from 'node:child_process';
+const repo=path.dirname(path.dirname(fileURLToPath(import.meta.url))),read=p=>fs.readFileSync(path.join(repo,p),'utf8').replaceAll('\r\n','\n');
+const win=process.platform!=='win32'&&'needs Windows',exe=path.join(repo,'launcher','out','Cry of Fear Co-op.exe');
+
+// The real Start-CofGame with stand-ins for Steam, the game and the clock: nothing starts. `signs`: the second Steam signs in.
+function start({running=false,opens=2,signs=4,user=0,userAfter=0}={}){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'cof-steam-')),steam=path.join(root,'steam'),log=path.join(steam,'logs','connection_log.txt');
+ fs.mkdirSync(path.join(root,'cryoffear'));fs.mkdirSync(path.join(steam,'logs'),{recursive:true});
+ fs.writeFileSync(path.join(root,'cof.exe'),'MZ');fs.writeFileSync(log,'[old] [Logged On, 4, 1] the last session\r\n');
+ const file=path.join(root,'t.ps1');
+ fs.writeFileSync(file,["$ErrorActionPreference='Stop'",`. '${path.join(repo,'scripts','find-cof.ps1')}'`,`$game='${path.join(root,'cryoffear')}'; $steam='${path.join(steam,'steam.exe')}'; $log='${log}'`,
+  `$script:second=0; $script:asked=$false; $running=$${running}`,
+  `function Get-Process { param($Name,$ErrorAction) if ($running -or ($script:asked -and $script:second -ge ${opens})) { return @{Name='steam'} } }`,
+  'function Find-SteamExe { return $steam }',
+  `function Get-SteamActiveUser { if ($script:asked -and $script:second -ge ${signs}) { return ${userAfter} }; return ${user} }`,
+  `function Start-Sleep { param($Seconds) $script:second+=$Seconds; if ($script:asked -and $script:second -eq ${signs} -and ${userAfter} -eq 0) { [IO.File]::AppendAllText($log,'[new] [Logged On, 4, 7] signed in') } }`,
+  "function Start-Process { param($FilePath,$WorkingDirectory,$ArgumentList,$ErrorAction,$WindowStyle) if ($FilePath -eq $steam) { $script:asked=$true }; [Console]::Out.WriteLine('START '+[IO.Path]::GetFileName($FilePath)+' '+($ArgumentList -join ' ')+' at '+$script:second) }",
+  "try { $r=Start-CofGame $game @('-x'); [Console]::Out.WriteLine('-> '+$r) } catch { [Console]::Out.WriteLine('STOPPED '+$_.Exception.Message+' at '+$script:second) }"].join('\r\n'));
+ const r=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',file],{encoding:'utf8'});
+ assert.equal(r.status,0,r.stderr);return r.stdout.split(/\r?\n/).filter(Boolean);
+}
+
+test('Steam closed: Steam is opened, the game waits until it is signed in and then starts directly',{skip:win},()=>{
+ assert.deepEqual(start({running:true}),['START cof.exe -game cryoffear -x at 0','-> direct']);
+ // the line of the last session in Steam's log and an account left over in the registry do not count
+ assert.deepEqual(start({user:77,signs:6}),['Steam is closed. Opening Steam first...','START steam.exe -silent at 0','START cof.exe -game cryoffear -x at 8','-> direct']);
+ // no log line, only the registry
+ assert.deepEqual(start({userAfter:77}).slice(-2),['START cof.exe -game cryoffear -x at 6','-> direct']);
+});
+
+test('Steam never signs in: the game is not started and the player is told what to do; nothing goes through -applaunch',{skip:win},()=>{
+ const out=start({signs:9999});
+ assert.ok(!out.some(l=>l.startsWith('START cof')||l.includes('-applaunch')));
+ assert.ok(out.includes('HELP: Steam was closed and is not ready yet. When Steam is open and you are signed in, click Run Co-op Mod again.'));
+ assert.ok(out.at(-1).startsWith('STOPPED')&&out.at(-1).endsWith('at 90'));
+});
+
+test('the launcher reads the build time out of a ZIP on the web without downloading the ZIP',{skip:win||!fs.existsSync(exe)&&'build the launcher first'},async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'cof-build-')),tar=path.join(process.env.SystemRoot,'System32','tar.exe');
+ let noise='';while(noise.length<500000)noise+=Math.random().toString(36).slice(2);
+ const zipOf=(name,catalog)=>{
+  const base=path.join(root,name),files=path.join(base,'Cry of Fear Co-op','files'),zip=path.join(root,name+'.zip');fs.mkdirSync(files,{recursive:true});
+  fs.writeFileSync(path.join(files,'a.bin'),noise);fs.writeFileSync(path.join(files,'release.json'),JSON.stringify(catalog));fs.writeFileSync(path.join(files,'z.bin'),noise);
+  const r=spawnSync(tar,['-a','-cf',zip,'-C',base,'Cry of Fear Co-op'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return fs.readFileSync(zip);};
+ const built='2026-12-28T12:34:56.789Z',zips={'/new.zip':zipOf('new',{coopFixes:{id:'v1.0.0',built}}),'/old.zip':zipOf('old',{coopFixes:{id:'v0.14.4'}})};
+ let sent=0,first=0,asked=0;
+ const server=http.createServer((q,a)=>{
+  if(q.url.startsWith('/release/')){++first;a.writeHead(302,{location:q.url.slice(8)});return a.end();}
+  if(q.url.startsWith('/whole/')){a.writeHead(200);return a.end(zips['/new.zip']);}
+  const zip=zips[q.url],m=/bytes=(\d+)-(\d+)/.exec(q.headers.range??''),part=zip.subarray(Number(m[1]),Number(m[2])+1);
+  sent+=part.length;a.writeHead(206,{'content-range':`bytes ${m[1]}-${m[2]}/${zip.length}`});a.end(part);});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const ask=async(url,size)=>{const out=path.join(root,`out${++asked}.txt`);await new Promise(r=>spawn(exe,['--published-build',`http://127.0.0.1:${server.address().port}${url}`,String(size),out]).on('exit',r));return fs.readFileSync(out,'utf8');};
+ try{
+  const size=zips['/new.zip'].length;assert.ok(size>500000);
+  assert.equal(new Date(await ask('/release/new.zip',size)).toISOString(),built);
+  assert.equal(first,1);assert.ok(sent<size/2,`${sent} of ${size} bytes`);   // one request to the release, a part of the ZIP
+  assert.equal(await ask('/release/old.zip',zips['/old.zip'].length),'none');
+  assert.ok((await ask('/whole/new.zip',size)).startsWith('failed'));
+ }finally{server.closeAllConnections();server.close();}
+});
+
+test('the same version number: only a package made later is offered, and every package says when it was made',()=>{
+ const l=read('launcher/CoopLauncher.cs');
+ assert.ok(l.includes('if (order < 0) {')&&l.includes('if (there == null || here == null || there.Value <= here.Value) {')&&l.includes('if (newerBuilt != null && BuiltAt(package) != newerBuilt) throw'));
+ assert.ok(read('scripts/package-state-rc4.mjs').includes("'launcher 1.0.0'],built:new Date().toISOString()}"));
+});

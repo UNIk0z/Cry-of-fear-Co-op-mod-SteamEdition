@@ -511,7 +511,7 @@ void inventory_slot_clear(Edict* e,void* p,std::size_t i){
 // v0.8 (Katz's item 4): on the map where the bag is lost nothing carried comes back first, so nothing
 // overflows the three slots onto the floor; only health stays.
 bool bag_loss_here(){return bagLoss.active&&bagLoss.map==map_name();}
-void bag_keep_health(Edict* e,const SavedPlayer& saved){auto v=vars(e);if(v&&saved.health>0)store(v,0x164,saved.health);}
+void bag_keep_health(Edict* e,const SavedPlayer& saved){downpour_before_restore(e);auto v=vars(e);if(v&&saved.health>0)store(v,0x164,saved.health);}
 void three_slots_frame(){
  if(!globals||!verified)return;
  if(bagLoss.active&&bagLoss.map!=map_name())bagLoss={};
@@ -564,11 +564,11 @@ const ChapterStart ChapterStarts[]={
  {"Chapter 6 - It's not over yet","s4_bridge_e1",false,{},0,{},{},{}},
  {"Chapter 7 - Only safe at home","s4_attic_e0",true,{-262,784,325},55,{"doctorboss"},{"killsuiciders","killtoncedeath","bossmusicend","door2changee","lockthatdoor","whatweapon","chapterss","objectiveee"},{"weapon_flashlight","weapon_shotgun"}}};
 // The chapter the host picked (-1: none, or a save), applied once on its map.
-struct ChapterRun {int pending=-1,active=-1;bool fired=false;std::map<Edict*,int> done;};
+struct ChapterRun {int pending=-1,active=-1;bool fired=false;std::map<Edict*,int> done;std::set<std::string> who;};   // who: 1.0.0, by identity
 ChapterRun chapterRun;
 void chapter_world_started(){
  chapterRun.active=chapterRun.pending>=0&&globals&&!std::strcmp(map_name(),ChapterStarts[chapterRun.pending].map)?chapterRun.pending:-1;
- chapterRun.pending=-1;chapterRun.fired=false;chapterRun.done.clear();
+ chapterRun.pending=-1;chapterRun.fired=false;chapterRun.done.clear();chapterRun.who.clear();
 }
 // UTIL_Remove only marks FL_KILLME (pev->flags 0x1A8); the engine frees it after the frame.
 bool chapter_removed(const char* name){for(Edict* t=find_next(nullptr,"targetname",name);t;t=find_next(t,"targetname",name)){auto v=vars(t);if(!v||!(load<unsigned>(v,0x1a8)&0x40000000u))return false;}return true;}
@@ -584,6 +584,9 @@ void chapter_frame(){
  for(Edict* e:connected_players()){
   auto it=chapterRun.done.find(e);if(it!=chapterRun.done.end()&&it->second==serial(e))continue;
   if(!client_ready(e)||!view_alive(e))continue;chapterRun.done[e]=serial(e);three_slots_apply(e);
+  // 1.0.0 (review): a player who left on this map and came back got the chapter's weapons on top of his own and was moved
+  // back to the start. He had his start; the rejoin gives him his things and his place.
+  if(const auto id=player_identity(e);!id.empty()&&!chapterRun.who.insert(id).second)continue;
   SavedPlayer now;capture_player(e,now,false);int given=0;std::string missing;
   for(const char* w:c.weapons){if(std::any_of(now.weapons.begin(),now.weapons.end(),[&](const SavedWeapon& s){return s.name==w;}))continue;if(helper_use("cof_giveitems","message",w,e))++given;else missing+=std::string(" ")+w;}
   if(!chapterRun.fired){chapterRun.fired=true;chapter_fire(c,e);}
@@ -731,7 +734,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v0.14.4 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v1.0.0 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}

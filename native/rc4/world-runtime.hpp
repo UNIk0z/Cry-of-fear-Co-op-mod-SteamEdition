@@ -178,9 +178,9 @@ Trace hull_trace(const std::array<float,3>& a,const std::array<float,3>& b,bool 
 // floor below and a straight walkable line from the anchor (never through a
 // wall into the next room).
 // hull 3 (v0.13): a crouched player (32 x 32 x 36, origin 18 over the floor).
-bool landing_clear(const std::array<float,3>& anchor,const std::array<float,3>& at,Edict* skip,bool worldFloor=false,int hull=1){
+bool landing_clear(const std::array<float,3>& anchor,const std::array<float,3>& at,Edict* skip,bool worldFloor=false,int hull=1,bool players=true){
  if(!engine[34]||!engine[45])return false;
- const auto here=hull_trace(at,at,true,skip,hull);if(here.allSolid||here.startSolid)return false;
+ const auto here=hull_trace(at,at,players,skip,hull);if(here.allSolid||here.startSolid)return false;
  if(eng<int(__cdecl*)(const float*)>(45)(at.data())!=-1)return false;
  const auto floor=hull_trace(at,{at[0],at[1],at[2]-160},false,skip,hull);if(floor.allSolid||floor.fraction>=1.0f)return false;if(worldFloor&&floor.hit&&eng<int(__cdecl*)(Edict*)>(71)(floor.hit)!=0)return false;
  if(floor.hit&&eng<int(__cdecl*)(Edict*)>(71)(floor.hit)!=0&&!std::strcmp(classname(floor.hit),"func_door_rotating"))return false;   // v0.14.1: a hatch (s4_forest6's open over a pit)
@@ -242,8 +242,14 @@ bool place_crouched(Edict* e,const std::array<float,3>& at,float yaw){
 }
 bool teleport_to(Edict* e,const std::array<float,3>& at,float yaw);   // below
 // Beside `anchor`, standing where a standing player fits, crouched where only a crouched one does.
+// 1.0.0 (review): in a small room the third and fourth player found every spot taken by the others and were left behind,
+// in the dark staging room of a scene for example. With the players' collision off (the default) they share his spot.
+bool collision_off();   // coop-runtime.hpp
 bool land_player(Edict* e,const std::array<float,3>& anchor,float yaw,bool worldFloor=false,bool* crouchedOut=nullptr){
- std::array<float,3> at{};bool crouched=false;if(!find_landing_crouched(anchor,e,at,crouched,worldFloor))return false;
+ std::array<float,3> at{};bool crouched=false;
+ if(!find_landing_crouched(anchor,e,at,crouched,worldFloor)){
+  if(!collision_off())return false;at=anchor;
+  if(!landing_clear(anchor,at,e,worldFloor,1,false)){if(!landing_clear(anchor,at,e,worldFloor,3,false))return false;crouched=true;}}
  if(crouchedOut)*crouchedOut=crouched;return crouched?place_crouched(e,at,yaw):teleport_to(e,at,yaw);
 }
 // Native cof_teleport (100A7990) puts the player origin at target+mins.z+1,

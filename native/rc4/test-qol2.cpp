@@ -257,6 +257,7 @@ int main(int argc,char** argv_){
   store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);boss_frame();assert(!bossOver&&!boss_fight());
   boss_bar_lookup(nullptr,"targetname","bossbar",bar);assert(bossBarSeen&&boss_fight()&&logged("BOSS fight starts")&&bossDownBefore.size()==1);
   boss_frame();assert(!bossOver);   // down before the bar: the fight goes on
+  assert(bossBarShown.count({p1,serial(p1)}));{coop_map_changed();allocations.at(p1).commands=false;boss_bar_lookup(nullptr,"targetname","bossbar",bar);const bool shown=bossBarShown.count({p1,serial(p1)})!=0;allocations.at(p1).commands=true;assert(client_ready(p1)&&!shown&&bossDownBefore.size()==1);}   // 1.0.0: still loading: shown it later
   store(ev(p2),0x174,0);store(ev(p2),0x164,50.f);boss_frame();assert(!bossOver&&bossDownBefore.empty());   // revived
   // A player who comes in during the fight is shown the bar (its own Use, which sends it to everyone).
   used.clear();player(3,300,0);boss_frame();assert(std::count(used.begin(),used.end(),std::string("cof_bosshealthbar"))==1&&logged("BOSS health bar shown to player=3"));
@@ -716,7 +717,10 @@ int main(int argc,char** argv_){
    shot_wire_begin(1,94,p1);assert(shot_wire_coord(gx)==gx);put(false);assert(!see(p1)&&!chair_body_hidden(p2,p1)&&(shot(p1,p2)==std::array<float,3>{gx,5.f,6.f}));chairModel=0;playSfxMessage=0;shotWire={};}
   store(chair,0,1);store(simon,0,1);
   // Alone, or a monster that is no boss: the game's own way.
-  store(p2,0,1);store(pd(doc),0x368,pd(p1));run(doc,321.f);assert(load<void*>(pd(doc),0x368)==pd(p1)&&!hid1);store(p2,0,0);
+  store(p2,0,1);store(pd(doc),0x368,pd(p1));run(doc,321.f);assert(load<void*>(pd(doc),0x368)==pd(p1)&&!hid1);
+  store(pd(doc),0x368,pd(p2));run(doc,321.1f);assert(load<void*>(pd(doc),0x368)==pd(p1)&&!hid1);store(p2,0,0);   // 1.0.0: p2 left while he was the target
+  store(ev(p1),0x174,2);store(ev(p1),0x164,0.f);store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);store(pd(doc),0x368,pd(p2));run(doc,321.2f);assert(load<void*>(pd(doc),0x368)==pd(p2));   // everyone down: as it was
+  for(auto p:{p1,p2}){store(ev(p),0x174,0);store(ev(p),0x164,100.f);}
   auto plain=monster(22,"monster_zombie",100.f);store(ev(plain),8,150.f);store(ev(plain),12,300.f);store(ev(plain),16,36.f);run(plain,322.f);assert(!hid1&&!hid2);
   store(saw,0,1);store(doc,0,1);store(plain,0,1);original[2]=thinkBefore;entities[3]=keep3;entities[4]=keep4;player(1,0,0);player(2,200,0);}
 
@@ -946,11 +950,11 @@ int main(int argc,char** argv_){
   {const Sent* g=last_type(81);assert(count_type(81)==1&&g->to==p1&&(g->bytes==std::vector<int>{100}));}
   message_begin(1,81,nullptr,p1);write_byte(0);message_end();assert((last_type(81)->bytes==std::vector<int>{100}));
   message_begin(1,81,nullptr,p1);write_byte(255);message_end();assert((last_type(81)->bytes==std::vector<int>{255}));   // a scene's full black and white stays
-  // A dark copy of a day ending: it answers to its own map's name, its 3D sky marker is not spawned; a level change or a
+  // A dark copy of a day map: it answers to its own map's name; a level change or a
   // "changelevel" to a day ending goes to the copy while sc_downpour is on and the copy is installed.
   store(globals,0x0c,intern("s4_ending2_e0_dp"));assert(!std::strcmp(map_name(),"s4_ending2_e0"));
   downpour_map_changed();downpour_world_spawned();assert(downpourDark&&downpour.on);
-  {auto marker=created(intern("envpos_sky"));assert(downpour_drop_spawn(marker)&&!downpour_drop_spawn(p1));store(marker,0,1);}
+  for(const char* m:DownpourDarkMaps){store(globals,0x0c,intern((std::string(m)+"_dp").c_str()));assert(!std::strcmp(map_name(),m)&&storm_map(m));}   // v1.0.0: the lake, the day forest, the forest sewers and the villages too, all with a storm
   store(globals,0x0c,intern("s4_start_dp"));assert(!std::strcmp(map_name(),"s4_start_dp"));   // not a dark copy's name
   {const auto copy=dir/"maps"/"s4_ending2_e0_dp.bsp";std::filesystem::create_directories(dir/"maps");{std::ofstream out(copy);out<<"bsp";}
    assert(downpour_route("s4_ending2_e0")=="s4_ending2_e0_dp"&&downpour_route("s4_ending3_e0")=="s4_ending3_e0"&&downpour_route("s4_start")=="s4_start");   // s4_ending3_e0's copy not installed here
@@ -1079,6 +1083,24 @@ int main(int argc,char** argv_){
    cvars["sc_downpour"]=0;downpour_map_changed();downpour_world_spawned();models.clear();precache_model_hook(const_cast<char*>("models/slower.mdl"));set_model_hook(slow,"models/slower.mdl");
    assert((models==std::vector<std::string>{"models/slower.mdl"})&&set=="models/slower.mdl");cvars["sc_downpour"]=1;
    for(auto m:{slow,saw,prop,doc,head})store(m,0,1);
+   // v1.0.0 (Katz: "the skybox is still daytime skybox"): the sunrise sphere becomes the game's night clouds, the bright
+   // cloud sphere is hidden, the ring of trees is lit by the map; other props and a game without DownPour are untouched.
+   {void* spawnBefore=original[1];using SpawnFn=int(*)(Edict*);
+    SpawnFn native_=[](Edict* e){const std::string m=string_at(load<int>(ev(e),0xb8));precache_model_hook(const_cast<char*>(m.c_str()));set_model_hook(e,m.c_str());store(ev(e),0xb8,intern(set.c_str()));return 0;};
+    original[1]=reinterpret_cast<void*>(native_);const bool verifiedBefore=verified;
+    const auto prop_=[&](const char* model,int fx){auto e=monster(34,"env_model",0.f);store(ev(e),0xb8,intern(model));store(ev(e),0x160,fx);store(ev(e),0x118,0);models.clear();assert(spawn(e)==0);return e;};
+    const auto model_=[](Edict* e){return std::string(string_at(load<int>(ev(e),0xb8)));};
+    store(globals,0x0c,intern("s4_lake_e0"));downpour_map_changed();downpour_world_spawned();assert(downpour.on&&!downpourDark);lines.clear();
+    for(const char* m:{"models/Props/sky_sphere_rise.mdl","models/Props/sky_sphere_rise2.mdl"}){auto e=prop_(m,137);assert(model_(e)==DownpourNightSky&&models==std::vector<std::string>{DownpourNightSky}&&!(load<unsigned>(ev(e),0x118)&0x80u)&&load<int>(ev(e),0x160)==137);}
+    assert(logged("DOWNPOUR sky: the night clouds instead of the day sky"));
+    for(const char* m:{"models/Props/sky_sphere_dimma.mdl","models/Props/sky_sphere_dimma2.mdl"}){auto e=prop_(m,137);assert(load<unsigned>(ev(e),0x118)&0x80u);}
+    {auto e=prop_("models/Props/forest3d.mdl",137);assert(load<int>(ev(e),0x160)==70&&model_(e)=="models/Props/forest3d.mdl"&&!(load<unsigned>(ev(e),0x118)&0x80u));}
+    {auto e=prop_("models/props/sky_sphere4.mdl",137);assert(load<int>(ev(e),0x160)==137&&model_(e)=="models/props/sky_sphere4.mdl"&&!(load<unsigned>(ev(e),0x118)&0x80u));}
+    cvars["sc_downpour"]=0;downpour_map_changed();downpour_world_spawned();
+    {auto e=prop_("models/Props/sky_sphere_rise.mdl",137);assert(model_(e)=="models/Props/sky_sphere_rise.mdl"&&load<int>(ev(e),0x160)==137);}
+    {auto e=prop_("models/Props/sky_sphere_dimma.mdl",137);assert(!(load<unsigned>(ev(e),0x118)&0x80u));}
+    {auto e=prop_("models/Props/forest3d.mdl",137);assert(load<int>(ev(e),0x160)==137);store(e,0,1);}
+    cvars["sc_downpour"]=1;original[1]=spawnBefore;verified=verifiedBefore;store(globals,0x0c,intern("s4_forest1_e0"));downpour_map_changed();downpour_world_spawned();}
    // v0.14.1: "server shutdown" on DownPour. After the map has loaded the engine refuses a model it does not know
    // (Host_Error: the host's server shuts down). The Pursuer is made in play and his Spawn asks for booksimon.mdl again.
    {static std::set<std::string> loaded;static bool loading;static int refused;loaded.clear();loading=true;refused=0;
@@ -1145,7 +1167,10 @@ int main(int argc,char** argv_){
     assert(load<float>(v,0x164)==150.f&&load<float>(v,0x1b4)==150.f&&logged("DOWNPOUR bonus health: player 1 up to 150"));
     store(v,0x164,60.f);downpour_bonus_health(p1);assert(load<float>(v,0x164)==60.f);
     store(v,0x164,40.f);store(v,0x1b4,100.f);downpour_bonus_health(p1);assert(load<float>(v,0x164)==90.f&&load<float>(v,0x1b4)==150.f);
-    store(v,0x164,170.f);store(v,0x1b4,100.f);downpour_bonus_health(p1);assert(load<float>(v,0x164)==150.f);}
+    store(v,0x164,170.f);store(v,0x1b4,100.f);downpour_bonus_health(p1);assert(load<float>(v,0x164)==150.f);
+    // 1.0.0 (review): a new map (a fresh 100 of 100) and his carried 40: he keeps 40, it was 90 on every map. Carried 175 (alone before): 150.
+    {SavedPlayer s;s.health=40.f;store(v,0x164,100.f);store(v,0x1b4,100.f);bag_keep_health(p1,s);downpour_bonus_health(p1);assert(load<float>(v,0x164)==40.f&&load<float>(v,0x1b4)==150.f);}
+    store(v,0x164,175.f);downpour_after_restore(p1);assert(load<float>(v,0x164)==150.f);}
    else std::puts("note: bonus health skipped (player 1 not ready here)");
    store(v,0x164,h0);store(v,0x1b4,m0);downpour.on=false;downpour.players.clear();}
   // MAPTIME at every level change of a campaign map.

@@ -308,16 +308,21 @@ void equip_want(Edict* e,const SavedPlayer& saved);   // coop-runtime.hpp: keeps
 bool player_ready_for_move(Edict* e);bool move_beside_yaw(Edict* who,Edict* anchor,float yaw);   // coop-runtime.hpp (v0.13: a restore with no landing)
 void team_cards_restored(Edict* e);   // coop-runtime.hpp
 extern int restoreQuiet;
+// 1.0.0 (review): DownPour raises the maximum health of a fresh player and gives him the difference. After a map change his
+// carried health was put back first, so every map gave 50 (75 alone) for nothing. The maximum is raised before now.
+void downpour_before_restore(Edict* e);void downpour_after_restore(Edict* e);   // downpour-runtime.hpp
 bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose,bool clearExtras);
 bool restore_player(Edict* e,const SavedPlayer& saved,bool land=true,bool atPose=false,bool clearExtras=true){
  // v0.8 (item 12): what comes back on a map load or a save load prints nothing and is no pickup.
- ++restoreQuiet;const bool ok=restore_player_loud(e,saved,land,atPose,clearExtras);--restoreQuiet;team_cards_restored(e);return ok;
+ downpour_before_restore(e);++restoreQuiet;const bool ok=restore_player_loud(e,saved,land,atPose,clearExtras);--restoreQuiet;downpour_after_restore(e);team_cards_restored(e);return ok;
 }
 bool restore_player_loud(Edict* e,const SavedPlayer& saved,bool land,bool atPose,bool clearExtras){
  const int slot=eng<int(__cdecl*)(Edict*)>(71)(e);
  // c_start aliases: authored per-slot markers. Elsewhere: the player's own
  // saved standing point, or the nearest safe spot around it (TraceHull).
- const bool legacy=land&&!atPose&&legacy_checkpoint_map(loadedCheckpoint.map);
+ // 1.0.0 (review): only players 1 and 2 have markers; 3 and 4 failed here, before their inventory, and one failed
+ // restore blocks saving on the map for everyone.
+ const bool legacy=land&&!atPose&&legacy_checkpoint_map(loadedCheckpoint.map)&&(slot<=2||!saved.hasPose);
  if(land&&legacy&&(slot<1||slot>2))return checkpoint_fail("player slot outside the two supported landings");
  if(land&&!legacy&&(slot<1||slot>4||!saved.hasPose))return checkpoint_fail("player slot or saved pose unavailable");
  const std::string marker=legacy?"sc4_checkpoint_"+std::to_string(loadedCheckpoint.recorder)+"_p"+std::to_string(slot):std::string("sc4_coop_landing");
@@ -425,10 +430,11 @@ void save_failed(Edict* actor,const char* full,const char* shown){checkpoint_not
 const SavedPlayer* carry_record(Edict* e);bool carry_settled(Edict* e);
 bool hardcore_nosave();void run_timer_save(int slot);   // qol2-runtime.hpp (v0.10)
 bool camera_view(Edict* host);bool spawn_boxed(Edict* e);   // coop-runtime.hpp (v0.10.9: no saved pose in a staging or spawn room)
+int downpour_chosen_difficulty();   // downpour-runtime.hpp
 void checkpoint_save(Edict* actor){
  if(hardcore_nosave()){save_failed(actor,"[STORYCOOP] Save refused: saving is off on this server (sv_coop_nosave).\n","saving is off on this server");return;}
  Edict* host=globals&&engine[72]?eng<Edict*(__cdecl*)(int)>(72)(1):nullptr;
- if(!live(actor)||!checkpoint_host(host)){checkpoint_notice(actor,"[STORYCOOP] Save refused: the host is not ready.\n");return;}
+ if(!live(actor)||!checkpoint_host(host)){save_failed(actor,"[STORYCOOP] Save refused: the host is not ready.\n","you are not ready yet");return;}
  if(actor!=host){checkpoint_notice(actor,"[STORYCOOP] Save refused: only the host can save the game.\n");return;}
  const bool legacy=legacy_checkpoint_map(map_name());
  if(!checkpoint_map(map_name())||(legacy?(requestedRecorder!=419&&requestedRecorder!=421):(requestedRecorder<1||requestedRecorder>8191))||(loadingCheckpoint&&!hostConfirmed)||checkpointRestoreFailed||playerRestoreFailed){save_failed(actor,"[STORYCOOP] Checkpoint refused: unsupported map, pending restore or failed restoration.\n","not possible on this map now");return;}
@@ -436,11 +442,11 @@ void checkpoint_save(Edict* actor){
  // v0.2: the music the host hears (player+0x2310 track, +0x231C loop), restored on load.
  {void* hp=nullptr;std::size_t hn=0;if(player_memory(host,hp,hn)){const int t=load<int>(hp,0x2310);const char* s=t?string_at(t):nullptr;std::string track=s?s:"";
   if(track.size()<=60&&std::all_of(track.begin(),track.end(),[](char c){return std::isalnum(static_cast<unsigned char>(c))||c=='_'||c=='-'||c=='.'||c=='/';})){value.music=track;value.musicLoop=load<unsigned char>(hp,0x231c)?1:0;}}}const std::string saverIdentity=player_identity(actor);
- if(!global_capture(value.globals)||(legacy&&checkpoint_global(value.globals,"sc4.event.c_start.wake.done")!=1)){checkpoint_notice(actor,"[STORYCOOP] Checkpoint refused: wake-up must finish; global stream must validate.\n");return;}
- if(legacy)for(const char* id:{"sc4.event.c_start.wake.active","sc4.event.c_start.blacker.active","sc4.puzzle.c_start.padlock.active"})if(checkpoint_global(value.globals,id)==1){checkpoint_notice(actor,"[STORYCOOP] Checkpoint refused during an active story event.\n");return;}
+ if(!global_capture(value.globals)||(legacy&&checkpoint_global(value.globals,"sc4.event.c_start.wake.done")!=1)){save_failed(actor,"[STORYCOOP] Checkpoint refused: wake-up must finish; global stream must validate.\n","not possible right now");return;}
+ if(legacy)for(const char* id:{"sc4.event.c_start.wake.active","sc4.event.c_start.blacker.active","sc4.puzzle.c_start.padlock.active"})if(checkpoint_global(value.globals,id)==1){save_failed(actor,"[STORYCOOP] Checkpoint refused during an active story event.\n","wait until the scene is over");return;}
  std::set<std::string> connected;auto next=playerBank;int clients=0;
  for(int i=1;i<=load<int>(globals,0x90);++i){auto e=eng<Edict*(__cdecl*)(int)>(72)(i);if(!live(e)||std::strcmp(classname(e),"player")||player_left(e))continue;SavedPlayer p;
-  if(loadingCheckpoint&&(std::any_of(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& saved){return saved.identity==player_identity(e);})||checkpoint_role_record(e)!=playerBank.end())){const auto record=restoredPlayers.find(e);if(record==restoredPlayers.end()||record->second!=serial(e)){checkpoint_notice(actor,"[STORYCOOP] Save refused while a connected player awaits checkpoint restoration.\n");return;}}
+  if(loadingCheckpoint&&(std::any_of(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& saved){return saved.identity==player_identity(e);})||checkpoint_role_record(e)!=playerBank.end())){const auto record=restoredPlayers.find(e);if(record==restoredPlayers.end()||record->second!=serial(e)){save_failed(actor,"[STORYCOOP] Save refused while a connected player awaits checkpoint restoration.\n","a player is still loading");return;}}
   auto allocation=allocations.find(e);
   if(allocation==allocations.end()||allocation->second.rejection){save_failed(actor,"[STORYCOOP] Save refused: native journal contains uncaptured/rejected state; existing checkpoint retained.\n","notes could not be read");return;}
   const char* refusal=!client_ready(e)?"client HUD not ready":!capture_player(e,p)?checkpointFailure.c_str():!connected.insert(p.identity).second?"duplicate identity; bind distinct profiles":nullptr;
@@ -476,14 +482,16 @@ void checkpoint_save(Edict* actor){
  for(auto it=next.begin();next.size()>4&&it!=next.end();){
   if(here.count(it->identity)){++it;continue;}
   char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP] SAVE drops the record of a player who left (%u records, a save holds 4)\n",static_cast<unsigned>(next.size()));log(line);it=next.erase(it);}
- if((legacy&&clients>2)||clients>4||next.size()>4){checkpoint_notice(actor,"[STORYCOOP] Save refused: too many active players for the safe landings, or more than four retained identity records.\n");return;}
+ // 1.0.0 (review): the c_start recorders have landing markers for players 1 and 2 only, and every save there was refused
+ // with three or four players. Players 3 and 4 land at their own saved place now (restore_player_loud).
+ if(clients>4||next.size()>4){save_failed(actor,"[STORYCOOP] Save refused: more than four players or retained identity records.\n","too many players");return;}
  // Retained records of players who are not connected now carry a pose from
  // another map (or none): they land beside the player who committed the save.
  const auto saver=std::find_if(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==saverIdentity;});
- if(value.owner.empty()||std::none_of(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==value.owner;})){checkpoint_notice(actor,"[STORYCOOP] Save refused: the host's record is unavailable.\n");return;}
- if(saver==next.end()||!saver->hasPose){checkpoint_notice(actor,"[STORYCOOP] Save refused: the saving player's position is unavailable.\n");return;}
+ if(value.owner.empty()||std::none_of(next.begin(),next.end(),[&](const SavedPlayer& s){return s.identity==value.owner;})){save_failed(actor,"[STORYCOOP] Save refused: the host's record is unavailable.\n","your inventory could not be read");return;}
+ if(saver==next.end()||!saver->hasPose){save_failed(actor,"[STORYCOOP] Save refused: the saving player's position is unavailable.\n","your position could not be read");return;}
  const auto anchor=*saver;for(auto& s:next)if(!connected.count(s.identity)||!s.hasPose){s.hasPose=true;s.origin=anchor.origin;s.angles=anchor.angles;}
- value.difficulty=difficulty_now();value.options=sessionOptions;value.objective=objectiveText;value.objectiveFile=objectiveFile;
+ value.difficulty=downpour_chosen_difficulty();if(!value.difficulty)value.difficulty=difficulty_now();value.options=sessionOptions;value.objective=objectiveText;value.objectiveFile=objectiveFile;
  value.players=next;world_capture(value);keypad_capture(value);story_capture(value);for(std::size_t i=0;i<journal.size();++i){value.notes.push_back(journal.at(i));value.metadata.push_back(journal.metadata(i));}
  value.haveDigits=puzzle_has_solution();value.digits=puzzle_solution();value.haveCredentials=puzzle_has_credentials();value.credentials=puzzle_credentials();auto dir=checkpoint_directory();
  // v0.3: the map-state file goes first; it names this checkpoint by CRC, so a
@@ -649,6 +657,22 @@ std::vector<SavedPlayer>::iterator checkpoint_record_for(Edict* e,const std::str
  char line[200]{};std::snprintf(line,sizeof(line),"[STORYCOOP] RESTORE record moved to this player's %s from %s\n",identity.rfind("STEAM_",0)==0?"Steam ID":"key",why);log(line);
  return it;
 }
+// 1.0.0 (review): a player who is in no record of the loaded save (a third or fourth friend who joins later) waited for one
+// until the next map. Until then he counted as still loading: what he picked up was not kept for the next map, the arrival
+// was not saved, key items were not shared and lost ones not given back, and he got no weapons from the host. He now
+// starts with what he has after 5 s. While a record in the save has no player yet, it may still turn out to be his (the
+// one it belongs to is loading): 60 s then.
+std::unordered_map<Edict*,std::pair<int,float>> newcomerSince;std::unordered_map<Edict*,int> loadNewcomers;
+bool load_newcomer(Edict* e){auto it=loadNewcomers.find(e);return it!=loadNewcomers.end()&&it->second==serial(e);}
+void checkpoint_newcomer(Edict* e){
+ SavedPlayer ready;if(!globals||!client_ready(e)||!capture_player(e,ready))return;
+ const float now=load<float>(globals,0);auto& since=newcomerSince[e];if(since.first!=serial(e)||now<since.second){since={serial(e),now};return;}
+ const auto players=connected_players();
+ const bool open=std::any_of(playerBank.begin(),playerBank.end(),[&](const SavedPlayer& p){return p.identity!=loadedCheckpoint.owner&&std::none_of(players.begin(),players.end(),[&](Edict* q){return player_identity(q)==p.identity;});});
+ if(now-since.second<(open?60.f:5.f))return;
+ newcomerSince.erase(e);restoredPlayers[e]=serial(e);loadNewcomers[e]=serial(e);
+ char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP] RESTORE player=%d is not in this save: he starts with what he has\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);
+}
 void checkpoint_player_frame(Edict* e){
  if(!loadingCheckpoint||checkpointRestoreFailed||!checkpoint_map(map_name())||!live(e))return;auto restored=restoredPlayers.find(e);if(restored!=restoredPlayers.end()&&restored->second==serial(e))return;
  auto host=eng<Edict*(__cdecl*)(int)>(72)(1);const auto identity=player_identity(e);
@@ -662,7 +686,7 @@ void checkpoint_player_frame(Edict* e){
  if(identity.empty()){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: stable player identity unavailable (Steam pending or several unidentified guests).\n");return;}int duplicates=0;for(int i=1;i<=load<int>(globals,0x90);++i){auto other=eng<Edict*(__cdecl*)(int)>(72)(i);if(live(other)&&identity==player_identity(other))++duplicates;}if(duplicates!=1){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: duplicate identities; assign distinct saved profiles.\n");return;}
  auto it=checkpoint_record_for(e,identity);
  if(it==playerBank.end()){it=checkpoint_role_record(e);if(it!=playerBank.end())log(checkpoint_host(e)?"[STORYCOOP] RESTORE host record matched by role\n":"[STORYCOOP] RESTORE guest record matched by role (single unmatched guest and record)\n");}
- if(it==playerBank.end()){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: no saved inventory matches this identity or role.\n");return;}
+ if(it==playerBank.end()){checkpoint_wait(e,"[STORYCOOP] RESTORE WAIT: no saved inventory matches this identity or role.\n");checkpoint_newcomer(e);return;}
  // Mark before touching the inventory: a failed partial restore must never
  // retrigger grants every frame. Restart or inspect the explicit failure.
  SavedPlayer ready;if(!client_ready(e)||!capture_player(e,ready)){const std::string reason=std::string("[STORYCOOP] RESTORE WAIT: native player/HUD initialization or frozen/dead state (")+(client_ready(e)?checkpointFailure:std::string("client HUD not ready"))+").\n";checkpoint_wait(e,reason.c_str());return;}
@@ -675,7 +699,7 @@ void checkpoint_player_frame(Edict* e){
 // rest of the session, on every later map and every autosave too. It now holds on the map where it failed only:
 // what the next map carries is the game as it goes on, and a save there goes to the slot the host picks.
 void checkpoint_map_changed(){
- loadingCheckpoint=false;restoredPlayers.clear();if(gameOverMap.empty())sessionSave.old=true;   // a game-over restart stays on the map
+ loadingCheckpoint=false;restoredPlayers.clear();newcomerSince.clear();loadNewcomers.clear();if(gameOverMap.empty())sessionSave.old=true;   // a game-over restart stays on the map
  if(playerRestoreFailed){playerRestoreFailed=false;log("[STORYCOOP] Saving allowed again: the map where a player restore failed is left\n");}
 }
 // --- Save slot choice (coop-fixes-012, user request) ---------------------------

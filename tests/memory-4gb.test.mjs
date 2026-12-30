@@ -52,6 +52,9 @@ test('4 GB copy: when it cannot be used the game starts as before',{skip},()=>{
  // a cof.exe that already has the bit (the developers' crash patch) is used as it is
  const wide=fs.readFileSync(own);wide[wide.readUInt32LE(0x3c)+22]|=0x20;r=run(['Install-CofCopy $game',start],{exe:wide});
  assert.deepEqual(r.out,['4 GB mode: your cof.exe has it already.','START cof.exe | -game cryoffear -sc 1 | on: cof.exe has it already']);assert.deepEqual(Object.keys(r.files),['cof.exe']);
+ // 1.0.0: a copy cut short in an earlier Install does not stay in the way; a copy that comes out wrong leaves nothing behind
+ r=run(["[IO.File]::WriteAllText((Join-Path $root 'cof_coop.exe.storycoop-new'),'cut')",'Install-CofCopy $game',"[IO.File]::Exists((Join-Path $root 'cof_coop.exe.storycoop-new'))",'(Get-CofExe $game).why']);assert.ok(r.out[0].startsWith('4 GB mode: ready'));assert.deepEqual(r.out.slice(1),['False','cof_coop.exe']);
+ r=run(["$CofCopySha='0'",'Install-CofCopy $game','@([IO.Directory]::GetFiles($root)).Count']);assert.ok(r.out[0].includes('did not come out right'));assert.equal(r.out[1],'2');assert.ok(!r.files['cof_coop.exe']);   // cof.exe and t.ps1
  // no cof.exe, or one that is no program
  r=run(['Install-CofCopy $game','(Get-CofExe $game).why'],{exe:null});assert.deepEqual(r.out,['4 GB mode: not available (cof.exe is missing).','cof.exe is missing']);
  r=run(['Install-CofCopy $game'],{exe:Buffer.from('MZ')});assert.ok(r.out[0].includes('another version')&&!r.files['cof_coop.exe']);
