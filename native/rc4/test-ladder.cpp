@@ -120,6 +120,19 @@ int main(){
   assert(load<unsigned>(ev(camA),0x1a8)&FlKillMe);assert(!(load<unsigned>(ev(scene),0x1a8)&FlKillMe));
   assert(load<unsigned>(ev(&entities[1]),0x1a8)==(LadderNotarget|LadderFrozen)&&ladderRelease.count(&entities[1])==1);
   store(pd(&entities[1]),0x5ac,0u);ladder_frame();assert(load<unsigned>(ev(&entities[1]),0x1a8)==0u&&ladderRelease.empty()&&logged("player=1 has controls back"));}
+ // 2026-12-31 (players: "host dying ... can't respawn and become a ghost until player enter the loading door"): a respawn
+ // sets the wait inside PreThink. A real scene: PostThink holds him, and he is given back once no scene runs, not before.
+ {auto e=&entities[2];auto scene=camera(17,700.f,"models/mdl_camera.mdl");store(ev(e),0x164,100.f);store(ev(e),0x174,0);
+  store<unsigned char>(pd(e),PlayerCutsceneWait,1);store(pd(e),0x5ac,0u);store(pd(&entities[1]),0x5ac,reinterpret_cast<std::uint32_t>(pd(scene)));lines.clear();
+  ladder_wait_frame(e);assert(load<unsigned char>(pd(e),PlayerCutsceneWait)==1);
+  store(ev(e),0x1a8,0x200u|LadderNotarget|LadderFrozen);store(pd(e),PlayerHideHud,16|HideWeapons|HideHealth);cutscene_held_frame(e);assert(logged("CUTSCENEWAIT player=2 waits"));   // hl.dll 100EB324
+  ladder_wait_frame(e);assert(load<unsigned>(ev(e),0x1a8)&LadderFrozen);
+  store(pd(&entities[1]),0x5ac,0u);ladder_wait_frame(e);
+  assert(load<unsigned char>(pd(e),PlayerCutsceneWait)==0&&load<unsigned>(ev(e),0x1a8)==0x200u&&load<int>(pd(e),PlayerHideHud)==16&&logged("the scene is over, controls and picture back")&&cutsceneHeld.empty());
+  // No scene at all, also on a map without ladders: never held. A player the game does not hold keeps his own marks.
+  const auto kept=ladders;ladders.clear();store<unsigned char>(pd(e),PlayerCutsceneWait,1);ladder_wait_frame(e);cutscene_held_frame(e);assert(load<unsigned char>(pd(e),PlayerCutsceneWait)==0&&cutsceneHeld.empty());ladders=kept;
+  store(ev(e),0x1a8,static_cast<unsigned>(LadderFrozen));ladder_wait_frame(e);assert(load<unsigned>(ev(e),0x1a8)==LadderFrozen);
+  store(ev(e),0x1a8,0u);store(pd(e),PlayerHideHud,0);store(scene,0,1);release(scene);}
  // trigger_camera flag 2048 removes the climber's camera with no control to give back: released.
  {auto cam=camera(13,300.f,"models/ladder_climb.mdl");climb(b,1,cam);store(ev(b),0x104,50.f);ladder_frame();store(pd(&entities[1]),0x5ac,0u);store(cam,0,1);release(cam);store(ev(&entities[1]),0x1a8,LadderGodmode|LadderNotarget|LadderFrozen);ladder_frame();
   assert(slot(b)==0&&load<unsigned>(ev(&entities[1]),0x1a8)==0u);}

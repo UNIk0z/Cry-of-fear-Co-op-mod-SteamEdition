@@ -103,7 +103,7 @@ std::string wine_version(){
  const char* v=f?f():nullptr;return v?std::string(v).substr(0,32):std::string{};
 }
 
-constexpr const char* CoopVersion="v1.1.0";
+constexpr const char* CoopVersion="v1.1.1";
 constexpr std::uint32_t CofAppId=223710;
 constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
@@ -386,8 +386,7 @@ bool friends_box_command(Edict* e,const char* command){
 // player: after a level change or a game-over restart his slot is still taken but has no player in it (SV_InactivateClients).
 void relay_ghosts(){
  auto& r=relayRuntime;if(r.portsSeen.size()==r.ports.size())return;
- for(const auto& [e,address]:clientAddresses){if(address.rfind("127.0.0.1:",0)!=0)continue;
-  const int port=std::atoi(address.c_str()+10);if(port>0&&port<65536&&r.portsSeen.count(static_cast<unsigned short>(port))&&!r.ports.count(static_cast<unsigned short>(port)))ghost_drop(e,"his link through Steam is gone");}
+ for(const auto& entry:clientAddresses){auto e=entry.first;const int port=relay_port(e);if(port&&r.portsSeen.count(static_cast<unsigned short>(port))&&!r.ports.count(static_cast<unsigned short>(port)))ghost_drop(e,"his link through Steam is gone");}
 }
 // Every frame of this game's own server (the host's game, or the menu map): the log, the lobby's data, the connect.
 // The frame never waits for the relay thread (a Join list scan asks Steam about every friend): busy, next frame.

@@ -10,7 +10,7 @@ test('a crashed player is known by the ID he played under, and his old slot is d
  const adapter=read('native/rc4/adapter.cpp'),relay=read('native/rc4/relay-runtime.hpp');
  assert.ok(adapter.includes('command_tick(e);mp9_open(e,true)')&&adapter.includes('player_slot_fresh(e);command_tick(e);'));   // a move, or a new body, is a sign of life
  assert.ok(adapter.indexOf('ghost_twin_frame(e);')<adapter.indexOf('checkpoint_player_frame(e);restore(e)'));
- assert.ok(relay.includes('for(const auto& [e,address]:clientAddresses)'));   // slots without a player in them too
+ assert.ok(relay.includes('for(const auto& entry:clientAddresses)'));   // slots without a player in them too
 });
 
 test('Flashlight on F: a host option, off by default, in the window and the settings file, also after an update',()=>{
@@ -25,5 +25,5 @@ test('v0.14.0 package: the v0.13.4 third build is the parent, its own README and
  assert.ok(pack.includes("v0140=args[6]==='v0140'||v0141,v0134=args[6]==='v0134'||v0140,")&&pack.includes("id:'v0.14.0',version:'v0.14.0',parentCatalog:V0134_PARENT"));
  assert.equal(pack.split('v0140?V0134_PARENT:v0134?V0133_PARENT:').length,3);
  assert.ok(read('docs/V0140_RELEASE.md').startsWith('# Cry of Fear co-op v0.14.0')&&read('docs/V0140_START.md').includes('"Cry of Fear Co-op v0.14.0.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.1 developed by'));
 });

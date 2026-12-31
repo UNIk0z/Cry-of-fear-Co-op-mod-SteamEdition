@@ -8,10 +8,10 @@ const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
 test('v1.1.0 package: the released v1.0.0 is the parent, its own README and start page, the three people in it',()=>{
  const pack=read('scripts/package-state-rc4.mjs');assert.ok(V100_PARENT.startsWith('a0837e26')&&V100_PARENT.length===64);
- assert.ok(pack.includes("v110=args[6]==='v110',v100=args[6]==='v100'||v110,")&&pack.includes("id:'v1.1.0',version:'v1.1.0',parentCatalog:V100_PARENT"));
- assert.equal(pack.split('(v110?V100_PARENT:v100?V0144_PARENT:').length,3);assert.ok(pack.includes('const people=v110;'));
+ assert.ok(pack.includes("v110=args[6]==='v110'||v111,v100=args[6]==='v100'||v110,")&&pack.includes("id:'v1.1.0',version:'v1.1.0',parentCatalog:V100_PARENT"));
+ assert.equal(pack.split('v110?V100_PARENT:v100?V0144_PARENT:').length,3);assert.ok(pack.includes('const people=v110;'));
  assert.ok(read('docs/V110_RELEASE.md').startsWith('# Cry of Fear co-op v1.1.0')&&read('docs/V110_START.md').includes('"Cry of Fear Co-op v1.1.0.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.0"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.0 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.1 developed by'));
  for(const p of ['scripts/player-package.mjs','scripts/linux-package.mjs'])assert.match(read(p),/Sophie,[\s\S]{0,20}David,[\s\S]{0,20}Dr\. Purnell/,p);
 });
 

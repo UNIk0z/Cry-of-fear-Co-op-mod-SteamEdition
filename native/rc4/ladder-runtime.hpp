@@ -42,7 +42,7 @@
 //    sets m_bCoopWaitingForCutsceneToEnd (+0x3C8), which only a cof_mdlcutscene's
 //    end clears: whoever joined or respawned during a climb stayed black and
 //    frozen ("Please wait until cutscene has finished."). ladder_wait_frame runs
-//    before the first PostThink that would act on it.
+//    before the first PostThink that would act on it (for a respawn only since 2026-12-31).
 //  - A scene can end a climb from outside: cof_mdlcutscene replaces +0x5AC
 //    (effects.cpp), trigger_camera flag 2048 removes it (triggers.cpp). LadderThink
 //    ran on, stepping and even deleting the scene's camera; the old camera stayed
@@ -81,7 +81,8 @@ struct LadderQueueScope {
  ~LadderQueueScope(){if(!flag)return;if(live(e))ladderQueued[e]={serial(e),*flag};*flag=0;}
  LadderQueueScope(const LadderQueueScope&)=delete;LadderQueueScope& operator=(const LadderQueueScope&)=delete;
 };
-void ladder_reset(){ladders.clear();ladderRelease.clear();ladderGuards.clear();ladderQueued.clear();}
+std::unordered_map<Edict*,int> cutsceneHeld;   // player -> serial: PostThink held him for a scene (ladder_wait_frame)
+void ladder_reset(){cutsceneHeld.clear();ladders.clear();ladderRelease.clear();ladderGuards.clear();ladderQueued.clear();}
 // ServerDeactivate: the next map records its own managers.
 std::unordered_map<Edict*,float> ladderTraceAt;int ladderTraceLines=0;   // coop-runtime.hpp ladder_input_frame: the climb trace
 // v0.12.5 (Katz: "in the tunnel of metro station there are bugged ladders where sometimes the animation doesnt play for
@@ -320,14 +321,46 @@ void ladder_guard_frame(Edict* e){
 }
 // Before the player's think: a climb is no cutscene to wait for. Native rule
 // otherwise: a camera with iuser4 1 (+0x254) never counts, any other does.
-void ladder_wait_frame(Edict* e){
- void* p=nullptr;std::size_t n=0;if(ladders.empty()||!player_memory(e,p,n)||!load<unsigned char>(p,PlayerCutsceneWait))return;
+// 2026-12-31 (players: "everytime host dying after no one rescued him he can't respawn and become a ghost until player
+// enter the loading door. And the host loosing all items including phone and melee"; host logs of 30 and 31 December: both
+// respawns during the partner's climb say "restore FAILED", the ones without a climb do not). A respawn happens INSIDE the
+// native PreThink, so the PostThink of the same command came before the next ladder_wait_frame: it had already drawn the
+// black picture, frozen him, set notarget and hidden his HUD (hl.dll 100EB324), and nothing ever took that back. The items
+// were refused too: a restore needs a player without those marks. Now:
+//  - this runs before PostThink as well (adapter.cpp postthink);
+//  - it counts only cameras that still exist, on every map (a raw pointer to a scene camera that is gone held the respawned
+//    player for good, and a map without ladders was never looked at);
+//  - a player the game did hold, for a real scene, gets everything back once no scene runs any more. The game gives it back
+//    only at the end of a cof_mdlcutscene that says so; a skipped scene or one ended by another entity never did.
+constexpr std::size_t PlayerHideHud=0x2500;constexpr int HideWeapons=1,HideHealth=8;
+bool fall_reveal(Edict* e);   // coop-runtime.hpp
+bool cutscene_runs(){
  for(auto o:connected_players()){
-  void* q=nullptr;if(!player_memory(o,q,n))continue;auto c=ladder_tracked(load<std::uint32_t>(q,PlayerScene));auto cv=c?vars(c):nullptr;
-  if(cv&&load<int>(cv,0x254)!=1&&!ladder_is_camera(c))return;
+  void* q=nullptr;std::size_t n=0;if(!player_memory(o,q,n))continue;auto c=ladder_tracked(load<std::uint32_t>(q,PlayerScene));auto cv=c?vars(c):nullptr;
+  if(cv&&load<int>(cv,0x254)!=1&&!ladder_is_camera(c))return true;
  }
- store<unsigned char>(p,PlayerCutsceneWait,0);
- char line[130]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER player=%d not held by the cutscene wait (only a climb)\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);
+ return false;
+}
+void ladder_wait_frame(Edict* e){
+ void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))return;
+ if(load<unsigned char>(p,PlayerCutsceneWait)){
+  if(cutscene_runs())return;
+  store<unsigned char>(p,PlayerCutsceneWait,0);
+  char line[130]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] LADDER player=%d not held by the cutscene wait (no scene runs)\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);
+ }
+ auto it=cutsceneHeld.find(e);if(it==cutsceneHeld.end())return;
+ if(it->second!=serial(e)){cutsceneHeld.erase(it);return;}
+ auto v=vars(e);if(!v||load<int>(v,0x174)!=0||load<float>(v,0x164)<=0||cutscene_runs()||ladder_tracked(load<std::uint32_t>(p,PlayerScene)))return;
+ for(auto o:connected_players())if(camera_view(o)||lease_camera(o))return;   // the scene goes on with another camera
+ cutsceneHeld.erase(it);store(v,0x1a8,load<unsigned>(v,0x1a8)&~(LadderFrozen|LadderNotarget));
+ store(p,PlayerHideHud,load<int>(p,PlayerHideHud)&~(HideWeapons|HideHealth));fall_reveal(e);
+ char line[130]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CUTSCENEWAIT player=%d: the scene is over, controls and picture back\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);
+}
+// After the native PostThink: with the flag still on, it has just held him.
+void cutscene_held_frame(Edict* e){
+ void* p=nullptr;std::size_t n=0;auto v=vars(e);if(!v||!player_memory(e,p,n)||!load<unsigned char>(p,PlayerCutsceneWait)||load<int>(v,0x174)!=0||load<float>(v,0x164)<=0)return;
+ if(cutsceneHeld.emplace(e,serial(e)).second){char line[130]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] CUTSCENEWAIT player=%d waits for the end of a scene\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);}
+ else cutsceneHeld[e]=serial(e);
 }
 // A climber who leaves: the seat frees and the camera goes too. Nothing is sent to his game.
 void ladder_left(Edict* e){ladder_let_go(e,"he left the game",false);ladderRelease.erase(e);}

@@ -411,6 +411,15 @@ int main(int argc,char** argv){
   drop(-200.f,3,0x200);assert(lines.empty()&&origin(&entities[2])[2]==-480.f&&!fallBacks.count(&entities[2]));
   drop(36.f,5,0);assert(logged({"fell to his death"}));   // from a ladder
   store(ev(&entities[2]),0x174,0);store(ev(&entities[2]),0x164,90.f);store(ev(&entities[2]),0x1a8,0);place(&entities[2],-3000,0,36);fallWatch.clear();fallBacks.clear();}
+ // --- 2026-12-31 (players: "if people use telescope at the same time they get stuck"): the shared switch is off between uses.
+ {make(20,"cof_telescope","tele",900);make(21,"cof_telescope_camera","telecam",901);auto t=&entities[20],other=&entities[21],a=&entities[1],b=&entities[2];
+  const auto look=[&](Edict* e,Edict* at){store(pd(e),PlayerTelescope,at?reinterpret_cast<std::uint32_t>(at):0u);store(pd(e),PlayerTelescope+4,at?serial(at):0);};
+  store(ev(t),0x164,1.f);telescope_frame();assert(load<float>(ev(t),0x164)==1.f);   // nobody looks: untouched
+  look(a,t);lines.clear();telescope_frame();assert(load<float>(ev(t),0x164)==0.f&&logged({"TELESCOPE player=1 looks through it"}));   // the next use starts looking
+  store(ev(t),0x164,1.f);look(b,t);telescope_frame();assert(load<float>(ev(t),0x164)==0.f);
+  assert(telescope_command_begin(a,"telescopecancel")==t&&load<float>(ev(t),0x164)==1.f);look(a,nullptr);telescope_command_end(t);assert(load<float>(ev(t),0x164)==0.f);   // the first leaves, the second still can
+  assert(telescope_command_begin(b,"telescopefinish")==t&&load<float>(ev(t),0x164)==1.f);telescope_command_end(t);assert(!telescope_command_begin(b,"flashlight")&&!telescope_command_begin(a,"telescopecancel")&&load<float>(ev(t),0x164)==0.f);
+  look(b,other);assert(!telescope_of(b));look(b,nullptr);store(t,0,1);store(other,0,1);telescopeLogged.clear();}
  // --- v0.14.1: s4_forest6: the first player at the shaft's foot, below the last hatch and behind the exit door brings the others.
  {const int map=load<int>(globals,0x0c);store(globals,0x0c,intern("s4_forest6_e1"));followDone=0;nextFree=20;auto a=&entities[1],b=&entities[2];
   const auto stand=[&](Edict* e,float x,float y,float z,int flags){place(e,x,y,z);store(ev(e),0x1a8,flags);};

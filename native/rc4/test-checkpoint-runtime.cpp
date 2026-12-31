@@ -372,6 +372,16 @@ int main(int argc,char** argv){
   logged.clear();store(g.data(),0,t+2.f);fall_frame(p2);store(g.data(),0,t+2.6f);fall_frame(p2);
   assert(logged_line({"RESPAWN player=2 back: inventory restored (the respawn took 2 weapon(s))"}));
   assert(owns_weapon(p2,"weapon_glock")&&owns_weapon(p2,"weapon_shotgun")&&owns_weapon(p2,"weapon_branch")&&load<float>(ev(p2),0x164)==100.f);
+  // 2026-12-31 (players: "the host loosing all items including phone and melee"): the game holds the respawned player for a
+  // scene. The restore cannot run then; it used to fail once and for good. Now his record waits until he is let go.
+  {store(priv(p2),0x252c,0u);for(int k=0;k<6;++k){store(priv(p2),0x2514+k*4,0u);store(priv(p2),0x2200+k*4,0);}for(int i=firstSlot;i<nextEntity;++i){release(&edicts[i]);free_(&edicts[i]);edicts[i]={};}nextEntity=firstSlot;   // the fixture has 64 slots
+   const int granted=grants;fallBacks.clear();downs.clear();carryBank["auto:guest"]=had;store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);store(g.data(),0,t+4.f);respawn_unlock_frame(p2);assert(fallBacks.at(p2).have);
+   store(priv(p2),0x252c,0u);for(int k=0;k<6;++k){store(priv(p2),0x2514+k*4,0u);store(priv(p2),0x2200+k*4,0);}
+   store(ev(p2),0x174,0);store(ev(p2),0x164,100.f);const int hud=load<int>(priv(p2),0x2500);store(priv(p2),0x2500,hud|8);logged.clear();
+   store(g.data(),0,t+5.f);fall_frame(p2);store(g.data(),0,t+5.6f);fall_frame(p2);store(g.data(),0,t+8.f);fall_frame(p2);
+   assert(grants==granted&&fallBacks.count(p2)&&respawn_record(p2)&&!logged_line({"RESPAWN player=2 back:"}));
+   store(priv(p2),0x2500,hud);store(g.data(),0,t+8.1f);fall_frame(p2);
+   assert(logged_line({"RESPAWN player=2 back: inventory restored (the respawn took 2 weapon(s))"})&&owns_weapon(p2,"weapon_glock")&&owns_weapon(p2,"weapon_shotgun"));}
   // A revive keeps everything: nothing is missing, nothing is given.
   fallBacks.clear();downs.clear();const int before=grants;store(ev(p2),0x174,2);store(ev(p2),0x164,0.f);store(g.data(),0,t+10.f);respawn_unlock_frame(p2);
   store(ev(p2),0x174,0);store(ev(p2),0x164,20.f);logged.clear();store(g.data(),0,t+11.f);fall_frame(p2);store(g.data(),0,t+11.6f);fall_frame(p2);
@@ -576,10 +586,16 @@ int main(int argc,char** argv){
   start();{FallBack b;b.serial=serial(ghost);b.have=true;b.down=true;fallBacks[ghost]=b;}hostOptions.loseitems=1;assert(!respawn_record(ghost));hostOptions.loseitems=0;assert(respawn_record(ghost));fallBacks.clear();
   // His link through Steam is gone: dropped at once, also from a slot without a player in it (after a level change or a
   // game-over restart: "Server is full" in a game for two). A linked friend, a direct join and the host stay.
-  start();clientAddresses={{&edicts[1],"loopback"},{ghost,"127.0.0.1:50001"},{back,"127.0.0.1:50002"},{&edicts[4],"192.168.1.5:27005"}};
+  start();address_seen(&edicts[1],"loopback");address_seen(ghost,"127.0.0.1:50001");address_seen(back,"127.0.0.1:50002");address_seen(&edicts[4],"192.168.1.5:27005");
   relayRuntime.portsSeen={50001,50002};relayRuntime.ports={{static_cast<unsigned short>(50001),1ull},{static_cast<unsigned short>(50002),2ull}};relay_ghosts();assert(serverCommands.empty());
   release(ghost);store(ghost,0,1);relayRuntime.ports.erase(50001);relay_ghosts();relay_ghosts();assert(serverCommands==std::vector<std::string>{"kick #12\n"}&&logged_line({"his link through Steam is gone"}));
-  store(ghost,0,0);relayRuntime.ports.clear();relayRuntime.portsSeen.clear();clientAddresses.clear();installIds.clear();
+  // 2026-12-31 (players: "getting kicked by Unknown"): he left while loading, so the slot still has his old address when
+  // the next connection takes it. That one is not dropped, and is nobody yet, until its own ClientConnect.
+  store(ghost,0,0);start();relayRuntime.portsSeen={50001,50003};relayRuntime.ports={{static_cast<unsigned short>(50003),76561197960265813ull}};
+  address_seen(ghost,"127.0.0.1:50001");clientAddresses[ghost].user=user_id(ghost)-1;relay_ghosts();assert(serverCommands.empty()&&relay_steam(ghost).empty());
+  address_seen(ghost,"127.0.0.1:50003");relay_ghosts();assert(serverCommands.empty()&&relay_steam(ghost)=="STEAM_0:1:42");
+  relayRuntime.ports.clear();relay_ghosts();assert(serverCommands==std::vector<std::string>{"kick #12\n"});   // his own link gone: dropped
+  relayRuntime.ports.clear();relayRuntime.portsSeen.clear();clientAddresses.clear();installIds.clear();
   // A game over and a loaded save keep nothing of it.
   start();kill();checkpoint_disconnect(ghost);gameOverMap="s4_start_e0";rejoin_map_changed();gameOverMap.clear();assert(departedPlayers.empty()&&departedDown.empty()&&livePoses.empty());
   original[16]=oldNative;nextEntity=20;fresh();nextEntity=entitiesUsed;rejoin_reset();carry_reset();installIds.clear();knownIdentities.clear();commandTicks.clear();ghostsDropped.clear();serverCommands.clear();logged.clear();}
@@ -592,7 +608,7 @@ int main(int argc,char** argv){
   assert(steam_text(76561197960265742ull)=="STEAM_0:0:7"&&steam_text(76561197960265813ull)=="STEAM_0:1:42"&&steam_text(0)==""&&steam_text(0x0110000200000005ull)=="");
   installIds={{&edicts[1],"aaaaaaaaaaaa"},{&edicts[2],"bbbbbbbbbbbb"}};oldSave();logged.clear();
   // Relay: before this change the guest was id:bbbbbbbbbbbb and found nothing.
-  reportedIds={{&edicts[1],"76561197960265742"}};clientAddresses[&edicts[2]]="127.0.0.1:50001";relayRuntime.ports={{static_cast<unsigned short>(50001),76561197960265813ull}};
+  reportedIds={{&edicts[1],"76561197960265742"}};address_seen(&edicts[2],"127.0.0.1:50001");relayRuntime.ports={{static_cast<unsigned short>(50001),76561197960265813ull}};
   assert(both("STEAM_0:0:7","STEAM_0:1:42"));
   auto it=checkpoint_record_for(&edicts[2],player_identity(&edicts[2]));assert(it!=playerBank.end()&&it->health==55&&it->identity=="STEAM_0:1:42"&&!logged_line({"record moved"}));
   assert(checkpoint_record_for(&edicts[1],player_identity(&edicts[1]))->health==80);

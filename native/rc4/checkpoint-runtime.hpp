@@ -107,11 +107,22 @@ void install_id_announce(){
 // Two games on one Steam account (a test PC): neither ID is unique; the install ID tells them apart.
 constexpr const char* SteamKey="_sid";
 std::uint64_t relay_peer_for_port(unsigned short port);   // relay-runtime.hpp
-std::map<Edict*,std::string> clientAddresses;              // ClientConnect's address (adapter.cpp client_connect)
+// ClientConnect's address (adapter.cpp client_connect), and whose it is. 2026-12-31 (players: "can't connect to friend
+// through Steam. Getting kicked by Unknown"; host log rc4-20261231-143949: six joins kicked right after the link): the
+// engine calls ClientConnect only when the new game asks for the map, and ClientDisconnect only for a player who got
+// into the map. So a friend who left while he was still loading left his address on the slot, and the next one was
+// taken for him until his own ClientConnect: "his link is gone", kicked, every time until the host restarted the game.
+struct ClientAddress {std::string text;int user=0;};
+std::map<Edict*,ClientAddress> clientAddresses;
+void address_seen(Edict* e,const char* address){if(e)clientAddresses[e]={address?std::string(address).substr(0,63):std::string{},user_id(e)};}
+// The local port of a relay friend's own link, 0 for anyone else or while the slot's address is an older player's.
+int relay_port(Edict* e){
+ auto it=clientAddresses.find(e);if(it==clientAddresses.end()||it->second.text.rfind("127.0.0.1:",0)!=0||it->second.user!=user_id(e))return 0;
+ const int port=std::atoi(it->second.text.c_str()+10);return port>0&&port<65536?port:0;
+}
 std::string steam_text(unsigned long long id){const unsigned long long low=id&0xffffffffull;if((id>>32)!=0x01100001ull||!low)return {};return "STEAM_0:"+std::to_string(low&1u)+":"+std::to_string(low>>1);}
 std::string relay_steam(Edict* e){
- auto it=clientAddresses.find(e);if(it==clientAddresses.end()||it->second.rfind("127.0.0.1:",0)!=0)return {};
- const int port=std::atoi(it->second.c_str()+10);return port>0&&port<65536?steam_text(relay_peer_for_port(static_cast<unsigned short>(port))):std::string{};
+ const int port=relay_port(e);return port?steam_text(relay_peer_for_port(static_cast<unsigned short>(port))):std::string{};
 }
 std::string reported_steam(Edict* e){
  if(!live(e)||!engine[106]||!engine[107])return {};char* info=eng<char*(__cdecl*)(Edict*)>(106)(e);

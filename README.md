@@ -1,11 +1,13 @@
 > [!IMPORTANT]
-> **Is Windows Defender calling the mod a trojan? It is a false alarm.**
-> Defender flags one file of v1.1.0, `storycoop_rc4.dll`, as `Trojan:Win32/Wacatac.C!ml`. The "!ml" means its machine learning guessed; it didn't match a known virus.
+> **Did Windows Defender call the mod a trojan? It was a false alarm.**
+> Defender flagged one file of the first v1.1.0 download, `storycoop_rc4.dll`, as `Trojan:Win32/Wacatac.C!ml`. The "!ml" means its machine learning guessed; it didn't match a known virus. A rebuild from the public code gave the same file apart from its build time, and Defender didn't flag the rebuild.
 >
-> - All the code is public: the file is built from [native/rc4](native/rc4). A rebuild from that code gave the same file apart from its build time, and Defender didn't flag the rebuild.
-> - [VirusTotal](https://www.virustotal.com/gui/file/d09c55c280578b2a0684b4b425b3573355383288c0261313587dc59849913868): 2 of 70 antivirus engines flag it, and one of the two is Microsoft's (31 December 2026).
+> For v1.1.1:
 >
-> Microsoft hasn't reviewed the file yet. Please leave Defender on, and only download the mod from [this page's releases](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases).
+> - Defender found nothing in the Windows ZIP or the Linux package on 31 December 2026 (definitions 1.469.58.0).
+> - All the code is public: `storycoop_rc4.dll` is built from [native/rc4](native/rc4). Its SHA256 is `1744275f6d9a63f55b6e40d79798dbf8d6d861c0bfb445f88ddeef8c72b9c90b`.
+>
+> If Defender still warns you, update it, download the ZIP again and tell us on the Discord. Please leave Defender on, and only download the mod from [this page's releases](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases).
 
 <div align="center">
 
@@ -15,7 +17,7 @@
 
 **Not to be confused with COF Enhanced Coop Mod for Xash3D, this mod is for the latest Steam Version.**
 
-![Status: v1.1.0](https://img.shields.io/badge/status-v1.1.0-brightgreen?style=for-the-badge)
+![Status: v1.1.1](https://img.shields.io/badge/status-v1.1.1-brightgreen?style=for-the-badge)
 ![Players: 4](https://img.shields.io/badge/players-4-555?style=for-the-badge)
 ![Linux](https://img.shields.io/badge/Linux-supported%20(Proton)-FCC624?style=for-the-badge&logo=linux&logoColor=black)
 
@@ -25,11 +27,11 @@
 
 ## ⬇️ Download
 
-### **[Click here to download Cry of Fear Co-op v1.1.0](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v1.1.0/Cry.of.Fear.Co-op.v1.1.0.zip)**
+### **[Click here to download Cry of Fear Co-op v1.1.1](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v1.1.1/Cry.of.Fear.Co-op.v1.1.1.zip)**
 
-### **[Click here to download Cry of Fear Co-op v1.1.0 for Linux](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v1.1.0/Cry.of.Fear.Co-op.v1.1.0.Linux.tar.gz)**
+### **[Click here to download Cry of Fear Co-op v1.1.1 for Linux](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v1.1.1/Cry.of.Fear.Co-op.v1.1.1.Linux.tar.gz)**
 
-**New in v1.1.0:** Sophie, David and Dr. Purnell in the Player Model box, and fixes around the game's resolution. See the [release notes](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/tag/v1.1.0).
+**New in v1.1.1:** an update for the bugs players reported in v1.1.0. See the [release notes](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/tag/v1.1.1).
 
 > [!NOTE]
 > **Linux is supported now.** Cry of Fear runs through Steam Proton, and Linux and Windows players can play together. See the Linux steps below the Windows ones.
@@ -46,7 +48,7 @@
 3. With Cry of Fear closed, open **`Cry of Fear Co-op.exe`** and click **Install** (every player). The program isn't signed, so Windows may warn about it: click **More info**, then **Run anyway**.
 4. To play, click **Run Co-op Mod**. See [Play](#2-play) below.
 
-**Linux (Steam Proton):** download the **[Linux package](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v1.1.0/Cry.of.Fear.Co-op.v1.1.0.Linux.tar.gz)** and extract it (`tar xzf` or your file manager). With the game closed, open a terminal in that folder, run `bash coop.sh` and pick **Install**. To play, run `bash coop.sh` again and pick **Run Co-op Mod** (if the game's own launcher window opens, click **LAUNCH**). It needs Python 3. The Linux version is new, so please report anything that breaks.
+**Linux (Steam Proton):** download the **[Linux package](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases/download/v1.1.1/Cry.of.Fear.Co-op.v1.1.1.Linux.tar.gz)** and extract it (`tar xzf` or your file manager). With the game closed, open a terminal in that folder, run `bash coop.sh` and pick **Install**. To play, run `bash coop.sh` again and pick **Run Co-op Mod** (if the game's own launcher window opens, click **LAUNCH**). It needs Python 3. The Linux version is new, so please report anything that breaks.
 
 > [!WARNING]
 > You may still run into bugs. Please report them on the Discord (see [Reporting bugs](#reporting-bugs)).

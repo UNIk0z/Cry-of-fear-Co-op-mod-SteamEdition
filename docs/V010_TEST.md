@@ -325,3 +325,11 @@ Resolution (2026-12-30, docs/LINUX_RESOLUTION.md):
 240. The same with a friend joining afterwards.
 241. Linux, no resolution picked yet: `bash coop.sh`, 2 says "Resolution: ...", the game starts in the screen's size. The next start does not say it again.
 242. Linux: pick another size in the game's launcher window at the second start: it is used.
+
+## Player reports on v1.1.0 (2026-12-31)
+
+243. Steam join after a stopped one: the friend joins through Join, and closes his game while the map still loads. He starts it and joins again, twice. He gets in each time; the host log has no "his link through Steam is gone" right after "a friend linked".
+244. The host dies, his partner starts a long ladder climb, the host presses SPACE (30 s after he died) during the climb. He sees and moves at once, and his guns, phone and knife are back. Host log: "not held by the cutscene wait", then "RESPAWN player=1 back: inventory restored".
+245. The same with the two roles changed, and once while the partner watches a real cutscene: the picture may stay black until the scene ends, then controls, HUD and items are back without a loading door.
+246. Asylum telescope: both players use it at the same time, turn the view, and leave one after the other with E or the left mouse button. Nobody is stuck, and both can use it again.
+247. One player finds the number in the telescope while the other still looks: the other can still leave.

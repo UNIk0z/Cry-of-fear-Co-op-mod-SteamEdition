@@ -598,6 +598,8 @@ const SavedPlayer* respawn_record(Edict* e){
  auto it=fallBacks.find(e);if(it==fallBacks.end())return nullptr;const auto& b=it->second;
  return b.serial==serial(e)&&b.have&&!b.itemsDone&&!b.revived&&view_alive(e)&&!(b.down&&lose_items_on())?&b.record:nullptr;
 }
+// A restore reads the player strictly (capture_player): held by a scene or the game's wait for one, he cannot take items.
+bool items_held(Edict* e){SavedPlayer now;if(capture_player(e,now))return false;return checkpointFailure=="native player state 2500 bit8 set"||checkpointFailure=="player controls frozen";}
 void fall_back_frame(Edict* e){
  auto it=fallBacks.find(e);if(it==fallBacks.end()||!globals)return;auto& b=it->second;if(b.serial!=serial(e)){fallBacks.erase(it);return;}
  if(!view_alive(e))return;const float now=load<float>(globals,0);if(b.due<0){b.due=now+0.5f;return;}if(now<b.due)return;
@@ -605,18 +607,22 @@ void fall_back_frame(Edict* e){
   const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
   if(!b.itemsDone){
    SavedPlayer current;const bool read=capture_player(e,current,false);if(!read&&now-b.due<5.f)return;   // not readable yet: wait a little
-   b.itemsDone=true;
    // v0.12.3 (Katz: "if a player dies and after boss cutscene gets spawned in his inventory goes completely empty"):
    // a scene's weapon owed while he was dead (give_owed_frame) arrives on his first live frame, so he was not empty
    // any more and nothing came back. What counts is what the respawn took: any weapon of his record he does not
    // have now. Those come back (nothing he has now is taken); the respawn's health and stamina stay.
+   // 2026-12-31: a player the game still holds (its wait for a scene, any freeze with notarget) takes no items: the restore
+   // refused, once, and everything was gone for good. His record waits with him, also over a level change (respawn_record).
    int took=0;if(read&&b.have)for(const auto& w:b.record.weapons)if(std::none_of(current.weapons.begin(),current.weapons.end(),[&](const SavedWeapon& c){return c.name==w.name;}))++took;
    const bool emptied=read&&current.weapons.empty()&&std::all_of(current.inventory.begin(),current.inventory.end(),[](const std::string& s){return s.empty();});
    const bool lost=took>0||emptied;
+   if(lost&&b.have&&!lose_items_on()&&items_held(e)){b.due=now;return;}
+   b.itemsDone=true;
    SavedPlayer back=b.record;if(read){back.health=current.health;back.stamina=current.stamina;}
    const bool keep=!lose_items_on(),restored=lost&&keep&&b.have&&restore_player(e,back,false,false,false);if(restored)equip_want(e,b.record);
    char what[80]{};std::snprintf(what,sizeof(what),"inventory restored (the respawn took %d weapon(s))",took);
    char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RESPAWN player=%d back: %s\n",index,!read?"inventory not readable, left as it is":!lost?(b.revived?"revived, items kept":"items kept"):!keep?"items lost (sc_loseitems 1)":restored?what:b.have?"restore FAILED":"no record to restore");log(line);
+   if(lost&&keep&&b.have&&!restored){const std::string why="[STORYCOOP_RC4] RESPAWN player="+std::to_string(index)+" items not back: "+checkpointFailure.substr(0,300)+"\n";log(why.c_str());}
   }
   if(b.revived){fallBacks.erase(it);return;}   // up where his body lay, beside whoever revived him
   Edict* partner=rescue_partner(e);
@@ -624,6 +630,7 @@ void fall_back_frame(Edict* e){
   const bool beside=partner&&distance2(e,partner)<256.f*256.f,moved=partner&&!beside&&move_beside(e,partner);
   char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] RESPAWN player=%d %s\n",index,!partner?"left at the map's spawn: no free partner within 30 s":beside?"already beside a partner":moved?"moved beside a partner":"no free spot beside the partner");log(line);
   fallBacks.erase(it);return;}
+ if(b.have&&items_held(e))return;   // 2026-12-31, as above
  const bool restored=b.have&&restore_player(e,b.record,false,false,false);if(b.have)equip_want(e,b.record);
  Edict* partner=live(b.partner)&&serial(b.partner)==b.partnerSerial&&player_ready_for_move(b.partner)?b.partner:nullptr;
  if(!partner)partner=rescue_partner(e);   // v0.10.9: never beside one in a scene, on a ladder or in a spawn room
@@ -631,6 +638,30 @@ void fall_back_frame(Edict* e){
  char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] FALL player=%d back: inventory %s, %s\n",eng<int(__cdecl*)(Edict*)>(71)(e),restored?"restored":b.have?"restore FAILED":"no record",moved?"beside the partner":"at the map's spawn");log(line);
  fallBacks.erase(it);
 }
+// --- One telescope for several players (2026-12-31) -------------------------------------
+// Players: "if people use telescope at the same time they get stuck". The asylum's cof_telescope (s4_asylum1) keeps one
+// on/off switch for everybody, its pev->health (decomp CoF_Telescope.cpp; hl.dll 1007D430): the second player's use turned
+// it OFF. He saw nothing, and the first, frozen with the scope on his screen, could not leave any more: "telescopecancel"
+// (client.cpp 2101) is ignored while the switch is off. Whoever looks through it is in his own +0x370 (m_pTelescope) too.
+// So the switch is always off between uses, a use always starts looking, and it is on only while the command of a player
+// who does look (leave: telescopecancel, number found: telescopefinish) runs.
+constexpr std::size_t PlayerTelescope=0x370;
+Edict* telescope_of(Edict* e){
+ void* p=nullptr;std::size_t n=0;if(!player_memory(e,p,n))return nullptr;
+ auto t=camera_handle(p,PlayerTelescope);return live(t)&&!std::strcmp(classname(t),"cof_telescope")?t:nullptr;
+}
+std::set<std::pair<Edict*,Edict*>> telescopeLogged;
+void telescope_frame(){
+ if(!scoped())return;
+ for(auto e:connected_players()){auto t=telescope_of(e);if(!t)continue;auto v=vars(t);if(load<float>(v,0x164)==0.f)continue;
+  store(v,0x164,0.f);
+  if(telescopeLogged.insert({e,t}).second){char line[110]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] TELESCOPE player=%d looks through it; free for the others\n",eng<int(__cdecl*)(Edict*)>(71)(e));log(line);}}
+}
+Edict* telescope_command_begin(Edict* e,const char* command){
+ if(!command||(std::strcmp(command,"telescopecancel")&&std::strcmp(command,"telescopefinish")))return nullptr;
+ auto t=telescope_of(e);if(t)store(vars(t),0x164,1.f);return t;
+}
+void telescope_command_end(Edict* t){if(t&&live(t))store(vars(t),0x164,0.f);}
 struct FallWatch {int serial=-1;bool dead=false,stood=false;float ground=0;};   // ground: where his feet last held (origin z)
 std::unordered_map<Edict*,FallWatch> fallWatch;
 // v0.14.1 (Katz 2026-12-23: "cant respawn on s4_forest6_e0 ... if you fall down"): the crouch tunnel there (y 352..1900, z -1786)
@@ -3081,4 +3112,4 @@ void lag_restore(){
 }
 void lag_reset(){lagTracks.clear();lagMoved.clear();lagAttack.clear();lagLogged.clear();}
 void parity_map_changed();   // parity-runtime.hpp
-void coop_map_changed(){lag_reset();parity_map_changed();followDone=0;bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;partyMovesDone=false;partyCounts.clear();joinWaitExpected=static_cast<int>(connected_players().size());joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
+void coop_map_changed(){telescopeLogged.clear();lag_reset();parity_map_changed();followDone=0;bossTargets.clear();bossTargetLines=0;levelChangeAsked={};arrivalSave={};boxedPlayers.clear();boxLines=0;spawnSlotTried.clear();spawnSlotLogged.clear();overlapSince.clear();overlapLines=0;load_wait_map_changed();collision_restore();wardrobeDone=false;teamCards.known.clear();teamCards.dropping.clear();teamCards.floor.clear();teamCards.next=0;teamCards.waiting.clear();teamCards.roomSince.clear();if(!gameOverMap.empty())team_cards_reset();staleCards.clear();storyTeleports.clear();climbFollows.clear();storyAnchor={};storyLateDone.clear();arrivalGrace.clear();exitTriggers.clear();exitsArrivedIn.clear();bossExitAt=-1;bossSave={};bossOverAt=-1;bossBarSeen=false;bossBarChecked=false;bossBar=nullptr;bossBarSerial=-1;bossDownBefore.clear();bossBarShown.clear();sceneWatch={};wheelchairCutLogged=false;subtitleMuteUntil=-1;pickupCopies.clear();pickupOwner.clear();pickupOwnerSerial.clear();deployLogged.clear();doorHides.clear();stripClears.clear();fadesDone=false;doorPressUsed.clear();itemCopiesDone=false;pickupOwnersNext=0;pickupExtrasDone=false;pickupExtras.clear();forcedVisible.clear();bossOver=false;fallBacks.clear();doorGlobals.clear();doorLocks.clear();trainEscape={};floorWallsDone=false;quickNotices.clear();fallWatch.clear();equipWants.clear();nightmareLogged=false;morphineWatch.clear();prologueSkip={};partyLimitLogged=-1;partyMovesDone=false;partyCounts.clear();joinWaitExpected=static_cast<int>(connected_players().size());joinWait={};skipScene={};skipAfter={};skipJump.clear();skipLines=0;evidence_reset();drowned_reset();give_reset();stuckUsed.clear();nightmareRegroup={};nameStates.clear();lastPlaces.clear();sceneSeen.clear();sceneFollowers.clear();idleProbes.clear();doorMusicLines=0;sceneMoveLines=0;}
