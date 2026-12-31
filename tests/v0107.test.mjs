@@ -58,15 +58,15 @@ function fakeGame(withMaps,withAdapter){
  return game;
 }
 
-test('F2 find-cof.ps1: the co-op maps without the adapter give the steps; the steps name both folders',()=>{
+test('F2 find-cof.ps1: the co-op maps without the adapter give the steps; Defender stays on',()=>{
  const run=(game)=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cof-assert7-'));const file=path.join(dir,'a.ps1');
   fs.writeFileSync(file,"$ErrorActionPreference='Stop'\r\n. '"+path.join(repo,'scripts','find-cof.ps1')+"'\r\nAssert-CofAdapter '"+game+"'\r\nWrite-Output 'passed'\r\n");
   const r=ps(file);fs.rmSync(dir,{recursive:true,force:true});return r;};
  let game=fakeGame(true,false);let r=run(game);
  assert.equal(r.status,1);assert.ok(!r.stdout.includes('passed')&&ascii(r.stdout));
  assert.ok(r.stdout.includes('blocked this file: '+path.join(game,'cl_dlls','storycoop_rc4.dll')));
- assert.ok(r.stdout.includes('the extracted "Cry of Fear Co-op" folder, and the game\'s cryoffear\\cl_dlls'));
- const help=r.stdout.split(/\r?\n/).filter(l=>l.startsWith('HELP: '));assert.equal(help.length,3);assert.ok(help.every(l=>l.length<=110)&&help[1].includes('cl_dlls'));
+ assert.ok(r.stdout.includes('Leave Defender on.')&&r.stdout.includes('Check for updates')&&!/exclu/i.test(r.stdout));
+ const help=r.stdout.split(/\r?\n/).filter(l=>l.startsWith('HELP: '));assert.equal(help.length,3);assert.ok(help.every(l=>l.length<=110)&&help[1].includes('Check for updates'));
  assert.ok(r.stderr.includes('storycoop_rc4.dll is missing from cryoffear\\cl_dlls although the co-op maps are installed'));
  fs.rmSync(game,{recursive:true,force:true});
  for(const [maps,adapter] of [[true,true],[false,false]]){game=fakeGame(maps,adapter);r=run(game);assert.equal(r.status,0,r.stderr);assert.ok(r.stdout.includes('passed')&&!r.stdout.includes('HELP:'));fs.rmSync(game,{recursive:true,force:true});}
@@ -88,7 +88,7 @@ test('F2 join: the co-op maps without the adapter stop Join with the steps',()=>
  const game=fakeGame(true,false);
  const r=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(dir,'join-coop.ps1'),'-HostAddress','127.0.0.1','-GameDirectory',game],{encoding:'utf8'});
  fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(game,{recursive:true,force:true});
- assert.equal(r.status,1);assert.ok(r.stdout.includes('Protection history')&&r.stdout.includes('HELP: Windows Defender blocked storycoop_rc4.dll (a false alarm).'));
+ assert.equal(r.status,1);assert.ok(r.stdout.includes('Protection history')&&r.stdout.includes('HELP: Windows Defender blocked storycoop_rc4.dll (most likely a false alarm).'));
  assert.ok(r.stderr.includes('most likely removed it')&&!r.stdout.includes('Starting Cry of Fear'));   // v0.10.6: "The co-op mod is not installed"
 });
 
@@ -105,8 +105,8 @@ test('F2 Run Co-op Mod, update check and setup: the same steps for an adapter re
  for(const f of ['scripts/install-story-package.ps1','scripts/setup-coop.ps1','scripts/find-cof.ps1','scripts/host-story-coop.ps1','scripts/join-coop.ps1','scripts/update-coop.ps1'])assert.ok(ascii(read(f)),f+' must stay ASCII for Windows PowerShell 5.1');
 });
 
-test('F2 READ ME: both folders are excluded, nothing is called fixed',()=>{
+test('F2 READ ME: Defender stays on, no folder is excluded, nothing is called fixed',()=>{
  const text=readMe('v0.10.7');const part=text.slice(text.indexOf('IF WINDOWS DEFENDER'),text.indexOf('PLAYING'));
- assert.ok(part.includes('Folder, twice: pick this "Cry of Fear Co-op" folder,')&&part.includes("the game's cryoffear\\cl_dlls folder."));
+ assert.ok(part.includes('Leave Defender on.')&&part.includes('Check for updates')&&!/exclu/i.test(part));
  assert.ok(ascii(text)&&!/fixed/i.test(part));
 });

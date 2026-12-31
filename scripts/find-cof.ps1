@@ -16,17 +16,16 @@ function Test-CofBlocked($Exception) {
 # The steps, in plain ASCII. launcher.log keeps every line; the launcher shows the HELP: lines.
 function Write-CofBlocked([string]$Path) {
     Write-Output ('Windows Defender (or another antivirus) blocked this file: '+$Path)
-    Write-Output 'This is a known false alarm: the co-op files are new and not signed. To install:'
-    Write-Output '  1. Open Windows Security > Virus & threat protection > Protection history.'
-    Write-Output '     Open the entry for this file and choose Actions > Allow on device (or Restore).'
-    Write-Output '  2. Virus & threat protection settings > Manage settings > Exclusions > Add an exclusion >'
-    Write-Output '     Folder, twice: the extracted "Cry of Fear Co-op" folder, and the game''s cryoffear\cl_dlls'
-    Write-Output '     folder (Install puts the co-op adapter storycoop_rc4.dll there).'
+    Write-Output 'The co-op files are new and not signed, so this is most likely a false alarm. Leave Defender on. To install:'
+    Write-Output '  1. Use only the ZIP from github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition.'
+    Write-Output '  2. Open Windows Security > Virus & threat protection > Protection updates > Check for updates.'
     Write-Output '  3. Extract the ZIP again over the same folder (the antivirus may have removed the file).'
     Write-Output '  4. Click Install again.'
-    Write-Output ('HELP: Windows Defender blocked '+[IO.Path]::GetFileName($Path)+' (a false alarm).')
-    Write-Output 'HELP: Allow it in Windows Security > Protection history, exclude the co-op folder and cl_dlls,'
-    Write-Output 'HELP: extract the ZIP again and click Install. All steps: READ ME.txt.'
+    Write-Output '  5. Still blocked? Tell us on the Discord. If you trust the file, Protection history > its entry >'
+    Write-Output '     Actions > Allow on device allows it; then do steps 3 and 4 again.'
+    Write-Output ('HELP: Windows Defender blocked '+[IO.Path]::GetFileName($Path)+' (most likely a false alarm).')
+    Write-Output 'HELP: Windows Security > Protection updates > Check for updates, extract the ZIP again,'
+    Write-Output 'HELP: then click Install. All steps: READ ME.txt.'
 }
 # v0.10.7 (code review F2): Get-FileHash in Windows PowerShell 5.1 catches the read error and writes a new
 # one without it, so the antivirus code is lost; this hash keeps it. A blocked read prints the steps.

@@ -73,15 +73,15 @@ test('find-cof.ps1 prints the steps and short HELP lines for the launcher',()=>{
  assert.equal(r.status,0,r.stderr);assert.ok(ascii(r.stdout));
  const lines=r.stdout.split(/\r?\n/);
  assert.ok(lines.includes('Windows Defender (or another antivirus) blocked this file: C:\\Games\\Cry of Fear Co-op\\files\\native\\storycoop_rc4.dll'));
- assert.ok(lines.some(l=>l.includes('Protection history'))&&lines.some(l=>l.includes('Exclusions'))&&lines.some(l=>l.includes('Extract the ZIP again'))&&lines.some(l=>l.includes('Click Install again')));
+ assert.ok(lines.some(l=>l.includes('Protection history'))&&lines.some(l=>l.includes('Check for updates'))&&!/exclu/i.test(r.stdout)&&lines.some(l=>l.includes('Extract the ZIP again'))&&lines.some(l=>l.includes('Click Install again')));
  const help=lines.filter(l=>l.startsWith('HELP: '));assert.equal(help.length,3);
- assert.ok(help.every(l=>l.length<=110)&&help[0]==='HELP: Windows Defender blocked storycoop_rc4.dll (a false alarm).');
+ assert.ok(help.every(l=>l.length<=110)&&help[0]==='HELP: Windows Defender blocked storycoop_rc4.dll (most likely a false alarm).');
  assert.deepEqual(lines.filter(l=>l==='True'||l==='False'),['True','True','False']);
 });
 
 test('the player READ ME explains a Defender block as a false alarm, with the steps, and claims no fix',()=>{
  const text=readMe('v0.10.6');
- assert.ok(text.includes('IF WINDOWS DEFENDER BLOCKS A FILE')&&text.includes('This is a false alarm.')&&text.includes('Protection history')&&text.includes('Exclusions')&&text.includes('Extract the ZIP again'));
+ assert.ok(text.includes('IF WINDOWS DEFENDER BLOCKS A FILE')&&text.includes('This is most likely a false alarm.')&&text.includes('Protection history')&&text.includes('Check for updates')&&text.includes('Extract the ZIP again'));
  assert.ok(ascii(text)&&!/fixed/i.test(text.slice(text.indexOf('IF WINDOWS DEFENDER'),text.indexOf('PLAYING'))));
 });
 

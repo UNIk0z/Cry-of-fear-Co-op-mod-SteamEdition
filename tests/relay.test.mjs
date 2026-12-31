@@ -69,7 +69,7 @@ test('every Steam interface slot the adapter calls matches the Steamworks SDK he
 // is what moves Valve's relay network on inside the game. The adapter calls it on the game's main thread.
 test('Steam RunFrame runs on the game main thread while the relay is up; the link status names the stuck part',()=>{
  const menu=read('native/rc4/client-menu.hpp').replaceAll('\r\n','\n'),rt=runtime.replaceAll('\r\n','\n');
- assert.ok(menu.includes(' qol_timer();\n climb_keys_timer();\n relay_run_frame();\n}')&&menu.includes('menuTimer=set(nullptr,0,50,&menu_hold_timer);'));
+ assert.ok(menu.includes(' qol_timer();\n climb_keys_timer();\n relay_run_frame();\n}')&&menu.includes('menuTimer=SetTimer(nullptr,0,50,&menu_hold_timer);'));
  assert.ok(rt.includes('void relay_run_frame(){\n if(!relayRuntime.ready)return;std::string connect;relayRuntime.steam.run_frame(connect);'));
  assert.ok(rt.includes('if(!utils_||!alive())return;utils_->RunFrame();'));
  assert.ok(declared().Utils010.some(([slot,name])=>slot===14&&name==='RunFrame'));

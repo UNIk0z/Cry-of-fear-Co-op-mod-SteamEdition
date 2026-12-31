@@ -300,9 +300,9 @@ std::vector<ClientPatch> menu_hold_patches(){
  return p;
 }
 bool menuHeld=false;UINT_PTR menuTimer=0;
-// user32 is already loaded by the game; the adapter links only kernel32/bcrypt.
-FARPROC user32_proc(const char* name){HMODULE u=GetModuleHandleW(L"user32.dll");return u?GetProcAddress(u,name):nullptr;}
-void menu_hold_stop(){auto kill=reinterpret_cast<BOOL(WINAPI*)(HWND,UINT_PTR)>(user32_proc("KillTimer"));if(menuTimer&&kill)kill(nullptr,menuTimer);menuTimer=0;}
+// 2026-12-31: ordinary user32 imports, no lookup by name at run time, so the file's import table says what it uses.
+#pragma comment(lib,"user32.lib")
+void menu_hold_stop(){if(menuTimer)KillTimer(nullptr,menuTimer);menuTimer=0;}
 bool menuHoldBroken=false;
 void menu_hold(bool on){
  if(!clientImage||menuHoldBroken||on==menuHeld)return;auto list=menu_hold_patches();if(!on)for(auto& p:list)std::swap(p.from,p.to);
@@ -315,15 +315,12 @@ void menu_hold(bool on){
 // (GameUI not active), so typing in the console or the chat box never votes.
 bool skipKeyDown=false;
 void skip_key_poll(bool gameuiActive){
- auto keyState=reinterpret_cast<SHORT(WINAPI*)(int)>(user32_proc("GetAsyncKeyState"));
- auto foreground=reinterpret_cast<HWND(WINAPI*)()>(user32_proc("GetForegroundWindow"));
- auto owner=reinterpret_cast<DWORD(WINAPI*)(HWND,LPDWORD)>(user32_proc("GetWindowThreadProcessId"));
- if(!keyState||!foreground||!owner||!engine[39])return;
- DWORD pid=0;const HWND w=foreground();if(w)owner(w,&pid);
+ if(!engine[39])return;
+ DWORD pid=0;const HWND w=GetForegroundWindow();if(w)GetWindowThreadProcessId(w,&pid);
  // v0.7.1: this runs on a 50 ms timer, later in a slow frame, so a quick tap could fall
  // between two polls. The low bit says the key went down since the last poll. It is read
  // every time, so a press in another window is not counted here later.
- const SHORT state=keyState('R');const bool focused=pid==GetCurrentProcessId()&&!gameuiActive;
+ const SHORT state=GetAsyncKeyState('R');const bool focused=pid==GetCurrentProcessId()&&!gameuiActive;
  if(focused&&!skipKeyDown&&(state&0x8001)!=0)eng<void(__cdecl*)(const char*)>(39)("cmd sc_skip\n");
  skipKeyDown=focused&&(state&0x8000)!=0;
 }
@@ -331,9 +328,8 @@ void skip_key_poll(bool gameuiActive){
 // change, from the first "sc_report" of a co-op game on, and again with each one (once per map).
 int awaySent=-1;bool awayAsked=false;
 void away_report(bool gameuiActive){
- auto foreground=reinterpret_cast<HWND(WINAPI*)()>(user32_proc("GetForegroundWindow"));auto owner=reinterpret_cast<DWORD(WINAPI*)(HWND,LPDWORD)>(user32_proc("GetWindowThreadProcessId"));
- if(!awayAsked||!foreground||!owner||!engine[39])return;
- DWORD pid=0;const HWND w=foreground();if(!w)return;owner(w,&pid);   // no window: one is just being switched
+ if(!awayAsked||!engine[39])return;
+ DWORD pid=0;const HWND w=GetForegroundWindow();if(!w)return;GetWindowThreadProcessId(w,&pid);   // no window: one is just being switched
  const int bits=(gameuiActive?1:0)|(pid==GetCurrentProcessId()?0:2);if(bits==awaySent)return;awaySent=bits;
  eng<void(__cdecl*)(const char*)>(39)(("cmd sc_away "+std::to_string(bits)+"\n").c_str());
 }
@@ -414,7 +410,7 @@ void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
  climb_keys_timer();
  relay_run_frame();
 }
-void menu_hold_start(){auto set=reinterpret_cast<UINT_PTR(WINAPI*)(HWND,UINT_PTR,UINT,TIMERPROC)>(user32_proc("SetTimer"));if(clientImage&&!menuTimer&&set)menuTimer=set(nullptr,0,50,&menu_hold_timer);}
+void menu_hold_start(){if(clientImage&&!menuTimer)menuTimer=SetTimer(nullptr,0,50,&menu_hold_timer);}
 bool gameuiTried=false;
 void gameui_patch(){
  if(gameuiTried)return;HMODULE ui=GetModuleHandleW(L"GameUI.dll");if(!ui)return;gameuiTried=true;

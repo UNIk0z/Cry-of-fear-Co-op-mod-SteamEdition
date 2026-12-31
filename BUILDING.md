@@ -16,7 +16,7 @@ rebuilt from its original BSPs. Nothing from the game goes into this repository.
 ## Build the adapter
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File native/rc4/build.ps1 -NativeDll "<game>\cryoffear\cl_dlls\hl.dll" -OutputDirectory <new empty folder>
+powershell -NoProfile -ExecutionPolicy Bypass -File native/rc4/build.ps1 -NativeDll "<game>\cryoffear\cl_dlls\hl.dll" -OutputDirectory <new empty folder> -Version 1.1.0
 ```
 
 The script refuses any other hl.dll (SHA256 pinned) and any existing output
