@@ -110,16 +110,6 @@ The download has these files:
    (in Steam: right-click **Cry of Fear** > **Manage** > **Browse local files**), then click **Install** again.
    On Linux, run `bash coop.sh` and pick **4**.
 
-> [!NOTE]
-> **Windows Defender may block a file during the install.** The co-op files are not signed, and
-> Defender sometimes flags one as a virus by mistake (a false alarm), most often `storycoop_rc4.dll`,
-> either in the download or the copy Install puts in the game's `cryoffear\cl_dlls` folder. If Install,
-> Run Co-op Mod or Join stops with a message about a virus, open **Windows Security** > **Protection history**,
-> click **Allow on device** (or **Restore**) for that file, add **two** folder exclusions (the extracted
-> **Cry of Fear Co-op** folder and the game's **`cryoffear\cl_dlls`** folder), extract the ZIP again and
-> click **Install** again. v0.10.7 is meant to name the blocked file and show these steps, also when
-> Defender removes the installed copy later; that has not been tried against a real block yet.
-
 ### 2. Play
 
 Every player clicks **Run Co-op Mod** in the launcher.
