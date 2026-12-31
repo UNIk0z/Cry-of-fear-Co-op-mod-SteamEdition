@@ -1,3 +1,12 @@
+> [!IMPORTANT]
+> **Is Windows Defender calling the mod a trojan? It looks like a false alarm.**
+> Defender flags one file of v1.1.0, `storycoop_rc4.dll`, as `Trojan:Win32/Wacatac.C!ml`. The "!ml" means its machine learning guessed; it didn't match a known virus.
+>
+> - All the code is public: the file is built from [native/rc4](native/rc4). A rebuild from that code gave the same file apart from its build time, and Defender didn't flag the rebuild.
+> - [VirusTotal](https://www.virustotal.com/gui/file/d09c55c280578b2a0684b4b425b3573355383288c0261313587dc59849913868): 2 of 70 antivirus engines flag it, and one of the two is Microsoft's (31 December 2026).
+>
+> Microsoft hasn't reviewed the file yet. Please leave Defender on, and only download the mod from [this page's releases](https://github.com/UNIk0z/Cry-of-fear-Co-op-mod-SteamEdition/releases).
+
 <div align="center">
 
 # Cry of Fear Co-op (Steam Edition)
