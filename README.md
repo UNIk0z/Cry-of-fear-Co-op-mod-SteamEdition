@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **Is Windows Defender calling the mod a trojan? It looks like a false alarm.**
+> **Is Windows Defender calling the mod a trojan? It is a false alarm.**
 > Defender flags one file of v1.1.0, `storycoop_rc4.dll`, as `Trojan:Win32/Wacatac.C!ml`. The "!ml" means its machine learning guessed; it didn't match a known virus.
 >
 > - All the code is public: the file is built from [native/rc4](native/rc4). A rebuild from that code gave the same file apart from its build time, and Defender didn't flag the rebuild.
