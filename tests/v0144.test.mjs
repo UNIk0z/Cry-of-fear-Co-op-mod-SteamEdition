@@ -11,7 +11,7 @@ test('v0.14.4 package: the second v0.14.3 build is the parent, its own README an
  assert.ok(pack.includes("v0144=args[6]==='v0144'||v100,v0143=args[6]==='v0143'||v0144,")&&pack.includes("id:'v0.14.4',version:'v0.14.4',parentCatalog:V0143_PARENT"));
  assert.equal(pack.split('v0144?V0143_PARENT:v0143?V0142_PARENT:').length,3);
  assert.ok(read('docs/V0144_RELEASE.md').startsWith('# Cry of Fear co-op v0.14.4')&&read('docs/V0144_START.md').includes('"Cry of Fear Co-op v0.14.4.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.1 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.2 developed by'));
 });
 
 test('v0.14.4 READ ME: what cof_coop.exe is, that cof.exe stays, the firewall question; the script that makes it is in the ZIP',()=>{

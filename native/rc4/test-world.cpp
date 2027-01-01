@@ -390,6 +390,14 @@ int main(int argc,char** argv){
    store(ev(stamp),0x19c,static_cast<void*>(nullptr));mm=manager(15,"multitscene2",{{"ckamera1",0.f},{"demdlcam",7.f},{"doorshut",23.f}},1,699.f);
    lines.clear();fired.clear();skipScene={};skip_frame();r(1);r(2);skip_frame();assert(!skipScene.active&&std::count(fired.begin(),fired.end(),std::string("doorshut"))==1);
    for(auto m:{stamp,nextModel}){release(m);store(m,0,1);}skipAfter={};
+   // 2027-01-01: the strangle endings. A skip of the scene before the fight leaves the fight's own timer running: the gates at 14 s, the monsters at 17 s.
+   {const int here=load<int>(globals,0x0c);const auto fight=[&](const char* map){store(globals,0x0c,intern(map));store(ev(cam),0x248,1);store(pd(cam),0x108,702.f);
+     mm=manager(15,"multibossscene",{{"ckamera1",0.f},{"sms3hehe",1.5f}},0,699.f);store<int>(pd(mm),0xe0,3);store(pd(mm),0xec+8,intern("multiboss"));store(pd(mm),0x12c+8,1.8f);
+     auto boss=manager(16,"multiboss",{{"doorshut",14.f},{"spawnm0",17.f}},0,700.f);store(pd(cam),0x108,720.f);
+     lines.clear();fired.clear();skipScene={};skipAfter={};skip_frame();r(1);r(2);skip_frame();assert(!skipScene.active&&std::count(fired.begin(),fired.end(),std::string("sms3hehe"))==1);
+     return std::make_pair(std::count(fired.begin(),fired.end(),std::string("spawnm0")),load<float>(pd(boss),0xe8));};
+    for(const char* m:{"s4_ending1c","s4_ending2c","s4_ending3c"}){const auto x=fight(m);assert(x.first==0&&x.second==700.f&&std::count(fired.begin(),fired.end(),std::string("doorshut"))==0&&manager_running(&entities[16]));}
+    assert(fight("s4_ending4b").first==1);store(globals,0x0c,here);skipAfter={};}
    // Scene over (camera off for everyone): the offer is gone.
    store(ev(cam),0x248,0);skip_frame();assert(!skipScene.active);
    for(int i:{13,14,15,16,17}){if(allocations.count(&entities[i]))release(&entities[i]);store(&entities[i],0,1);}cameraLeases.clear();skipScene={};skipJump.clear();}
@@ -621,6 +629,26 @@ int main(int argc,char** argv){
    metro("s4_subway2st1_e4",true,true,false);mapStates["s4_subway2st3"].removed={"func_button|buttkuk1|*28|0 0 0#0"};run();assert(count(1)==1&&count(2)==1);
    metro("s4_subway2st1_e4",true,true,false);mapStates["s4_subway2st3"].removed={"func_button|buttkuk1|*28|0 0 0#0","func_button|buttkuk2|*33|0 0 0#0"};run();assert(!count(1));
    mapStates.clear();state=world;fired.clear();store(globals,0,t0);}
+  // --- 2027-01-01 (a player: no enemies from the gate in the strangle endings, stuck): one valve for each wave, and never none.
+  {const std::string valve="inventoryitems/valve.txt";const auto world=state;float t=t0;minimal_globals();const bool bar=bossBarSeen;
+   const auto arena=[&](int locks){store(globals,0x0c,intern("s4_ending1c"));start(false);t+=100.f;valveLostAt=-1;bossBarSeen=true;
+    for(int i=0;i<4;++i){const int n=4+i;make(n,"func_valve",("fvalve"+std::to_string(i+1)).c_str(),890+i);mem[&entities[n]]=std::vector<unsigned char>(0x200);store(pd(&entities[n]),4,ev(&entities[n]));store(pd(&entities[n]),0x180,i<locks?intern("valve"):0);lockRecords[&entities[n]]={890+i,"func_valve","valve"};}};
+   const auto steps=[&](float seconds){for(float k=0;k<seconds;k+=.5f){t+=.5f;store(globals,0,t);valve_frame();}};const auto has=[&](int e){return card_count(team_cards_of(&entities[e]),valve);};
+   const auto lying=[&](float x,float y,float z){make(8,"item_key","",895);store(ev(&entities[8]),0x1d8,intern(valve.c_str()));store(ev(&entities[8]),0x10c,1);place(&entities[8],x,y,z);};
+   // Placed by one player, his partner's copy goes with it, although three more valves are missing. A fuse stays, as before.
+   arena(4);teamCards.next=0;team_cards_frame();put(1,valve);teamCards.next=0;team_cards_frame();assert(has(2)==1);
+   store(pd(&entities[1]),0x2200,0);store(pd(&entities[4]),0x180,0);teamCards.next=0;team_cards_frame();assert(!has(1)&&!has(2)&&logged({"valve.txt used by player=1: taken from 1 other"}));
+   // Nowhere at all: given after 12 s, once.
+   arena(3);steps(11.f);assert(!has(1));steps(3.f);assert(has(1)==1&&has(2)==1&&logged({"VALVE on s4_ending1c was lost"}));lines.clear();steps(30.f);assert(lines.empty()&&has(1)==1);
+   // In a gate's shaft, left there by a skipped scene: the same, and it is taken out of the gate's way.
+   arena(4);lying(-1540,-1140,-2290);steps(14.f);assert(has(1)==1&&(load<unsigned>(ev(&entities[8]),0x1a8)&FlKillMe)!=0&&logged({"out of reach"}));
+   // Within reach, on the way down, carried, a wave still to come, all four placed, before the fight, or another map: nothing.
+   arena(4);lying(-1834,-1150,-2680);steps(40.f);assert(!has(1)&&live(&entities[8]));
+   arena(4);lying(-1540,-1140,-2290);steps(8.f);place(&entities[8],-1540,-1140,-2680);steps(40.f);assert(!has(1));
+   arena(4);make(8,"monster_facelessv","",896);store(ev(&entities[8]),0x164,50.f);steps(40.f);assert(!has(1));store(ev(&entities[8]),0x174,2);steps(14.f);assert(has(1)==1);
+   arena(4);manager(16,"multivalve2b",{{"siddoors",14.f},{"spawnm2",17.f}},0,t);steps(40.f);assert(!has(1));
+   arena(0);steps(40.f);assert(!has(1));arena(4);bossBarSeen=false;steps(40.f);assert(!has(1));arena(4);store(globals,0x0c,intern("s4_ending4b"));steps(40.f);assert(!has(1));
+   bossBarSeen=bar;valveLostAt=-1;release(&entities[16]);lockRecords.clear();state=world;fired.clear();store(globals,0x0c,intern("s4_apartment5_e1"));store(globals,0,t0);}
   // --- v0.14.1 (Katz 2026-12-23: "the plate doesnt spawn in after dying"): the number plate of s4_asylum1.
   {const auto world=state;float t=t0;minimal_globals();const char *L="cof_numeralplate_left",*R="cof_numeralplate_right";
    const auto maker=[&](int i,const char* type,int left,int id){make(i,"monstermaker",type==L?"spawnplate":"",id);mem[&entities[i]]=std::vector<unsigned char>(0x400);auto p=pd(&entities[i]);store(p,4,ev(&entities[i]));store(p,0x368,intern(type));store(p,0x36c,left);};

@@ -142,6 +142,11 @@ int main(int argc,char** argv){
  sendto(server,"\xff\xff\xff\xff" "A00000000 12345",19,0,reinterpret_cast<sockaddr*>(&client),sizeof(client));run({&host,&buddy},4,10);
  std::vector<std::string> atGame;assert(drain(game,atGame)==1&&atGame[0]==std::string("\xff\xff\xff\xff" "A00000000 12345",19));
  assert(logged(host,"a friend entered the lobby; linking through Steam")&&logged(host,"hello from a friend in the lobby")&&logged(buddy,"the host reached us through Steam"));
+ // While a friend's game loads the map (loading-runtime.hpp) every packet of the host's game to him goes through Steam
+ // reliably, for his port only; before and after that as always.
+ {const unsigned short his=ntohs(client.sin_port);const auto burst=[&](int n){const int before=hs.reliableGame;for(int i=0;i<n;++i){const std::string p=std::string("\1\0\0\0\0\0\0\0",8)+"p"+std::to_string(i);sendto(server,p.data(),static_cast<int>(p.size()),0,reinterpret_cast<sockaddr*>(&client),sizeof(client));}run({&host,&buddy},4,10);
+   atGame.clear();assert(drain(game,atGame)==n);for(int i=0;i<n;++i)assert(atGame[static_cast<std::size_t>(i)].substr(8)=="p"+std::to_string(i));return hs.reliableGame-before;};
+  assert(burst(20)==0);host.ordered(2,his);assert(burst(20)==20);host.ordered(2,static_cast<unsigned short>(his+1));assert(burst(20)==0);host.ordered(3,his);assert(burst(5)==5);host.ordered(2,0);host.ordered(3,0);assert(burst(20)==0);}
  // A packet bigger than any GoldSrc packet is dropped; so is a flood past 3000 a second.
  {std::string big(steamrelay::MaxGamePacket+1,'x');fs.send(1,big.data(),static_cast<int>(big.size()),false,0);run({&host},1,1);atServer.clear();assert(drain(server,atServer)==0);
   for(int i=0;i<3100;++i)fs.send(1,"p",1,false,0);host.step(clock_ms);Sleep(20);atServer.clear();drain(server,atServer);assert(atServer.size()<=3000&&atServer.size()>2900);}

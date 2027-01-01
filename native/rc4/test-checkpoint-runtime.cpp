@@ -25,7 +25,7 @@ void print_(const char* s){if(s)logged.emplace_back(s);}Edict* printedTo=nullptr
 Edict* soundFrom=nullptr;std::string soundSample;int soundCount=0;void save_sound(Edict* e,int,const char* sample,float,float,int,int){soundFrom=e;soundSample=sample?sample:"";++soundCount;}
 std::vector<std::pair<Edict*,std::string>> played;void __cdecl stuff_(Edict* e,const char* format,...){char text[256]{};va_list a;va_start(a,format);std::vsnprintf(text,sizeof(text),format,a);va_end(a);played.emplace_back(e,text);}
 const char* arg(int i){return i>=0&&i<3?args[i].c_str():"";}
-int uid(Edict* e){return idx(e)+10;}
+std::map<Edict*,int> newUid;int uid(Edict* e){auto it=newUid.find(e);return it==newUid.end()?idx(e)+10:it->second;}
 std::map<Edict*,std::string> authIds,installIds;const char* auth(Edict* e){auto it=authIds.find(e);return it!=authIds.end()?it->second.c_str():"STEAM_ID_LAN";}
 char* info_buffer(Edict* e){return reinterpret_cast<char*>(e);}   // v0.12.0: the userinfo "_sc" of each player
 std::map<Edict*,std::string> reportedIds;   // v0.12.0: the userinfo "_sid" each game sets (its own account's Steam ID)
@@ -599,6 +599,41 @@ int main(int argc,char** argv){
   // A game over and a loaded save keep nothing of it.
   start();kill();checkpoint_disconnect(ghost);gameOverMap="s4_start_e0";rejoin_map_changed();gameOverMap.clear();assert(departedPlayers.empty()&&departedDown.empty()&&livePoses.empty());
   original[16]=oldNative;nextEntity=20;fresh();nextEntity=entitiesUsed;rejoin_reset();carry_reset();installIds.clear();knownIdentities.clear();commandTicks.clear();ghostsDropped.clear();serverCommands.clear();logged.clear();}
+ // 2027-01-01 (players on v1.1.x: a dropped weapon back after a door, the fuse gone, a used syringe unused again, "only new
+ // players joining", never the host): a joiner whose full userinfo has neither ID is known by his sc_mdl answer, which
+ // reaches the host after his own HUD is ready. Until then he was "auto:guest", and got that key's record: what he had one
+ // door earlier. What he left the last map with stayed under his Steam ID, was never given back, and blocked the next one.
+ {const auto joiner=&edicts[2];const auto oldNative=original[16];const int entitiesUsed=nextEntity;original[16]=reinterpret_cast<void*>(+[](Edict*){});
+  const std::string fuse="inventoryitems/fuse.txt";float t=500.f;int nextUser=0;
+  const auto answer=[&]{ids_reported(joiner,"bbbbbbbbbbbb","76561197960265813");};
+  const auto frames=[&]{for(int k=0;k<4;++k){t+=.5f;store(g.data(),0,t);checkpoint_player_frame(joiner);carry_frame(joiner);rejoin_frame(joiner);}};
+  const auto bag=[&]{SavedPlayer now;assert(capture_player(joiner,now,false));return now;};
+  const auto has=[&](const std::string& card){const auto now=bag();return std::find(now.inventory.begin(),now.inventory.end(),card)!=now.inventory.end();};
+  const auto empty_bag=[&]{store(priv(joiner),0x252c,0u);for(int k=0;k<6;++k){store(priv(joiner),0x2514+k*4,0u);store(priv(joiner),0x2200+k*4,0);}};
+  // A level change: the record read at the door, the engine's disconnect, a fresh player on the next map.
+  const auto door=[&]{carry_level_change("s4_start_e0");allocations.at(joiner).hudDue=t+1000.f;disconnect(joiner);release(joiner);
+   carry_map_changed();rejoin_map_changed();checkpoint_map_changed();netTuned.clear();nextEntity=20;for(int i=20;i<61;++i){edicts[i]={};store(&edicts[i],0,1);helpers.erase(&edicts[i]);}
+   if(nextUser)newUid[joiner]=nextUser;nextUser=0;player_slot_fresh(joiner);player(2,100);t+=1.f;store(g.data(),0,t);net_tune(joiner);};
+  enum {SameUser,NewUser,LateAnswer};for(const int kind:{SameUser,NewUser,LateAnswer}){   // the engine keeps the user ID at a level change or not; the answer comes after the wait
+   nextEntity=20;fresh();store(g.data(),0x0c,2);carry_reset();rejoin_reset();gameOverMap.clear();fallBacks.clear();playerBank.clear();clientAddresses.clear();knownIdentities.clear();commandIds.clear();netTuned.clear();newUid.clear();logged.clear();
+   authIds.clear();installIds.clear();reportedIds={{&edicts[1],"76561197960265742"}};
+   // His first map: the gun (and the syringe not used) before his answer, as with a game that answers late.
+   net_tune(joiner);frames();answer();frames();assert(player_identity(joiner)=="STEAM_0:1:42"&&has("weapon_glock"));
+   for(int map=0;map<3;++map){
+    if(map==0){empty_bag();store(priv(joiner),0x2200,intern(fuse.c_str()));store<unsigned char>(priv(joiner),0x226c,1);}   // the gun dropped, a fuse taken, the syringe used
+    if(map==1){empty_bag();give_weapon(joiner,"weapon_rifle",4);}                                                          // the fuse used, a rifle taken
+    frames();if(kind!=SameUser)nextUser=100+kind*10+map;door();if(kind==LateAnswer)idsAsked[user_id(joiner)]=GetTickCount64()-IdsWaitMs;
+    assert(client_ready(joiner)==(kind!=NewUser));frames();assert(!has("weapon_glock")&&(kind==SameUser||player_identity(joiner)=="auto:guest"));answer();frames();const auto now=bag();
+    assert(!has("weapon_glock")&&now.usedSyringe);
+    assert(map==0?has(fuse)&&now.weapons.empty():!has(fuse)&&now.weapons.size()==1&&now.weapons[0].name=="weapon_rifle"&&now.weapons[0].clip==4);
+    assert(departedPlayers.empty()&&!carryBank.count("auto:guest")&&carryEntry.at("STEAM_0:1:42").weapons.size()==now.weapons.size());}
+  }
+  // A friend through Steam is known at once and does not wait; leaving, he is kept under his Steam ID.
+  newUid[joiner]=200;commandIds.clear();netTuned.clear();address_seen(joiner,"127.0.0.1:50001");relayRuntime.ports={{static_cast<unsigned short>(50001),76561197960265813ull}};
+  net_tune(joiner);assert(client_ready(joiner)&&player_identity(joiner)=="STEAM_0:1:42");clientAddresses.clear();assert(!client_ready(joiner));address_seen(joiner,"127.0.0.1:50001");
+  frames();disconnect(joiner);assert(departedPlayers.count("STEAM_0:1:42")&&logged_line({"REJOIN player=2 left; kept their state"})&&!carryBank.count("auto:guest")&&!clientAddresses.count(joiner));
+  relayRuntime.ports.clear();idsAsked.clear();
+  original[16]=oldNative;newUid.clear();nextEntity=20;fresh();nextEntity=entitiesUsed;rejoin_reset();carry_reset();reportedIds.clear();commandIds.clear();netTuned.clear();knownIdentities.clear();commandTicks.clear();logged.clear();}
  // v0.12.0 (Katz: old saves must find every player): saves key players by the Steam ID again, the key of every save
  // before 0.12. A v0.11 save (host STEAM_0:0:7, guest STEAM_0:1:42) finds both however they join: relay (sv_lan 1:
  // the engine reads STEAM_ID_LAN; the guest's port tells his account; the host's own game set his), direct (the

@@ -61,7 +61,7 @@ test('MP9: no donator-only gate (Katz, second build): the flag after CmdStart an
 test('level change: the host\'s relay leaves out a friend\'s packets from before the new map\'s first packet (second build)',()=>{
  const r=read('native/rc4/relay.hpp'),a=read('native/rc4/adapter.cpp');
  assert.ok(a.includes('void __cdecl deactivate(){relay_level(true);')&&/server_cfg_exec\(\);language_activate\(\);\n relay_level\(false\);[^\n]*\n\}/.test(a));
- assert.ok(r.includes('if(gate_old(it->second,m.data.data(),static_cast<int>(m.data.size())))return;send(it->second.sock,')&&r.includes('steam_.send(id,buffer_,got,gate_first(p,buffer_,got),0);'));
+ assert.ok(r.includes('if(gate_old(it->second,m.data.data(),static_cast<int>(m.data.size())))return;send(it->second.sock,')&&r.includes('steam_.send(id,buffer_,got,gate_first(p,buffer_,got)||in_order(p.port),0);'));
  assert.ok(r.includes('if(hosting_){level_poll();host_step();}')&&r.includes('answered=g.first&&number(d,4)>=g.first;'));
 });
 test('v0.12.6 package: the delivered v0.12.5 third build is the parent, its own README and start page, version and menu credit',()=>{
@@ -73,7 +73,7 @@ test('v0.12.6 package: the delivered v0.12.5 third build is the parent, its own 
  const readme=read('docs/V0126_RELEASE.md');
  assert.ok(readme.startsWith('# Cry of Fear co-op v0.12.6')&&read('docs/V0126_START.md').includes('"Cry of Fear Co-op v0.12.6.zip"'));
  assert.ok(readme.includes('everyone needs v0.12.6')&&readme.includes('None of these changes has been tried in the game yet')&&!/RebuiltSimon|verified in game/i.test(readme));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.1"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.1 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.2 developed by'));
 });
 
 test('v0.12.6 review: a departed player counts nowhere, and the next player in his slot starts fresh',()=>{

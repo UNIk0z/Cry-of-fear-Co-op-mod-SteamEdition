@@ -8,8 +8,8 @@ const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
 test('v1.1.1 package: v1.1.0 as on the release page is the parent, its own README and start page',()=>{
  const pack=read('scripts/package-state-rc4.mjs');assert.ok(V110_PARENT.startsWith('9caec677')&&V110_PARENT.length===64);
- assert.ok(pack.includes("v111=args[6]==='v111',v110=args[6]==='v110'||v111,")&&pack.includes("id:'v1.1.1',version:'v1.1.1',parentCatalog:V110_PARENT"));
- assert.equal(pack.split('(v111?V110_PARENT:v110?V100_PARENT:').length,3);
+ assert.ok(pack.includes("v111=args[6]==='v111'||v112,v110=args[6]==='v110'||v111,")&&pack.includes("id:'v1.1.1',version:'v1.1.1',parentCatalog:V110_PARENT"));
+ assert.equal(pack.split('v111?V110_PARENT:v110?V100_PARENT:').length,3);
  assert.ok(read('docs/V111_RELEASE.md').startsWith('# Cry of Fear co-op v1.1.1')&&read('docs/V111_START.md').includes('"Cry of Fear Co-op v1.1.1.zip"'));
 });
 

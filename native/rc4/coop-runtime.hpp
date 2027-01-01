@@ -27,6 +27,14 @@ int carryLines=0;
 void carry_log(const char* line){if(carryLines<200){++carryLines;log(line);}}
 void team_cards_reset();   // below: the same two moments, a new game and a load
 void carry_reset(){team_cards_reset();carryBank.clear();carryEntry.clear();carryDone.clear();carryNext.clear();carryLines=0;}
+// A player is known by another ID than a moment ago (identity_seen): what he had on arrival here goes with him, or what
+// waits for him from the map before; the old ID keeps nothing.
+void carry_rename(const std::string& from,const std::string& to){
+ const auto entry=carryEntry.find(from);const auto left=departedPlayers.find(to);
+ if(left!=departedPlayers.end()){SavedPlayer r=left->second;r.hasPose=false;carryEntry[to]=std::move(r);}
+ else if(entry!=carryEntry.end()&&!carryEntry.count(to)){SavedPlayer r=entry->second;r.identity=to;carryEntry[to]=std::move(r);}
+ carryEntry.erase(from);carryBank.erase(from);
+}
 // A loaded save's records: replaced by each player's own state once restored.
 void carry_seed(const std::vector<SavedPlayer>& saved){for(const auto& p:saved)if(!p.identity.empty())carryBank[p.identity]=p;}
 // True when the player's record was read now (false: the last one is kept).
@@ -2095,6 +2103,15 @@ void skip_stop_sounds(){
  if(stopped||zooms){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] SKIP %d scene sound(s) stopped, %d zoom(s) returned\n",stopped,zooms);skip_log(line);}
  subtitle_clear();
 }
+// 2027-01-01 (a player: "in chapter eight no enemies appear (boss simon fight with the bad ending where enemies come from the
+// gate), and so I got stuck in an infinite loop"). The strangle endings (s4_ending1c/2c/3c): the scene before the fight starts
+// multiboss as it ends, whose two gates (siddoors, siddoors2: lifts of 480 units with the monsters on top) go down after 14 s and
+// whose monsters come at 17 s, when the lift's top has sunk below them. A skip ran that timer out too: the monsters were made in
+// the same moment inside the lifts, still up, were crushed there, and the valve one of them carries stayed in the shaft. No
+// enemies, no valve, and the fight's own autosave, made after the skip, brought everyone back to the same place. This timer is
+// the fight's, not the scene's: a skip starts it and leaves it to run.
+bool strangle_map(){const char* m=map_name();return !std::strcmp(m,"s4_ending1c")||!std::strcmp(m,"s4_ending2c")||!std::strcmp(m,"s4_ending3c");}
+bool skip_fight_timer(Edict* e){return strangle_map()&&!std::strcmp(targetname(e),"multiboss");}
 // The fast-forward: managers first (in the order found), then what they started, until nothing new runs.
 void skip_now(Edict* activatorFallback){
  const float now=load<float>(globals,0),jump=skip_jump(now);std::set<std::pair<Edict*,int>> done,relays;int fired=0,cameras=0,rounds=0;subtitleMuteUntil=now+0.3f;
@@ -2102,7 +2119,7 @@ void skip_now(Edict* activatorFallback){
  for(;rounds<6;++rounds){
   std::vector<Edict*> todo;
   for(const auto& m:skipScene.managers)if(serial(m.e)==m.serial&&manager_running(m.e)&&!done.count({m.e,m.serial}))todo.push_back(m.e);
-  {Edict* x=nullptr;for(int n=0;n<1024;++n){x=find_next(x,"classname","multi_manager");if(!x)break;if(manager_running(x)&&skipScene.names.count(targetname(x))&&!done.count({x,serial(x)}))todo.push_back(x);}}
+  {Edict* x=nullptr;for(int n=0;n<1024;++n){x=find_next(x,"classname","multi_manager");if(!x)break;if(manager_running(x)&&skipScene.names.count(targetname(x))&&!done.count({x,serial(x)})&&!skip_fight_timer(x))todo.push_back(x);}}
   std::vector<Edict*> delayed;{Edict* d=nullptr;for(int n=0;n<512;++n){d=find_next(d,"classname","DelayedUse");if(!d)break;if(relays.count({d,serial(d)}))continue;relays.insert({d,serial(d)});auto dv=vars(d);if(dv&&load<float>(dv,0x104)-now<=jump+0.01f)delayed.push_back(d);}}
   if(todo.empty()&&delayed.empty())break;
   for(auto e:todo){void* p=manager_memory(e);if(!p||!done.insert({e,serial(e)}).second)continue;const int before=load<int>(p,MmIndex);
@@ -2528,6 +2545,11 @@ int card_locks_left(const std::string& card){
  return left;
 }
 bool team_settled(Edict* e){return client_ready(e)&&carry_settled(e)&&view_alive(e)&&!departedPlayers.count(player_identity(e))&&!(bagLoss.active&&!bagLoss.wiped.count({e,serial(e)}));}
+// 2027-01-01 (the same report): the four valves of the strangle endings are one for each wave. Each wave's monster leaves one, and
+// placing it sends the gates up, down again 15 s later and the next wave at 18 s. With a copy for every player two or more were
+// placed in one wave, and the gates are toggled, not opened: a second valve turned 10 to 25 s after the first left them up with
+// its wave, and that wave's valve, on top. A used valve is now taken from the others, as with a key that has no lock left.
+constexpr const char* ValveCard="inventoryitems/valve.txt";
 void team_cards_frame(){
  if(!scoped()||!globals)return;const float time=load<float>(globals,0);if(time<teamCards.next&&time>=teamCards.next-1.f)return;teamCards.next=time+0.1f;
  const auto players=connected_players();
@@ -2544,7 +2566,7 @@ void team_cards_frame(){
    if(is>was){teamCards.declined[player_identity(e)].erase(c);teamCards.waiting[player_identity(e)].erase(c);int fresh=is-was;auto& onFloor=teamCards.floor[c];const int back=(std::min)(fresh,onFloor);onFloor-=back;fresh-=back;
     for(auto o:players)if(o!=e&&team_settled(o))team_give(o,c,(std::max)(is,card_count(team_cards_of(o),c)+fresh));continue;}
    if(dropped){teamCards.declined[player_identity(e)].insert(c);teamCards.waiting[player_identity(e)].erase(c);teamCards.floor[c]+=was-is;std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s dropped by player=%d; the others keep theirs\n",c.c_str(),index);log(line);continue;}
-   if(const int locks=card_locks_left(c);locks>0){std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s used by player=%d: %d more lock(s) for it on this map, the others keep theirs\n",c.c_str(),index,locks);log(line);continue;}
+   if(const int locks=card_locks_left(c);locks>0&&_stricmp(c.c_str(),ValveCard)){std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] KEYITEM %.60s used by player=%d: %d more lock(s) for it on this map, the others keep theirs\n",c.c_str(),index,locks);log(line);continue;}
    int taken=0;for(auto o:players){if(o==e)continue;const int had=card_count(team_cards_of(o),c),keep=(std::max)(0,had-(was-is));for(int guard=0;guard<6&&card_count(team_cards_of(o),c)>keep;++guard){if(!helper_use("cof_clearitems","message",c,o))break;++taken;}team_known_add(o,c,card_count(team_cards_of(o),c)-had);}
    for(auto& [identity,set]:teamCards.declined)set.erase(c);
    for(auto& [identity,counts]:teamCards.waiting)if(auto w=counts.find(c);w!=counts.end()&&(w->second-=was-is)<=0)counts.erase(w);

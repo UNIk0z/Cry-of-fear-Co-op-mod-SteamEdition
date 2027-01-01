@@ -620,7 +620,17 @@ void fanout_lookup(Edict* start,const char* key,const char* value,Edict* found){
 bool in_scene(Edict* e);bool climbing(Edict* e);bool in_fatal_zone(const float* o);bool spawn_boxed(Edict* e);   // qol-runtime.hpp, coop-runtime.hpp
 const SavedPlayer* carry_record_of(const std::string& identity);
 const SavedPlayer* respawn_record(Edict* e);   // respawned, his items not back yet
-void identity_seen(Edict* e,const std::string& identity){const int id=user_id(e);if(id>0&&!identity.empty())knownIdentities[id]=identity;}
+// 2027-01-01: the same connection goes by another key now (his game's answer came after the wait, ids_due). The old key's
+// records go, so that they never come back later, and what he left the last map with, under the new key, is given now.
+void carry_rename(const std::string& from,const std::string& to);   // coop-runtime.hpp
+void identity_seen(Edict* e,const std::string& identity){
+ const int id=user_id(e);if(id<=0||identity.empty())return;auto& known=knownIdentities[id];
+ if(!known.empty()&&known!=identity){
+  char line[150]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] REJOIN player=%d is known by another ID now%s\n",eng<int(__cdecl*)(Edict*)>(71)(e),departedPlayers.count(identity)?": what he left with is given back":"");rejoin_log(line);
+  if(departedPlayers.count(identity))rejoinDone.erase(e);
+  const auto players=connected_players();if(std::none_of(players.begin(),players.end(),[&](Edict* q){return q!=e&&player_identity(q)==known;}))carry_rename(known,identity);}
+ known=identity;
+}
 std::string known_identity(Edict* e){auto it=knownIdentities.find(user_id(e));return it==knownIdentities.end()?std::string{}:it->second;}
 std::string departing_identity(Edict* e){auto known=known_identity(e);return known.empty()?player_identity(e):known;}
 // Once a second with his record (carry_frame): where he stands, if a player can be put back there. Not in the air, on a
@@ -885,7 +895,7 @@ std::set<int> netTuned;
 constexpr const char* SpeedCvars[3]={"cl_forwardspeed","cl_backspeed","cl_sidespeed"};
 void net_tune(Edict* e){
  if(!campaign_map()||!live(e)||!engine[41]||std::strcmp(classname(e),"player"))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);
- if(!netTuned.insert(index).second)return;const bool host=index==1&&engine[115]&&eng<int(__cdecl*)()>(115)()==0;
+ if(!netTuned.insert(index).second)return;ids_asked(e);const bool host=index==1&&engine[115]&&eng<int(__cdecl*)()>(115)()==0;
  // coop-fixes-013: the partner's camera and ladder views jittered while
  // standing still (user test over a VPN): their rate stayed 30000, too little
  // for 100 updates a second, and a 0.03 s window left no room for a late

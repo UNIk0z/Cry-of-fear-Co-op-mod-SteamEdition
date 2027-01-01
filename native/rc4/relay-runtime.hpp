@@ -103,9 +103,9 @@ std::string wine_version(){
  const char* v=f?f():nullptr;return v?std::string(v).substr(0,32):std::string{};
 }
 
-constexpr const char* CoopVersion="v1.1.1";
+constexpr const char* CoopVersion="v1.1.2";
 constexpr std::uint32_t CofAppId=223710;
-constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendUnreliableNoNagle=1,SendReliable=8,SendAutoRestart=32;
+constexpr int FriendFlagImmediate=4,LobbyFriendsOnly=1,SendNoNagle=1,SendReliable=8,SendAutoRestart=32;
 cvar_t friendsCvar{const_cast<char*>("sc_friends"),const_cast<char*>("1"),0,1.f,nullptr};   // host option: Steam friends join through the relay (sv_lan 1)
 
 class SteamClientRelay : public steamrelay::RelaySteam {
@@ -135,7 +135,7 @@ public:
  bool alive() const {return pipe_&&pipe_()!=0;}
  std::uint64_t me() override {return me_;}
  bool send(std::uint64_t to,const void* data,int size,bool reliable,int channel) override {
-  steamabi::Identity id;id.id=to;const int r=net_->SendMessageToUser(id,data,static_cast<std::uint32_t>(size),(reliable?SendReliable:SendUnreliableNoNagle)|SendAutoRestart,channel);
+  steamabi::Identity id;id.id=to;const int r=net_->SendMessageToUser(id,data,static_cast<std::uint32_t>(size),(reliable?SendReliable|(channel==0?SendNoNagle:0):SendNoNagle)|SendAutoRestart,channel);
   if(r!=1)lastSendError_=r;return r==1;
  }
  // v0.12.1 (Katz 2026-12-08, "stuck on joining"): the relay network's availability (100 = online), the session's state

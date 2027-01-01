@@ -2,6 +2,8 @@
 
 Canonical issue history: [BUG_TRACKER.md](BUG_TRACKER.md), newest section first.
 
+**v1.1.2 (2027-01-01, Claude), players: joiners get old items back after a door; no enemies from the gates in the valve fight of endings 1-3; fixed in code by fixture only, not run in game:** see [V112_RELEASE.md](V112_RELEASE.md).
+
 **v1.0.0 (2026-12-28, Claude); fixed in code by fixture only, not run in game:** saves with 3 or 4 players in Chapter 1, players who are not in the loaded save, the stadium's metro door, doors shut after a load (one proven way to lose them), the Doctor's weapon and target. See [V100_REVIEW.md](V100_REVIEW.md) and [V100_RELEASE.md](V100_RELEASE.md).
 
 **v0.14.4 (2026-12-28, Claude), Katz: "COM_LoadFile: not enough space for models/weapons/mobile/v_mobile.mdl" on an AMD player's PC; fixed in code by fixture only, not run in game:** the game loaded every model file whole at each map start; it no longer does, and the co-op launcher starts a copy of cof.exe that may use 4 GB. Why that PC ran out of memory is not explained. See [AMD_REVIEW.md](AMD_REVIEW.md) and [V0144_RELEASE.md](V0144_RELEASE.md).

@@ -738,5 +738,5 @@ void qol2_map_changed(){downs.clear();downLines=0;suicidePrompts.clear();pingSpr
 // crash-rejoin offer) got neither, so his model, language, colour and black and white waited for the next map,
 // and the slot's last player's model and language stood in for his.
 void qol2_disconnect(Edict* e){downs.erase(e);dodgeApplied.erase(e);batteryWatch.erase(e);noirSent.erase(e);pingUsed.erase(e);
- if(!live(e))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);playerPrefs.erase(index);netTuned.erase(index);modelReports.erase(index);playerLanguage.erase(index);modelStates.erase(index);commandIds.erase(user_id(e));}
+ if(!live(e))return;const int index=eng<int(__cdecl*)(Edict*)>(71)(e);playerPrefs.erase(index);netTuned.erase(index);modelReports.erase(index);playerLanguage.erase(index);modelStates.erase(index);}   // commandIds stay: they say whose records are kept next (carry_departing)
 void qol2_new_game(){caughtUp.clear();pursuer=Pursuer{};}   // v0.13: a new game or a load starts the Pursuer's clock again

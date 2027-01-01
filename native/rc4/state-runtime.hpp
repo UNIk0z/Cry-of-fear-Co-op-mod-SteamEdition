@@ -367,6 +367,29 @@ void stad_door_frame(){
  for(auto e:skip_named("shitdoor")){if(state_doomed(e)||door_locked(e)!=1)continue;store<int>(allocations.find(e)->second.memory,0x190,0);
   char line[140]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] STADDOOR %s: the metro door is open and stays open (its fuse was placed before)\n",map_name());log(line);}
 }
+// 2027-01-01: the valves of the strangle endings (coop-runtime.hpp skip_fight_timer, ValveCard), also in a save made after such a
+// skip. The fight goes on only with the next valve, so it comes to the players when it lies in a gate's shaft out of reach for
+// 12 s (the lift needs 10 for its way down), or when it is nowhere: nobody holds one, none lies anywhere, no monster that
+// carries one is alive and no wave is on its way, for 12 s. The shafts: the brushes of siddoors and siddoors2, the same on all
+// three maps, above the head of someone standing in them.
+bool valve_in_shaft(Edict* e){auto v=vars(e);const float x=load<float>(v,8),y=load<float>(v,12),z=load<float>(v,16);return y>-1205&&y<-1077&&((x>-1613&&x<-1479)||(x>-2190&&x<-2056))&&z>-2600;}
+float valveLostAt=-1;
+void valve_frame(){
+ if(!scoped()||!globals||!strangle_map()||!bossBarSeen){valveLostAt=-1;return;}
+ static float next=0;const float now=load<float>(globals,0);if(now<next&&now>=next-1.f)return;next=now+0.5f;
+ std::vector<Edict*> shaft;bool coming=key_held(ValveCard)||card_locks_left(ValveCard)==0;
+ Edict* e=nullptr;for(int n=0;n<512;++n){e=find_next(e,"classname","item_key");if(!e)break;if(pickup_gone(e,serial(e))||_stricmp(key_card(e).c_str(),ValveCard))continue;if(valve_in_shaft(e))shaft.push_back(e);else coming=true;}
+ e=nullptr;for(int n=0;!coming&&n<64;++n){e=find_next(e,"classname","monster_facelessv");if(!e)break;coming=live(e)&&!state_doomed(e)&&!state_dead_monster(e,"monster_facelessv");}
+ if(!coming)for(const char* name:{"multiboss","multivalve1","multivalve1b","multivalve2","multivalve2b","multivalve3","multivalve3b","multivalve4","multivalve4b"})for(auto m:skip_named(name))if(manager_running(m))coming=true;
+ if(coming){valveLostAt=-1;return;}
+ std::vector<Edict*> players;for(auto p:connected_players())if(team_settled(p))players.push_back(p);
+ if(players.empty())return;
+ if(valveLostAt<0||now<valveLostAt){valveLostAt=now;return;}
+ if(now-valveLostAt<12.f)return;valveLostAt=-1;
+ for(auto x:shaft)entity_retire(x);
+ char line[180]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] VALVE on %s %s: given to the players\n",map_name(),shaft.empty()?"was lost, no wave left to bring one":"lay in a gate's shaft out of reach");log(line);
+ for(auto p:players)team_give(p,ValveCard,1);
+}
 // v0.14.1: PassedEvents (coop-runtime.hpp). Also in a save made while the way was shut. Nothing happens once the event has played
 // (its one-shot trigger is gone then), so a visit whose state was kept stays as it is.
 void passed_events_frame(){

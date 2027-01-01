@@ -220,6 +220,7 @@ bool model_report_command(Edict* e,const char* command){
  if(!command||std::strcmp(command,"sc_mdl")||!live(e))return false;
  auto arg=[](int i){const char* a=eng<const char*(__cdecl*)(int)>(83)(i);return std::string(a?a:"");};
  const std::string model=arg(1),hands=arg(2);const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index<1||index>32)return true;
+ ids_reported(e,arg(7),arg(8));   // v0.12.1: his install ID and Steam ID, for a full userinfo (checkpoint-runtime.hpp); first, for ids_due
  beamClients[index]=arg(9)=="1";   // v0.12.8: his game draws teammates' flashlights (client-menu.hpp teammate_light_patches)
  {const std::string held=arg(10);const bool number=!held.empty()&&held.size()<5&&std::all_of(held.begin(),held.end(),[](char c){return c>='0'&&c<='9';});heldClients[index]=number?std::atoi(held.c_str()):0;}   // v0.13.3: story-runtime.hpp held_files
  if(!model_name_ok(model)||!(hands=="auto"||hands=="simon"||model_outfit(hands)||(hands_skin_name(hands)&&model_name_ok(hands.substr(3)))))return true;
@@ -227,7 +228,6 @@ bool model_report_command(Edict* e,const char* command){
  auto& r=modelReports[index];if(r.model!=model||r.hands!=hands||r.skins!=skins){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d reports model %.32s, hands %.40s\n",index,model.c_str(),hands.c_str());log(line);}
  r={model,hands,skins,(heldClients[index]&(1<<12))!=0};   // story-runtime.hpp PeopleBit
  player_prefs_report(index,arg(4),arg(5));
- ids_reported(e,arg(7),arg(8));   // v0.12.1: his install ID and Steam ID, for a full userinfo (checkpoint-runtime.hpp)
  const std::string language=arg(3);if(language.size()==1&&language[0]>='0'&&language[0]<='7'&&!checkpoint_host(e)){const int l=language[0]-'0';const auto known=playerLanguage.find(index);if(known==playerLanguage.end()||known->second!=l){char note[100]{};std::snprintf(note,sizeof(note),"[STORYCOOP_RC4] LANGUAGE player=%d reads subtitles in %d\n",index,l);log(note);}playerLanguage[index]=l;}
  return true;
 }
@@ -749,7 +749,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v1.1.1 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v1.1.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}

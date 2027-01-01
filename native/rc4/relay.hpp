@@ -19,6 +19,7 @@
 #pragma once
 #include <winsock2.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -140,6 +141,10 @@ public:
  // The host's server starts (true, from ServerDeactivate) and has finished (false, the end of ServerActivate) a map load.
  // Called on the game's thread while the relay thread steps: see Gate.
  void level(bool loading){loading_.store(loading);}
+ // 2027-01-01 (loading-runtime.hpp): while a friend's game loads the map, everything from the host's game to him goes
+ // through Steam reliably, so complete and in order. By the host's player slot; port 0 ends it. No lock, as level().
+ void ordered(int slot,unsigned short port){if(slot>=0&&slot<static_cast<int>(ordered_.size()))ordered_[static_cast<std::size_t>(slot)].store(port);}
+ bool in_order(unsigned short port) const {if(port)for(const auto& o:ordered_)if(o.load()==port)return true;return false;}
  // v0.12.6: nothing to do (not hosting, no join running, no Join list): the relay thread then leaves Steam alone. A join
  // that ended (refused or lost) keeps its state and reason for the Join window but has nothing left to step.
  bool idle() const {return !hosting_&&(state_==JoinState::Off||state_==JoinState::Refused||state_==JoinState::Lost)&&!listing_;}
@@ -202,7 +207,8 @@ private:
  // always pass and end the gate (a new connection starts from zero). The gate opens by itself 3 s after the first
  // packet (10 s without one) and after 45 s of loading (the server drops a player it has not heard for 60 s).
  struct Gate {bool await=false;std::uint32_t first=0;std::uint64_t until=0;int dropped=0;};
- struct Peer {SOCKET sock=INVALID_SOCKET;std::uint64_t heard=0,pinged=0,lobby=0;Flood flood;Gate gate;};   // lobby: the one he linked in
+ struct Peer {SOCKET sock=INVALID_SOCKET;std::uint64_t heard=0,pinged=0,lobby=0;Flood flood;Gate gate;unsigned short port=0;};   // lobby: the one he linked in
+ std::array<std::atomic<unsigned short>,33> ordered_{};
  std::atomic<bool> loading_{false};bool wasLoading_=false;std::uint64_t loadSince_=0;
  RelaySteam& steam_;std::uint64_t now_=0;std::vector<Message> messages_;
  std::string version_;
@@ -286,7 +292,7 @@ private:
     Peer p;p.sock=udp_local(0);if(p.sock==INVALID_SOCKET){say("RELAY could not open a local port for a friend");return;}
     sockaddr_in server{};server.sin_family=AF_INET;server.sin_addr.s_addr=htonl(INADDR_LOOPBACK);server.sin_port=htons(gamePort_);
     if(connect(p.sock,reinterpret_cast<sockaddr*>(&server),sizeof(server))!=0){closesocket(p.sock);say("RELAY could not reach this game's server port");return;}
-    p.heard=now_;p.lobby=lobby_;it=peers_.emplace(m.from,p).first;pending_.erase(m.from);send_control(m.from,"ok");say("RELAY a friend linked through Steam ("+std::to_string(peers_.size())+" linked)");return;
+    p.heard=now_;p.lobby=lobby_;p.port=udp_port(p.sock);it=peers_.emplace(m.from,p).first;pending_.erase(m.from);send_control(m.from,"ok");say("RELAY a friend linked through Steam ("+std::to_string(peers_.size())+" linked)");return;
    }
    it->second.heard=now_;if(word=="hello")send_control(m.from,"ok");
    else if(word=="bye"){drop_peer(m.from,"left");}
@@ -353,7 +359,7 @@ private:
    if(now_>=pd.status&&pd.lines<StatusLines){if(pd.status){const auto st=steam_.link_status(id);if(!st.empty()){++pd.lines;say("RELAY waiting for a friend's link: "+st);}}pd.status=now_+StatusMs;}}
   for(auto it=peers_.begin();it!=peers_.end();){
    auto& p=it->second;const auto id=it->first;++it;
-   for(int n=0;n<256;++n){const int got=recv(p.sock,buffer_,MaxGamePacket+1,0);if(got<=0)break;if(got<=MaxGamePacket)steam_.send(id,buffer_,got,gate_first(p,buffer_,got),0);}
+   for(int n=0;n<256;++n){const int got=recv(p.sock,buffer_,MaxGamePacket+1,0);if(got<=0)break;if(got<=MaxGamePacket)steam_.send(id,buffer_,got,gate_first(p,buffer_,got)||in_order(p.port),0);}
    if(now_>=p.pinged+KeepaliveMs){p.pinged=now_;send_control(id,"ping");}
    if(now_>p.heard+PeerTimeoutMs){const auto status=steam_.link_status(id);drop_peer(id,"timed out");if(!status.empty())say("RELAY link status: "+status);}
   }

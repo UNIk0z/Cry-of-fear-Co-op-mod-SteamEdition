@@ -333,3 +333,16 @@ Resolution (2026-12-30, docs/LINUX_RESOLUTION.md):
 245. The same with the two roles changed, and once while the partner watches a real cutscene: the picture may stay black until the scene ends, then controls, HUD and items are back without a loading door.
 246. Asylum telescope: both players use it at the same time, turn the view, and leave one after the other with E or the left mouse button. Nobody is stuck, and both can use it again.
 247. One player finds the number in the telescope while the other still looks: the other can still leave.
+
+## Player reports on v1.1.1 (2027-01-01)
+
+248. Joiner (by Steam and by IP): drop a weapon, go through a door to another map. It is not back in his bag there, nor after the next door.
+249. Joiner: pick up a fuse, go through a door. He still has it; after it is used and one more door it is not back.
+250. Joiner: use the syringe, go through a door. It stays used. Host log: no "is known by another ID now".
+251. Endings 1-3, last fight (s4_ending1c, 2c, 3c): skip the scene with R. 14 s later the gates on both sides go down and the monsters come at 17 s.
+252. The same fight with two players: one places the valve, the other's copy goes too. The next wave comes each time until all four are placed.
+253. Everyone dies in that fight after a skipped scene: after the restart the monsters come again.
+254. A save stuck in that fight from v1.1.1 or before: a valve is given to the players about 12 s after everyone is in (host log "VALVE on").
+255. Host and a friend through Steam, several level changes: the wait is shorter than in v1.1.1. Host log: "LOADNET player=2 has the map's data N s after his game asked for it (M pieces sent ahead)" beside "LOADWAIT released".
+256. A friend joins from the menu in the middle of a map, and three or four players change the level together: everyone gets in, nobody sees "retrying connection".
+257. If someone does: the host's log, then sc_fastload 0 in the host's console and the same place again.

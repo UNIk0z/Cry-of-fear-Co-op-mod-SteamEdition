@@ -66,6 +66,17 @@ void ids_reported(Edict* e,const std::string& install,const std::string& steam64
  if(install_id_valid(install))ids.install=install;
  if(!steam64.empty()&&steam64.size()<=20&&std::all_of(steam64.begin(),steam64.end(),[](char c){return c>='0'&&c<='9';})){const auto s=steam_text(std::strtoull(steam64.c_str(),nullptr,10));if(!s.empty())ids.steam=s;}
 }
+// 2027-01-01 (players on v1.1.x, joiners only: "when I drop a weapon and open a door it keeps appearing in my inventory", "when
+// I have a fuse and open a door, the fuse disappears", a used syringe unused again): on every map a joiner whose userinfo is
+// full had no ID until this answer came, some time after his HUD was ready. Alone without an ID he was "auto:guest" for that
+// moment and was given that key's record, what he had one door earlier; what he had left the last map with waited under his
+// Steam ID, was never given back, and took the place of the next one (rejoin_departing). The host's answer comes sooner.
+// Now a player is not ready (client_ready) before the answer to sc_report is here, at most IdsWaitMs: a game that never
+// answers goes by its role, as before. A player already known by his Steam ID (the relay's, the engine's or his
+// userinfo's) does not wait. The IDs stay with the engine's user ID, which a level change keeps (not always) and
+// which nobody else ever gets.
+constexpr std::uint64_t IdsWaitMs=10000;std::map<int,std::uint64_t> idsAsked;
+void ids_asked(Edict* e){const int id=user_id(e);if(id>0)idsAsked.emplace(id,GetTickCount64());}
 const CommandIds* command_ids(Edict* e){auto it=commandIds.find(user_id(e));return it!=commandIds.end()?&it->second:nullptr;}
 std::string install_identity(Edict* e){
  if(!live(e)||!engine[106]||!engine[107])return {};char* info=eng<char*(__cdecl*)(Edict*)>(106)(e);
@@ -141,6 +152,10 @@ bool steam_claim(Edict* e,const std::vector<Edict*>& players,std::string& out){
  const auto r=reported_steam(e);if(r.empty())return false;int n=0;
  for(auto q:players){if(!unbound(q))continue;const auto qv=verified_steam(q);if(qv==r||(qv.empty()&&reported_steam(q)==r))++n;}
  if(n!=1)return false;out=r;return true;
+}
+bool ids_due(Edict* e){
+ const int id=user_id(e);if(commandIds.count(id))return false;const auto it=idsAsked.find(id);std::string steam;
+ return it!=idsAsked.end()&&GetTickCount64()-it->second<IdsWaitMs&&!steam_claim(e,connected_players(),steam);
 }
 // Automatic identity, no console binding required:
 // 1. host-assigned profile key (advanced fallback, unchanged);
