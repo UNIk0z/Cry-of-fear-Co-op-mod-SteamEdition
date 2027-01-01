@@ -202,7 +202,7 @@ requires the original game from Steam.
 
 ## License
 
-**Copyright © 2026-2027 Anas Sammak (koolkat). All rights reserved.** This is not an open source project.
+**Copyright © 2026-2027 UNIk0z. All rights reserved.** This is not an open source project.
 
 You can download the mod from this page's releases, install it and play it with your friends. You can also read the
 code here. Copying the code, changing it, using it in another project or re-uploading the mod needs

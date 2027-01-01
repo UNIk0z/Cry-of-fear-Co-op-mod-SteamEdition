@@ -1,5 +1,5 @@
 Cry of Fear Co-op (Steam Edition)
-Copyright (c) 2026-2027 Anas Sammak (koolkat). All rights reserved.
+Copyright (c) 2026-2027 UNIk0z ("the author"). All rights reserved.
 
 This is not an open source project. The code is public so that players can see
 what the mod does. That does not give anyone the right to reuse it.
@@ -12,8 +12,7 @@ what the mod does. That does not give anyone the right to reuse it.
 
 2. What needs permission
 
-   Without written permission from Anas Sammak (koolkat) given beforehand, you
-   may not:
+   Without written permission from the author, given beforehand, you may not:
 
    - copy the source code or any part of it into another project;
    - change it, translate it, or make another mod or program from it;
@@ -31,8 +30,8 @@ what the mod does. That does not give anyone the right to reuse it.
    for anyone who does not have the permission from section 2. The code may not
    be used to train AI models without that permission either.
 
-   Anas Sammak gives a secret key together with his permission. The SHA-256 of
-   the right key is
+   The author gives a secret key together with the permission. The SHA-256 of the
+   right key is
 
    bc8adfa513e61a0dbd5b83a6c68507785072a4313575311e630fad4d9907bc29
 
@@ -47,7 +46,7 @@ what the mod does. That does not give anyone the right to reuse it.
 
 5. What belongs to others
 
-   This license covers only Anas Sammak's own work. It does not cover:
+   This license covers only the author's own work. It does not cover:
 
    - the parts that come from other projects, which keep their own licenses. They
      are listed in THIRD_PARTY_NOTICES.md;
