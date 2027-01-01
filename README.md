@@ -200,7 +200,17 @@ Special thanks: **Mesilll**, **Michal Eminov**, **caixa**, **Joah230**.
 Cry of Fear is made by Team Psykskallar. This is an unofficial fan mod and
 requires the original game from Steam.
 
-## For developers
+## License
 
-This ZIP is the mod's source code. [BUILDING.md](BUILDING.md) explains the tools,
-the build and the tests; the release notes are in [docs](docs).
+**Copyright © 2026-2027 Anas Sammak (koolkat). All rights reserved.** This is not an open source project.
+
+You can download the mod from this page's releases, install it and play it with your friends. You can also read the
+code here. Copying the code, changing it, using it in another project or re-uploading the mod needs
+written permission first; ask on the [Discord](https://discord.gg/hgEGSf9MFZ).
+
+The full terms are in [LICENSE](LICENSE). Code from other projects keeps its own license; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Source code
+
+[BUILDING.md](BUILDING.md) explains the tools, the build and the tests; the release notes are in [docs](docs).

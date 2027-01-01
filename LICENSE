@@ -1,0 +1,52 @@
+Cry of Fear Co-op (Steam Edition)
+Copyright (c) 2026-2027 Anas Sammak (koolkat). All rights reserved.
+
+This is not an open source project. The code is public so that players can see
+what the mod does. That does not give anyone the right to reuse it.
+
+1. What you may do
+
+   You may download the mod from this project's GitHub releases page, install
+   it, and use it to play Cry of Fear, alone or with others, including hosting
+   games. You may read the source code on GitHub.
+
+2. What needs permission
+
+   Without written permission from Anas Sammak (koolkat) given beforehand, you
+   may not:
+
+   - copy the source code or any part of it into another project;
+   - change it, translate it, or make another mod or program from it;
+   - publish, re-upload, mirror, share or sell the source code or the mod's
+     files, changed or unchanged;
+   - present the mod or its code as your own work.
+
+   Permission covers only what it says, for the person it was given to. Ask on
+   the Discord: https://discord.gg/hgEGSf9MFZ
+
+3. GitHub
+
+   GitHub's Terms of Service let GitHub users view and fork public repositories
+   on GitHub. This license does not take that away, and it gives no right to use
+   a fork for anything listed in section 2.
+
+4. What belongs to others
+
+   This license covers only Anas Sammak's own work. It does not cover:
+
+   - the parts that come from other projects, which keep their own licenses. They
+     are listed in THIRD_PARTY_NOTICES.md;
+   - Cry of Fear, its maps, models, pictures, sounds and other files, including
+     where a file here is a changed version of one. They belong to Team
+     Psykskallar and their other owners;
+   - Half-Life, GoldSrc, Steam and the Steamworks interfaces, which belong to
+     Valve.
+
+   Nothing here limits rights that the law gives you and that a license cannot
+   take away.
+
+5. No warranty
+
+   The mod and its code are provided "as is", without warranty of any kind. As
+   far as the law allows, the author is not liable for any damage that comes from
+   using them.

@@ -1,5 +1,8 @@
 # Building and testing
 
+> The code is not open source. Copying, changing or reusing it needs written permission from
+> Anas Sammak (koolkat); see [LICENSE](LICENSE).
+
 Everything runs on Windows. You need your own Steam copy of Cry of Fear 1.6a:
 the adapter is built against its `cryoffear\cl_dlls\hl.dll`, and the maps are
 rebuilt from its original BSPs. Nothing from the game goes into this repository.
