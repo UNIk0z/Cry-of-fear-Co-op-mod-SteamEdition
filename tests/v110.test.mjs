@@ -17,7 +17,7 @@ test('v1.1.0 package: the released v1.0.0 is the parent, its own README and star
  assert.ok(pack.includes("v110=args[6]==='v110'||v111,v100=args[6]==='v100'||v110,")&&pack.includes("id:'v1.1.0',version:'v1.1.0',parentCatalog:V100_PARENT"));
  assert.equal(pack.split('v110?V100_PARENT:v100?V0144_PARENT:').length,3);assert.ok(pack.includes('const people=v110;'));
  assert.ok(read('docs/V110_RELEASE.md').startsWith('# Cry of Fear co-op v1.1.0')&&read('docs/V110_START.md').includes('"Cry of Fear Co-op v1.1.0.zip"'));
- assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.2"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.2 developed by'));
+ assert.ok(read('native/rc4/relay-runtime.hpp').includes('CoopVersion="v1.1.3"')&&read('native/rc4/session-runtime.hpp').includes('MenuCredit="Co-op mod v1.1.3 developed by'));
  for(const p of ['scripts/player-package.mjs','scripts/linux-package.mjs'])assert.match(read(p),/Sophie,[\s\S]{0,20}David,[\s\S]{0,20}Dr\. Purnell/,p);
 });
 

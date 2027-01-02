@@ -28,7 +28,7 @@ sc_mbf.tga, titled "Steam Friends", its buttons reading Join and Next, two figur
 
   python -I scripts/menu/make-modelbox.py --friends <game>/cryoffear <out folder>
 
-The story's people (client-menu.hpp StoryPeople, scripts/character-models.mjs) have theirs too, sc_mb12.tga on, drawn
+The story's people (client-menu.hpp StoryPeople, scripts/character-models.mjs) have theirs too, sc_mb12.tga on (the officers' arms: sc_mbh12 and 13), drawn
 from their built models (the installed ones, models/player/story_<name>, or a folder with story_<name>.mdl):
 
   python -I scripts/menu/make-modelbox.py --people <game>/cryoffear <models folder> <out folder>
@@ -52,7 +52,10 @@ FONTS = joinbox.FONTS
 OUTFITS = [('sc_mb0', None, None), ('sc_mb1', 'Leatherhoff', 'Leatherhoff'), ('sc_mb2', 'ModDB', 'ModDB'), ('sc_mb3', 'Hello_Kitty', 'Hello_Kitty'),
            ('sc_mb4', 'AoM', 'AoM'), ('sc_mb5', 'Camo', 'Camo'), ('sc_mb6', 'HLC', 'HLC'), ('sc_mb7', 'Black_Metal', 'Black_Metal'),
            ('sc_mb8', 'Team_Psykskallar', 'Team_Psykskallar'), ('sc_mb9', 'Awesome', 'Awesome'), ('sc_mb10', 'Sick_Simon', 'Sick_Simon'), ('sc_mb11', 'Twitcher', 'Twitcher')]
-PEOPLE = [('sc_mb12', 'story_sophie'), ('sc_mb13', 'story_david'), ('sc_mb14', 'story_purnell')]
+PEOPLE = [('sc_mb12', 'story_sophie'), ('sc_mb13', 'story_david'), ('sc_mb14', 'story_purnell'),
+          ('sc_mb15', 'story_officer1'), ('sc_mb16', 'story_officer2'), ('sc_mb17', 'story_officer3'), ('sc_mb18', 'story_officer4')]
+# The Hands page for the officers: the arm in the uniform (client-menu.hpp, police3: the third one's hands).
+OFFICER_HANDS = [('sc_mbh12', 'police_hands.tga'), ('sc_mbh13', 'police3_hands.tga')]
 BOX = (80, 98, 188, 312)  # the preview frame on the picture
 # v0.10.5 (Katz: "then its hand model selection with hand model skins display"): the Hands page has its
 # own pictures, the first-person arms (models/weapons/v_actions.mdl, "emptyidle") in each costume's
@@ -371,9 +374,7 @@ def main(game, simon, out):
 def hands(game, source, out, size):
     """The Hands page's pictures (HANDS)."""
     header, picture, tail = base_picture(source, 'Hands')
-    data = open(os.path.join(game, HANDS_MODEL), 'rb').read()
-    # The left arm only (every triangle at least 20 units to the left): it fills the tall frame.
-    tris, textures = [t for t in triangles(data, b'emptyidle') if min(p[1] for p in t[1]) >= 20], model_textures(data)
+    tris, textures = arm(game)
     sleeves = [n for n, _ in textures.values() if 'sleeve' in n]
     for name, folder, stem in HANDS:
         path = costume_file(game, folder, stem, 'sleeve') if folder else None
@@ -399,6 +400,24 @@ def people(game, models, out):
         data = open(os.path.join(models, model + '.mdl'), 'rb').read()
         tris = [t for group in range(i32(data, 204)) for t in triangles(data, group=group)]
         joinbox.write_tga(os.path.join(out, name + '.tga'), header, framed(picture, render(tris, model_textures(data), {}, size, front_true, see_through(data))), tail)
+        print('made', name)
+    officer_hands(game, out, size)
+
+
+def arm(game):
+    """The left first-person arm only (every triangle at least 20 units to the left): it fills the tall frame."""
+    data = open(os.path.join(game, HANDS_MODEL), 'rb').read()
+    return [t for t in triangles(data, b'emptyidle') if min(p[1] for p in t[1]) >= 20], model_textures(data)
+
+
+def officer_hands(game, out, size):
+    """The Hands page's pictures of the officers' uniform (OFFICER_HANDS)."""
+    header, picture, tail = base_picture(os.path.join(game, 'gfx', 'vgui', 'puzzle', 'computer', 'computer_logon.tga'), 'Hands')
+    tris, textures = arm(game)
+    for name, fingers in OFFICER_HANDS:
+        files = {1: 'police_sleeve.tga', 2: fingers}
+        uniform = {n: read_costume(os.path.join(game, 'police', files[part_of(n)])) for n, _ in textures.values() if part_of(n) in files}
+        joinbox.write_tga(os.path.join(out, name + '.tga'), header, framed(picture, render(tris, textures, uniform, size, arm_view)), tail)
         print('made', name)
 
 

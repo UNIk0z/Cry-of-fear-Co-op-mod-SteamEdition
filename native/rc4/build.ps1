@@ -12,7 +12,7 @@ if ((Get-FileHash -LiteralPath $NativeDll -Algorithm SHA256).Hash.ToLowerInvaria
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must look like 1.1.0' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a fresh private build directory.' }
 $sourcePins=@{}
-foreach ($sourceName in @('adapter.cpp','abi.hpp','journal.cpp','journal.hpp','puzzle.cpp','puzzle.hpp','checkpoint.hpp','checkpoint.cpp','checkpoint-runtime.hpp','camera-runtime.hpp','note-layout.hpp','keydoor-runtime.hpp','ladder-runtime.hpp','pp-runtime.hpp','world-runtime.hpp','session-runtime.hpp','story-runtime.hpp','coop-runtime.hpp','state-runtime.hpp','client-menu.hpp','qol-runtime.hpp','spray-runtime.hpp','qol2-runtime.hpp','downpour-runtime.hpp','parity-runtime.hpp','relay.hpp','relay-runtime.hpp','loading-runtime.hpp','achievements-runtime.hpp')) {
+foreach ($sourceName in @('adapter.cpp','abi.hpp','journal.cpp','journal.hpp','puzzle.cpp','puzzle.hpp','checkpoint.hpp','checkpoint.cpp','checkpoint-runtime.hpp','camera-runtime.hpp','note-layout.hpp','keydoor-runtime.hpp','ladder-runtime.hpp','pp-runtime.hpp','world-runtime.hpp','session-runtime.hpp','story-runtime.hpp','coop-runtime.hpp','state-runtime.hpp','client-menu.hpp','qol-runtime.hpp','spray-runtime.hpp','qol2-runtime.hpp','downpour-runtime.hpp','parity-runtime.hpp','relay.hpp','relay-runtime.hpp','loading-runtime.hpp','recover-runtime.hpp','achievements-runtime.hpp')) {
  $sourcePins[$sourceName]=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $sourceName) -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $out=[IO.Path]::GetFullPath($OutputDirectory)

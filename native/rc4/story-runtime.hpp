@@ -281,12 +281,15 @@ bool lights_in(const char* path){
  const int count=load<int>(head,204),at=load<int>(head,208);if(count<1||count>32||at<0)return false;
  return f.seekg(static_cast<std::streamoff>(at)+(count-1)*76)&&f.read(reinterpret_cast<char*>(part),sizeof(part))&&!std::strncmp(reinterpret_cast<const char*>(part),"light",64)&&load<int>(part,64)>=3&&load<int>(part,68)==2;
 }
+// Whether this game has every person of the story, or every officer, with the poses and the climbs. The officers are the 11th
+// word of sc_mdl, not a bit of held_files: a host before them takes no number of five digits there.
+bool story_people_ready(bool officers){return std::all_of(std::begin(StoryPeople),std::end(StoryPeople),[&](const StoryPerson& p){return (p.fingers!=nullptr)!=officers||(dual_poses_in(p.model)&&climb_poses_in(p.model));});}
 // This game's own answer: which of the models it has, and whether Simon and every outfit have the poses (and, v0.13.4, the climbs).
 int held_files(){
  int mask=0;for(std::size_t i=0;i<HeldCount;++i)if(held_file(HeldModels[i].withPhone+1))mask|=1<<i;
  bool posed=dual_poses_in("simon"),climbs=climb_poses_in("simon");for(const auto& o:ModelOutfits){posed=posed&&dual_poses_in(o.model);climbs=climbs&&climb_poses_in(o.model);}
  const bool lights=std::all_of(std::begin(HeldModels),std::end(HeldModels),[](const HeldModel& m){return lights_in(m.withPhone+1);});
- const bool people=std::all_of(std::begin(StoryPeople),std::end(StoryPeople),[](const StoryPerson& p){return dual_poses_in(p.model)&&climb_poses_in(p.model);});
+ const bool people=story_people_ready(false);
  return mask|(people?PeopleBit:0)|(posed?HeldPosesBit:0)|(climbs?ClimbBit:0)|(lights?LightsBit:0)|(lights&&lanternDrawn?LanternBit:0);
 }
 // World spawn, the precache window (adapter.cpp spawn).
@@ -298,7 +301,7 @@ void held_world_spawned(){
   if(m.alone&&held_file(m.alone))heldIndex.alone[i]=precache(m.alone);}
  char line[120]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] HELD %d of %d models with the phone ready\n",ready,static_cast<int>(HeldCount));log(line);
  // v0.13.4 (climb_state): Simon and the outfits already chosen, as models of their own. The engine keeps the pointer.
- static std::map<std::string,std::string> paths;std::set<std::string> names{"simon"};for(const auto& r:modelReports)if(model_outfit(r.second.model)||(story_person(r.second.model)&&!game_without_people()))names.insert(r.second.model);
+ static std::map<std::string,std::string> paths;std::set<std::string> names{"simon"};for(const auto& r:modelReports)if(model_outfit(r.second.model)||(story_person(r.second.model)&&!game_without(r.second.model)))names.insert(r.second.model);
  for(const auto& m:names)if(climb_poses_in(m)){auto& path=paths[m];if(path.empty())path="!models/player/"+m+"/"+m+".mdl";climbIndex[m]=precache(path.c_str());}
 }
 bool held_state(void* state,Edict* e,Edict* host){

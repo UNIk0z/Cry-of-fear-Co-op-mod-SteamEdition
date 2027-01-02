@@ -88,6 +88,65 @@ static Result join(const Try& o){
  r.ahead=send.ahead;if(r.seconds<0||stage!=3||(o.extraAt>=0&&extras!=1)||!load_send_done(chan))r.right=false;   // every message once, in order, nothing left over
  return r;
 }
+// A level change for a friend who is in the game and whose game sends commands meanwhile (recover-runtime.hpp). gate: the
+// relay's Gate (friends through Steam); loseNew: exactly the packet his "new" is in gets lost; watch: join_watch_step.
+struct Change {double way=0.06;int loss=0,seed=1;bool gate=true,command=true,loseNew=false,watch=false;double load=1.5;};
+enum class Ended {In,Again,Stuck};
+static Ended change(const Change& o,double* took=nullptr,int* asked=nullptr){
+ toFriend.clear();toHost.clear();console.clear();now=at<double>(Realtime)+10;lag=o.way;lossPercent=0;dice=static_cast<unsigned>(o.seed)*7919u+1;at<double>(Realtime)=now;
+ Address host;host.port=htons(27115);Address guest;guest.port=htons(50123);
+ const auto setup=call<void(__cdecl*)(int,void*,Address,int,void*,int(__cdecl*)(void*))>(0x01D8EFEF);const auto clear=call<void(__cdecl*)(void*)>(0x01D8EECE);const auto transmit=call<void(__cdecl*)(void*,int,void*)>(0x01D8F270);
+ clear(chan);clear(cl);std::memset(client,0,ClientSize);setup(1,chan,guest,1,client,&piece_size);setup(0,cl,host,0,nullptr,&piece_size);store(chan,0x28,100000.0);store(cl,0x28,100000.0);
+ const std::array<std::string,3> want{body("serverinfo",6500,o.seed),body("resources",9000,o.seed+1),body("signon",5000,o.seed+2)};
+ const double begin=now,down=now+0.5,up=down+o.load;double nextHost=now,nextFriend=now+o.seed%33*0.001,nextLook=now;int stage=3,gate=0,asks=0;bool changed=false,sendMessage=false,commanded=false,lostNew=false;JoinWatch watch;
+ const auto ask=[&]{clear(cl);reinterpret_cast<Size*>(cl+0x5c)->size=0;stage=0;say(cl,"new;");};
+ for(;now<begin+25;now+=0.001){at<double>(Realtime)=now;lossPercent=now>=up?o.loss:0;
+  if(now>=up&&!changed){changed=true;if(!o.gate){while(!toHost.empty()&&toHost.front().at<=now){process(chan,toHost.front().data);toHost.pop_front();}}else toHost.clear();
+   clear(chan);reinterpret_cast<Size*>(chan+0x5c)->size=0;if(o.gate)gate=load<int>(chan,ChanOut);say(chan,"reconnect;");friendSends=false;if(o.gate)lossPercent=0;transmit(chan,0,nullptr);lossPercent=o.loss;queue(body("usermsgs",1700,o.seed+5));nextHost=now;}   // the relay sends this one reliably (gate_first)
+  if(now>=nextHost&&(now<down||changed)){nextHost+=0.01;
+   while(!toHost.empty()&&toHost.front().at<=now){const auto p=toHost.front().data;toHost.pop_front();std::uint32_t ack=0;std::memcpy(&ack,p.data()+4,4);if(gate){if(static_cast<int>(ack&0x3fffffffu)<gate)continue;gate=0;}
+    const auto m=process(chan,p);sendMessage=true;const auto has=[&](const char* w){return m.find(w)!=std::string::npos;};
+    if(has("new;")){clear(chan);queue(want[0]);}if(has("sendres;"))queue(want[1]);if(has("spawn;"))queue(want[2]);
+    if(has("sendents;")){if(took)*took=now-up;if(asked)*asked=asks;return Ended::In;}}
+   friendSends=false;if(sendMessage&&call<int(__cdecl*)(void*)>(0x01D8F0A9)(chan)){sendMessage=false;transmit(chan,0,nullptr);}}
+  if(now>=nextFriend){nextFriend+=1.0/30;bool asksNow=false;
+   while(!toFriend.empty()&&toFriend.front().at<=now){const auto p=toFriend.front().data;toFriend.pop_front();if(process(cl,p).find("reconnect;")!=std::string::npos){ask();asksNow=true;}}
+   if(load<int>(cl,0x1fdc)&&call<int(__cdecl*)(void*)>(0x01D913B3)(cl)){const auto& m=at<Size>(0x027E7300);const std::string got(reinterpret_cast<char*>(m.data),static_cast<std::size_t>(m.size));
+    if(stage<3&&got==want[static_cast<std::size_t>(stage)]){say(cl,stage==0?"sendres;":stage==1?"spawn;":"sendents;");++stage;nextFriend+=stage==2?0.5:0;}}
+   if(o.command&&!commanded&&now>=up-0.01*(o.seed%10)-0.005&&!changed){commanded=true;say(cl,"sc_away 1;");}
+   friendSends=true;transmit(cl,0,nullptr);friendSends=false;if(asksNow&&o.loseNew&&!lostNew){lostNew=true;toHost.pop_back();}}
+  if(o.watch&&now>=nextLook){nextLook+=0.05;const auto move=join_watch_step(watch,stage<3?3:5,stage==2?1:0,cl,false,static_cast<unsigned long long>(now*1000)+1);if(move==JoinMove::Retry)return Ended::Again;if(move==JoinMove::Ask){++asks;ask();}}
+  if(console.find("Lost/dropped")!=std::string::npos)return Ended::Again;   // the engine connects again by itself
+ }
+ return Ended::Stuck;
+}
+static std::array<int,3> changes(Change o,int runs,const char* what){std::array<int,3> n{};for(o.seed=1;o.seed<=runs;++o.seed)++n[static_cast<std::size_t>(change(o))];std::printf("level change, %s: in the game %d, connects again %d, STUCK %d of %d\n",what,n[0],n[1],n[2],runs);return n;}
+// What must not be taken for it, the three tries, and the window part; the places in hw.dll both use.
+static void recover_steps(){
+ static std::array<unsigned char,0x60> c{};JoinWatch w;unsigned long long t=1000;int in=0;c.fill(0);
+ const auto run=[&](int seconds,int state,bool packets,bool host){int asks=0,retries=0;for(int i=0;i<seconds*20;++i){t+=50;if(packets)store(c.data(),ChanIn,++in);const auto m=join_watch_step(w,state,0,c.data(),host,t);if(m==JoinMove::Ask)++asks;if(m==JoinMove::Retry)++retries;}return std::array<int,2>{asks,retries};};
+ const std::array<int,2> none{0,0};assert(run(50,3,false,false)==none);                     // the host still loads: no packets
+ w={};assert(run(50,5,true,false)==none&&run(50,1,true,false)==none&&run(50,2,true,false)==none);   // in the game, not connected, connecting
+ w={};for(int i=0;i<30;++i){store(c.data(),ChanInBit,i&1);assert(run(5,3,true,false)==none);}   // data comes, slowly
+ w={};run(5,3,true,false);t+=30000;assert(run(0,3,true,false)==none&&join_watch_step(w,3,0,c.data(),false,t)==JoinMove::None);   // his own game was busy for 30 s
+ w={};assert((run(25,3,true,false)==std::array<int,2>{2,1}));w={};assert((run(25,3,true,true)==std::array<int,2>{3,0}));   // the host never leaves his own game
+ run(1,5,true,false);assert(w.tries==0&&run(8,3,true,false)[0]==1);
+ FocusWatch f;for(int i=0;i<5;++i)assert(!focus_step(f,true,false));assert(focus_step(f,true,false));assert(!focus_step(f,true,true)&&f.off==0);
+ for(int i=0;i<40;++i)assert(!focus_step(f,false,false));for(int i=0;i<5;++i)assert(!focus_step(f,true,false));assert(!focus_step(f,false,false)&&f.off==0);   // really in the background
+ int frames=0,said=0;const auto play=[&](int seconds,bool front,int fps){for(int i=0;i<seconds*20;++i){t+=50;if(i%20==19)frames+=fps;const int r=focus_fps(f,front,true,frames,t);if(r)said=r;}};
+ play(5,true,100);assert(!said);play(5,false,15);assert(f.before>=90&&!said);play(4,true,15);assert(!said);play(3,true,15);assert(said>=14&&said<=16&&f.before>=90);
+ const auto bytes=[&](std::uint32_t va,std::initializer_list<unsigned char> b){return std::equal(b.begin(),b.end(),&at<unsigned char>(va));};
+ const auto names=[&](std::uint32_t va,std::uint32_t what){return load<std::uint32_t>(&at<unsigned char>(va),0)==static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(hw))+(what-SprayHwBase)||load<std::uint32_t>(&at<unsigned char>(va),0)==what;};
+ assert(names(0x01DF59E5,GamePointerVa)&&bytes(0x01DF969C,{0x8a,0x40,GameActive})&&bytes(0x01DF95D5,{0x8b,0x40,GameWindow})&&bytes(0x01DF5A0A,{0x83,0xe1,0xe2,0x83,0xc1,0x32}));   // 20 or 50 ms
+ assert(names(0x01D81FE8,ClsStateVa)&&names(0x01D82059,ClsSignonVa)&&names(0x01D82076,ClsChanVa));
+ std::puts("PASS a slow or loading host is left alone, three tries, the host never connects again, the window flag only while the game is in front");
+}
+static void stuck_part(){
+ recover_steps();
+ Change o;assert(changes(o,40,"nothing lost")[0]==40);o.gate=false;assert(changes(o,40,"nothing lost, by address")[2]==0);
+ for(int gate=1;gate>=0;--gate)for(int loss:{1,3,10}){Change l;l.gate=gate!=0;l.loss=loss;char what[80]{};std::snprintf(what,sizeof(what),"%d%% lost, %s, the engine alone",loss,gate?"Steam":"by address");const auto alone=changes(l,150,what);assert(loss<10||alone[2]>0);l.watch=true;std::snprintf(what,sizeof(what),"%d%% lost, %s, watched",loss,gate?"Steam":"by address");const auto n=changes(l,150,what);assert(n[2]==0&&n[0]>=alone[0]);}
+ o.loseNew=true;const auto red=changes(o,40,"by address, the packet with \"new\" lost, the engine alone");assert(red[2]>0);o.watch=true;const auto green=changes(o,40,"the same, watched");assert(green[2]==0);
+}
 // The adapter's own part: the engine's client table, ClientConnect, the relay's switch, the end and the fallback.
 struct NoSteam : steamrelay::RelaySteam {
  std::uint64_t me() override {return 1;}bool send(std::uint64_t,const void*,int,bool,int) override {return true;}void receive(int,std::vector<steamrelay::Message>&) override {}void accept(std::uint64_t) override {}void close(std::uint64_t) override {}
@@ -144,7 +203,7 @@ int main(int argc,char** argv){
  jump(0x01D440EB,reinterpret_cast<void*>(&con_quiet));
  static unsigned char message[65536];auto& m=at<Size>(0x027E7300);m={"net_message",0,message,65536,0};
  static std::array<unsigned char,ClientSize*4> clients{};client=clients.data()+ClientSize;chan=client+ClientChan;cl=&at<unsigned char>(FriendChan);
- adapter_part(clients.data());
+ adapter_part(clients.data());stuck_part();
  for(double way:{0.005,0.03,0.07,0.15}){std::vector<double> took[2];int packets[2]{};
   for(int seed=1;seed<=24;++seed)for(int mode=0;mode<2;++mode){Try o;o.mode=mode;o.way=way;o.seed=seed;o.mismatch=seed%2==0;const auto r=join(o);assert(r.right);took[mode].push_back(r.seconds);packets[mode]+=r.packets;}
   std::printf("%3.0f ms of ping: the map's data takes %.2f s with the engine alone, %.2f s with the pieces sent ahead (packets %d, %d)\n",way*2000,middle(took[0]),middle(took[1]),packets[0]/24,packets[1]/24);

@@ -422,11 +422,13 @@ int main(int argc,char** argv_){
   write_player("simon",true,true);for(const auto& o:ModelOutfits)write_player(o.model,true,true);assert((held_files()&ClimbBit)&&(held_files()&HeldPosesBit)&&ClimbBit==512&&held_files()<=2047);
   write_player("simon_aom",true);assert(!(held_files()&ClimbBit)&&(held_files()&HeldPosesBit));write_player("simon_aom",true,true);
   // The story's people: their bit only when all of them are there with the poses and the climbs.
-  for(const auto& person:StoryPeople){assert(!(held_files()&PeopleBit));write_player(person.model,true,true);}assert((held_files()&PeopleBit)&&PeopleBit==4096&&held_files()<=8191);
+  for(const auto& person:StoryPeople)if(!person.fingers){assert(!(held_files()&PeopleBit));write_player(person.model,true,true);}assert((held_files()&PeopleBit)&&PeopleBit==4096&&held_files()<=8191);
+  for(const auto& person:StoryPeople)if(person.fingers){assert(!story_people_ready(true));write_player(person.model,true,true);}assert(story_people_ready(true)&&story_people_ready(false)&&held_files()<=8191);   // the officers: a word of their own
+  write_player("story_officer2",true);assert(!story_people_ready(true)&&(held_files()&PeopleBit));write_player("story_officer2",true,true);
   write_player("story_david",true);assert(!(held_files()&PeopleBit)&&(held_files()&ClimbBit));write_player("story_david",true,true);
   // A person is loaded with the map only when no game that answered lacks them.
-  modelList.clear();modelReports[1]={"story_sophie","auto",0,true};modelReports[2]={"simon","auto",0,true};assert(!game_without_people());held_world_spawned();assert(climbIndex.count("story_sophie")&&climbIndex.size()==2);
-  modelReports[2].people=false;assert(game_without_people()==2);held_world_spawned();assert(!climbIndex.count("story_sophie")&&climbIndex.count("simon"));modelReports.clear();
+  modelList.clear();modelReports[1]={"story_sophie","auto",0,true};modelReports[2]={"simon","auto",0,true};assert(!game_without("story_sophie"));held_world_spawned();assert(climbIndex.count("story_sophie")&&climbIndex.size()==2);
+  modelReports[2].people=false;assert(game_without("story_sophie")==2);held_world_spawned();assert(!climbIndex.count("story_sophie")&&climbIndex.count("simon"));modelReports.clear();
   // World spawn: Simon and the outfits already chosen become models of their own, optional ones.
   modelList.clear();modelReports[2].model="simon_camo";modelReports[1].model="gordon";held_world_spawned();
   assert(climbIndex.size()==2&&climbIndex.at("simon")==model_number("models/player/simon/simon.mdl")&&climbIndex.at("simon_camo")==model_number("models/player/simon_camo/simon_camo.mdl")&&climbIndex.at("simon")!=climbIndex.at("simon_camo"));modelReports.clear();

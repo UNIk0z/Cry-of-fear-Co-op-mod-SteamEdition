@@ -15,9 +15,9 @@ const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
 test('v1.1.2 package: the published v1.1.1 is the parent, its own README and start page',()=>{
  const pack=read('scripts/package-state-rc4.mjs');assert.ok(V111_PARENT.startsWith('f731ffa3')&&V111_PARENT.length===64);
- assert.ok(pack.includes("v112=args[6]==='v112',v111=args[6]==='v111'||v112,")&&pack.includes("id:'v1.1.2',version:'v1.1.2',parentCatalog:V111_PARENT"));
- assert.ok(pack.includes('length!==(v112?29:achievements?28:'));   // loading-runtime.hpp is new
- assert.equal(pack.split('(v112?V111_PARENT:v111?V110_PARENT:').length,3);
+ assert.ok(pack.includes("v112=args[6]==='v112'||v113,v111=args[6]==='v111'||v112,")&&pack.includes("id:'v1.1.2',version:'v1.1.2',parentCatalog:V111_PARENT"));
+ assert.ok(pack.includes('v112?29:achievements?28:'));   // loading-runtime.hpp is new
+ assert.equal(pack.split('v112?V111_PARENT:v111?V110_PARENT:').length,3);
  assert.ok(read('docs/V112_RELEASE.md').startsWith('# Cry of Fear co-op v1.1.2')&&read('docs/V112_START.md').includes('"Cry of Fear Co-op v1.1.2.zip"'));
 });
 

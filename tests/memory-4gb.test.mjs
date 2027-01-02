@@ -25,7 +25,7 @@ function run(steps,{exe=own?fs.readFileSync(own):null}={}){
  const file=path.join(root,'t.ps1');
  fs.writeFileSync(file,["$ErrorActionPreference='Stop'",". '"+path.join(repo,'scripts','find-cof.ps1')+"'","$game='"+game+"'","$root='"+root+"'",
   "function Get-Process { param($Name,$ErrorAction) if ($Name -eq 'steam') { return @{Name='steam'} } }",
-  "$script:refuse=$false","function Start-Process { param($FilePath,$WorkingDirectory,$ArgumentList,$ErrorAction) if ($script:refuse -and $FilePath -like '*cof_coop.exe') { throw 'refused' }; [Console]::Out.WriteLine('START '+[IO.Path]::GetFileName($FilePath)+' | '+($ArgumentList -join ' ')+' | '+$env:STORYCOOP_4GB) }",
+  "function Wait-CofSteam {}","$script:refuse=$false","function Start-Process { param($FilePath,$WorkingDirectory,$ArgumentList,$ErrorAction,[switch]$PassThru) if ($script:refuse -and $FilePath -like '*cof_coop.exe') { throw 'refused' }; [Console]::Out.WriteLine('START '+[IO.Path]::GetFileName($FilePath)+' | '+($ArgumentList -join ' ')+' | '+$env:STORYCOOP_4GB) }",
   ...steps].join('\r\n'));
  const r=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',file],{encoding:'utf8'});
  const files=Object.fromEntries(fs.readdirSync(root).filter(f=>/\.exe$/.test(f)).map(f=>[f,fs.readFileSync(path.join(root,f))]));

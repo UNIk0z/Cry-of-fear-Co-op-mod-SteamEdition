@@ -26,10 +26,13 @@ function build(){
 
 test('the story\'s people: the same names in the packager, both installers, the adapter and the pictures',()=>{
  const session=read('native/rc4/session-runtime.hpp'),ps=read('scripts/install-story-package.ps1'),py=read('linux/coop-linux.py'),box=read('scripts/menu/make-modelbox.py');
- const list=/constexpr StoryPerson StoryPeople\[\]=\{(.*)\};/.exec(session)[1];
- assert.deepEqual([...list.matchAll(/\{"([a-z_]+)","([^"]+)"/g)].map(m=>[m[1],m[2]]),CHARACTERS.map(c=>[c.name,c.label]));
+ const list=/constexpr StoryPerson StoryPeople\[\]=\{([\s\S]*?)\};/.exec(session)[1];
+ assert.deepEqual([...list.matchAll(/\{"([a-z_0-9]+)","([^"]+)"/g)].map(m=>[m[1],m[2]]),CHARACTERS.map(c=>[c.name,c.label]));
  CHARACTERS.forEach((c,i)=>{assert.ok(box.includes(`('sc_mb${OUTFITS.length+1+i}', '${c.name}')`));
-  for(const s of [ps,py]){assert.ok(s.includes(`${c.name}/${c.name}`));assert.ok(new RegExp('models/cutscene/\\(([a-z_|]+)\\)').exec(s)[1].split('|').includes(path.basename(c.source,'.mdl')));}});
+  for(const s of [ps,py]){const target=/story_sophie\/story_sophie[^)]*/.exec(s)[0],source=/models\/\(cutscene\/\([a-z_|]+\)\|player\/police\(\[1-4\]\)\/police\\3\)\\\.mdl/.exec(s)[0];assert.match(`${c.name}/${c.name}`,new RegExp(`^(${target})$`));assert.match(c.source,new RegExp(`^${source}$`));assert.doesNotMatch('models/player/police1/police2.mdl',new RegExp(`^${source}$`));}});
+ // the officers' arms on the Hands page, and the two files of the game they wear in first person
+ for(const n of [12,13])assert.ok(box.includes(`'sc_mbh${n}'`));assert.ok(session.includes('OfficerSleeve="police/police_sleeve.tga"'));
+ if(has)for(const f of ['police_sleeve','police_hands','police3_hands'])assert.ok(fs.existsSync(path.join(game,'police',f+'.tga')));
 });
 
 test('the story\'s people: whole models with every pose of Simon, inside the engine\'s limits',{skip:!has},()=>{
@@ -81,7 +84,14 @@ const characterSource=p=>CHARACTERS.find(c=>c.name===p.name).source;
 test('the story\'s people in a package: optional files that start from Simon\'s model, from v1.1.0 on',{skip:!has},async()=>{
  const pack=read('scripts/package-state-rc4.mjs');assert.ok(pack.includes("const people=v110;"));
  const {personExtras}=await import('../scripts/package-state-rc4.mjs'),{simon,police,people}=build();
- personExtras(simon,police.length).forEach((x,i)=>{assert.equal(x.target,characterTarget(people[i].name));assert.equal(x.build,'story-person-model');assert.equal(x.optional,true);assert.equal(x.fileBytes,people[i].size);
+ assert.ok(pack.includes("const officers=v113;"));assert.equal(personExtras(simon,police.length).length,3);
+ personExtras(simon,police.length,true).forEach((x,i)=>{assert.equal(x.target,characterTarget(people[i].name));assert.equal(x.build,'story-person-model');assert.equal(x.optional,true);assert.equal(x.fileBytes,people[i].size);
   // only numbers of ours: far smaller than the game's model it describes
   assert.ok(Buffer.from(x.recipe,'base64').length<150000);});
+});
+
+test('the officers keep the mesh of the game\'s own co-op officers as it is',{skip:!has},()=>{
+ const {people}=build(),officers=people.filter(p=>/officer/.test(p.name));assert.equal(officers.length,4);
+ const mesh=b=>{const I=o=>b.readInt32LE(o),d=I(I(208)+72);return [[I(d+84),I(d+80)],[I(d+88),I(d+80)*12],[I(d+96),I(d+92)],[I(d+100),I(d+92)*12]].map(([o,n])=>b.subarray(o,o+n).toString('base64'));};
+ for(const p of officers){assert.deepEqual(mesh(p.model),mesh(p.source));assert.ok(p.recipe.length<4000,p.name);}
 });

@@ -257,22 +257,88 @@ function Open-CofSteam([string]$Steam,[int]$Seconds=90) {
     Write-Host 'HELP: Steam was closed and is not ready yet. When Steam is open and you are signed in, click Run Co-op Mod again.'
     throw 'Steam is not ready yet. When Steam is open and you are signed in, click Run Co-op Mod again.'
 }
+# 2027-01-02 (player report: "Fatal Error: Failed to initialize authentication interface. Exiting..." after Run Co-op
+# Mod; reinstalling did not help). The engine says that when SteamAPI_Init fails. Read from the game's steam_api.dll, it
+# needs, in this order: HKCU\Software\Valve\Steam\ActiveProcess with the pid of a live Steam and a SteamClientDll that
+# loads, a signed-in Steam that answers, and the game's number (the SteamAppId variable, else steam_appid.txt).
+# A Steam that only shows its sign-in window counted as ready before, a wrong number was kept, and nothing watched.
+function Get-SteamActive { try { return Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam\ActiveProcess' -ErrorAction Stop } catch { return $null } }
+# The same check as the game's: is the pid Steam wrote down alive?
+function Test-SteamSession { $active=Get-SteamActive; return [bool]($active -and $active.pid -and (Get-Process -Id $active.pid -ErrorAction SilentlyContinue)) }
+# Another game can leave this value on its own steamclient.dll; Steam writes it again when it starts. Read only.
+function Test-SteamClientDll {
+    try {
+        $dll=[IO.Path]::GetFullPath([string](Get-SteamActive).SteamClientDll); $steam=Find-SteamExe
+        return [IO.File]::Exists($dll) -and (-not $steam -or (Split-Path $dll -Parent) -ieq [IO.Path]::GetFullPath((Split-Path $steam -Parent)))
+    } catch { return $false }
+}
+# ...\steamapps\common\<game>: Steam's install record is two folders up.
+function Test-CofSteamCopy([string]$Root) { try { return [IO.File]::Exists([IO.Path]::GetFullPath([IO.Path]::Combine($Root,'..\..\appmanifest_223710.acf'))) } catch { return $false } }
+# Steam is open: wait until it is ready. Nobody signed in after that time is not certain to fail (offline mode), so the
+# game is still tried; without Steam's own record for this Windows user it always fails.
+function Wait-CofSteam([int]$Seconds=30) {
+    for ($i=0; $i -lt $Seconds; $i++) {
+        if ((Test-SteamSession) -and (Get-SteamActiveUser) -ne 0) { return }
+        if ($i -eq 2) { Write-Host 'Steam is open but not signed in yet. Sign in to Steam; the game then starts by itself.' }
+        Start-Sleep -Seconds 1
+    }
+    if (Test-SteamSession) { return }
+    Write-Host 'HELP: Steam is open, but not for this Windows user. Exit Steam (Steam menu > Exit) and close this program. Open both again with a normal double-click (not "Run as administrator"), sign in, then click Run Co-op Mod.'
+    throw 'Steam is not running for this Windows user.'
+}
+# The text in the engine's "Fatal Error" box.
+function Read-CofBox($Handle) {
+    try {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $box=[Windows.Automation.AutomationElement]::FromHandle($Handle)
+        return (@($box.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ')
+    } catch { return '' }
+}
+# True when the game stopped at Steam. The engine asks Steam before it makes its window, so the first window tells.
+function Test-CofSteamFailure($Process,[int]$Seconds=20) {
+    if (-not $Process) { return $false }
+    for ($i=0; $i -lt $Seconds*4; $i++) {
+        Start-Sleep -Milliseconds 250
+        try { $Process.Refresh(); if ($Process.HasExited) { return $false }; $title=$Process.MainWindowTitle } catch { return $false }
+        if (-not $title) { continue }
+        if ($title -cne 'Fatal Error') { return $false }
+        $text=Read-CofBox $Process.MainWindowHandle
+        return (-not $text -or $text -match 'authentication interface')
+    }
+    return $false
+}
+# What the player can do about it; $null when Steam itself should start the game.
+function Get-CofSteamHelp([string]$Root) {
+    if ((Get-SteamActiveUser) -eq 0) { return 'Steam is open, but nobody is signed in. Sign in to Steam, then click Run Co-op Mod again.' }
+    if (-not (Test-SteamClientDll)) { return 'Steam has a wrong steamclient.dll noted down (another game can change it). Exit Steam (Steam menu > Exit), open it again, sign in, then click Run Co-op Mod.' }
+    if (-not (Test-CofSteamCopy $Root)) { return 'This copy of Cry of Fear was not installed by Steam. Install Cry of Fear in Steam (it is free), pick that folder with GAME FOLDER, click Install, then Run Co-op Mod.' }
+    return $null
+}
 function Start-CofGame([string]$GameDirectory,[string[]]$Arguments) {
     $root=Split-Path ([IO.Path]::GetFullPath($GameDirectory)) -Parent
     $exe=Join-Path $root 'cof.exe'
     if ([IO.File]::Exists($exe)) {
         if (-not (Test-SteamRunning)) { $steam=Find-SteamExe; if (-not $steam) { throw 'Steam was not found.' }; Open-CofSteam $steam }
+        else { Wait-CofSteam }
+        # The game's number as Steam gives it to a game; one left over from another game would win over the file.
+        $env:SteamAppId='223710'; $env:SteamGameId='223710'
         $appId=Join-Path $root 'steam_appid.txt'
-        if (-not [IO.File]::Exists($appId)) { [IO.File]::WriteAllText($appId,'223710') }
+        try { if (-not [IO.File]::Exists($appId) -or [IO.File]::ReadAllText($appId).Trim() -cne '223710') { [IO.File]::WriteAllText($appId,'223710') } } catch {}
         $start=Get-CofExe $GameDirectory; $env:STORYCOOP_4GB=$(if ($start.on) { 'on: ' } else { 'off: ' })+$start.why
-        try { Start-Process -FilePath $start.exe -WorkingDirectory $root -ArgumentList (@('-game','cryoffear')+$Arguments) -ErrorAction Stop }
+        try { $game=Start-Process -FilePath $start.exe -WorkingDirectory $root -ArgumentList (@('-game','cryoffear')+$Arguments) -PassThru -ErrorAction Stop }
         catch {
             # An antivirus or a Windows policy refused the copy: the game's own file, as before.
             if ($start.exe -eq $exe) { throw }
             $env:STORYCOOP_4GB='off: Windows or an antivirus did not start cof_coop.exe'
-            Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList (@('-game','cryoffear')+$Arguments)
+            $game=Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList (@('-game','cryoffear')+$Arguments) -PassThru
         }
-        return 'direct'
+        if (-not (Test-CofSteamFailure $game)) { return 'direct' }
+        # Only the error box is left of that game.
+        try { $game.Kill(); [void]$game.WaitForExit(5000) } catch {}
+        Write-Host ('The game could not reach Steam. Steam record: '+(Test-SteamSession)+'; signed in: '+((Get-SteamActiveUser) -ne 0)+'; steamclient.dll: '+(Test-SteamClientDll)+'; Steam copy: '+(Test-CofSteamCopy $root)+'; administrator: '+(Test-CofAdmin)+'; Steam as administrator: '+(Test-SteamElevated))
+        $help=Get-CofSteamHelp $root
+        if ($help) { Write-Host ('HELP: '+$help); throw 'The game could not reach Steam (Failed to initialize authentication interface).' }
+        Write-Host 'HELP: The game could not reach Steam, so Steam starts it now. Allow it if Steam asks, then click LAUNCH in the window of Cry of Fear.'
     }
     $steam=Find-SteamExe; if (-not $steam) { throw 'Steam was not found.' }
     Start-Process -FilePath $steam -ArgumentList (@('-applaunch','223710')+$Arguments) -WindowStyle Hidden

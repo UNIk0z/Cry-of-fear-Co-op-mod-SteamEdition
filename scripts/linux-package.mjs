@@ -62,7 +62,7 @@ export function linuxReadMe(version){
   '',
   'PLAYER MODEL',
   '  "Player Model" in the co-op menu picks your model (Simon, his outfits, Sophie,',
-  '  David, Dr. Purnell or your own) and, after Done, your',
+  '  David, Dr. Purnell, Officer 1 to 4 or your own) and, after Done, your',
   '  hands. Your own .mdl files go in the "playermodels" folder here; they are',
   '  added the next time you run the mod. Your own hand skins (sleeve.tga,',
   '  fingers.tga, glove.tga) go in a folder of their own in "handskins" here',

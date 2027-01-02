@@ -653,7 +653,7 @@ def install_package(game, catalog, verify_only=False, progress=None):
         target = extra['target']
         if extra.get('replaces'):
             raise Stop('This package replaces a game file; the Linux installer does not support that. Nothing installed.')
-        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/(simon(_[a-z]+)?/simon(_[a-z]+)?|story_sophie/story_sophie|story_david/story_david|story_purnell/story_purnell)\.mdl|gfx/vgui/menu/sc_(host|join|mdl|ach)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
+        if not re.fullmatch(r'(maps/storycoop_[a-z0-9]+\.(custom|coopm)|models/player/(simon(_[a-z]+)?/simon(_[a-z]+)?|story_sophie/story_sophie|story_david/story_david|story_purnell/story_purnell|story_officer[1-4]/story_officer[1-4])\.mdl|gfx/vgui/menu/sc_(host|join|mdl|ach)(_mo)?\.tga|gfx/vgui/sc_logo\.tga|maps/(Chapter-[0-7](-[A-Za-z]+)+|Load-Save-Slot-[1-5])\.bsp|gfx/vgui/sc_(joinbox|mb[a-z0-9]+)\.tga|models/(props/blandat/)?[a-z0-9_]+_dpT?\.mdl|models/storycoop/p_([a-z0-9]+_)?phone\.mdl|sc_setup\.scr|storycoop_(server|comfort)\.cfg|txtfiles/storycoop_hints\.txt|sound/storycoop/spray\.wav)', target) \
                 or not re.fullmatch(r'[a-f0-9]{64}', extra['sha256']) or extra['fileBytes'] < 1:
             raise Stop('Invalid extra file catalog.')
         path = find(game, target)
@@ -753,9 +753,9 @@ def install_package(game, catalog, verify_only=False, progress=None):
                 continue
         elif extra.get('build') == 'story-person-model':
             # A person from the story as a player model: Simon's model with that person's mesh and textures from the
-            # player's own cutscene model (scripts/character-models.mjs). Optional, as an outfit.
+            # player's own cutscene model, or the game's own co-op officer (scripts/character-models.mjs). Optional, as an outfit.
             source = extra.get('source') or {}
-            if not re.fullmatch(r'models/cutscene/(sophie|david|doctor_talk)\.mdl', source.get('path') or '') or not re.fullmatch(r'[a-f0-9]{64}', source.get('sha256') or ''):
+            if not re.fullmatch(r'models/(cutscene/(sophie|david|doctor_talk)|player/police([1-4])/police\3)\.mdl', source.get('path') or '') or not re.fullmatch(r'[a-f0-9]{64}', source.get('sha256') or ''):
                 raise Stop('Invalid extra file catalog.')
             sp = find(game, source['path'])
             if simon_built is not None and os.path.isfile(sp) and file_sha(sp) == source['sha256']:

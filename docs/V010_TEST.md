@@ -346,3 +346,24 @@ Resolution (2026-12-30, docs/LINUX_RESOLUTION.md):
 255. Host and a friend through Steam, several level changes: the wait is shorter than in v1.1.1. Host log: "LOADNET player=2 has the map's data N s after his game asked for it (M pieces sent ahead)" beside "LOADWAIT released".
 256. A friend joins from the menu in the middle of a map, and three or four players change the level together: everyone gets in, nobody sees "retrying connection".
 257. If someone does: the host's log, then sc_fastload 0 in the host's console and the same place again.
+
+## "Failed to initialize authentication interface" (2027-01-02)
+
+258. Steam open at its sign-in window, click Run Co-op Mod: the launcher says to sign in, and the game starts by itself after that.
+259. Steam signed in, click Run Co-op Mod: the game starts as fast as before, the launcher shows nothing new.
+260. Steam in offline mode: the game starts, at most 30 s later than before.
+261. Write 480 into steam_appid.txt in the game folder, click Run Co-op Mod: the game starts and the file says 223710 again.
+
+## Officers as player models (2027-01-02, branch claude/officer-skins), EVERY player needs the build and Install
+
+262. Player Model page: after Dr. Purnell come Officer 1 to 4, each with his picture. Done, then Hands "same as the model": the picture shows the police uniform's arm.
+263. As an officer in first person: dark uniform sleeve and black gloves with every weapon and the phone, also after a level change and a respawn. Officer 3 has darker fingers.
+264. A partner sees the officer with each weapon, with pistol and phone, the lantern, a flare, and on a ladder.
+265. Hands set to Simon or a costume: those arms, not the uniform. Back to "same as the model": the uniform again.
+266. A player with v1.1.2 or older joins: everyone sees Simon in the officer's place, and the officer's player reads why. Sophie, David and Dr. Purnell still show if that player's version has them.
+
+## The menu at a map change, 15 FPS after alt-tab (2027-01-02, every player needs the build)
+
+267. Host and a friend, many level changes: nobody stays in the menu. If the menu stays, wait 20 s without clicking: the map comes by itself. That player's log: "MAPJOIN".
+268. In the game, alt-tab to Discord for some seconds and back, several times, also quickly and also with the menu open: the FPS are as before within a second. That player's log: "FOCUS" lines, if any.
+269. Stay alt-tabbed for a minute while the others play on: they are not stuck, and the game does not come to the front by itself.

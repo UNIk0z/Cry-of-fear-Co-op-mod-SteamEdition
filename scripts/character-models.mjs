@@ -21,7 +21,10 @@ import {readBones,world} from './simon-model.mjs';
 export const CHARACTERS=[
  {name:'story_sophie',label:'Sophie',source:'models/cutscene/sophie.mdl'},
  {name:'story_david',label:'David',source:'models/cutscene/david.mdl'},
- {name:'story_purnell',label:'Dr. Purnell',source:'models/cutscene/doctor_talk.mdl'}];
+ {name:'story_purnell',label:'Dr. Purnell',source:'models/cutscene/doctor_talk.mdl'},
+ // The four police officers of the game's own co-op (Katz 2027-01-02): its player models 1 to 4, one uniform and four faces,
+ // here with the dual wield poses and the climbs that the game's files lack. Not named "police": the client has rules for that.
+ ...[1,2,3,4].map(n=>({name:`story_officer${n}`,label:`Officer ${n}`,source:`models/player/police${n}/police${n}.mdl`}))];
 export const characterTarget=name=>`models/player/${name}/${name}.mdl`;
 // Sophie's bones have Swedish names (ben: leg, kne: knee, axel: shoulder, nederarm: forearm, tumme: thumb).
 const SAME={'benupp':'Leg','benkne':'Leg1','axel':'Arm','UpperArm':'Arm1','nederarm':'Arm2','tumme1':'Finger0','tumme2':'Finger01','finger1':'Finger1','finger2':'Finger11','finger3':'Finger11'};
@@ -58,7 +61,9 @@ export function characterFit(simonBytes,personBytes){
 }
 
 export function characterRecipe(simonBytes,policeLength,personBytes,name){
- const s=new Studio(simonBytes),c=new Studio(personBytes),r=new Recipe(),I=c.I,b=c.b,start=align(policeLength+15&~15),fit=characterFit(simonBytes,personBytes);
+ const s=new Studio(simonBytes),c=new Studio(personBytes),r=new Recipe(),I=c.I,b=c.b,start=align(policeLength+15&~15);
+ // The officers are on the player skeleton already: their mesh is copied as it is.
+ const same=c.bones.length===s.bones.length&&c.bones.every((_,i)=>b.subarray(I(144)+i*112,I(144)+i*112+88).equals(s.b.subarray(s.I(144)+i*112,s.I(144)+i*112+88))),fit=same?null:characterFit(simonBytes,personBytes);
  // Everything before Simon's own section (header, bones, sequences) as it is.
  if([[144,140,112],[152,148,24],[160,156,68],[168,164,176],[216,212,88]].some(([o,n,size])=>s.I(o)+s.I(n)*size>start)||s.I(208)<start)throw Error('Simon layout');
  r.copy(0,0,0,start);let at=start;
@@ -71,8 +76,9 @@ export function characterRecipe(simonBytes,policeLength,personBytes,name){
   r.write(parts+p*76,fileName('body'+(p+1),64));r.int(parts+p*76+64,1,1,model);
   const meshAt=at;at+=meshes*20;const vinfo=at;at=align(at+nv);const ninfo=at;at=align(at+nn);const verts=at;at+=nv*12;const norms=at;at+=nn*12;
   r.copy(model,1,m,112);r.int(model+72,meshes,meshAt,nv,vinfo,verts,nn,ninfo,norms,0,0);r.copy(meshAt,1,I(m+76),meshes*20);
-  const vb=Buffer.alloc(nv),normalSpine=new Map();
-  for(let i=0;i<nv;++i){const f=fit[b[I(m+84)+i]];let bone=f.bone;
+  if(same){r.copy(vinfo,1,I(m+84),nv);r.copy(ninfo,1,I(m+96),nn);r.copy(verts,1,I(m+88),nv*12);r.copy(norms,1,I(m+100),nn*12);}
+  const vb=Buffer.alloc(nv);
+  if(!same)for(let i=0;i<nv;++i){const f=fit[b[I(m+84)+i]];let bone=f.bone;
    // His back bends in four places, the people's in two or four: a point of the back goes with the bone at its height.
    if(f.spine){const v=[0,4,8].map(k=>b.readFloatLE(I(m+88)+i*12+k)),z=turn(f.bind[0],v)[2]+f.bind[1][2];bone=spine.reduce((a,x)=>height[x]<=z?x:a,spine[0]);}
    vb[i]=bone;}
@@ -81,6 +87,7 @@ export function characterRecipe(simonBytes,policeLength,personBytes,name){
   for(let j=0;j<meshes;++j){const q=I(m+76)+j*20,from=I(q+4);let e=from,n;
    while((n=b.readInt16LE(e))){for(let k=0;k<Math.abs(n);++k){const v=b.readInt16LE(e+2+k*8),w=b.readInt16LE(e+4+k*8);if(nbone[w]<0)nbone[w]=vb[v];}e+=2+Math.abs(n)*8;}
    r.copy(at,1,from,e+2-from);r.int(meshAt+j*20+4,at);at=align(at+e+2-from);}
+  if(same)continue;
   const nbytes=Buffer.alloc(nn);for(let i=0;i<nn;++i){const f=fit[b[I(m+96)+i]];nbytes[i]=f.spine&&nbone[i]>=0&&spine.includes(nbone[i])?nbone[i]:f.bone;}
   r.write(vinfo,vb);r.write(ninfo,nbytes);
   const W=world(readBones(simonBytes)),matrix=(source,bone,normal)=>{

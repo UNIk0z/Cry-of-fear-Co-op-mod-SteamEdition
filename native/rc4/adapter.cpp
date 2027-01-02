@@ -494,6 +494,7 @@ void everyone(bool capture){if(!globals)return;for(int i=1;i<=load<int>(globals,
 #include "parity-runtime.hpp"
 #include "relay-runtime.hpp"
 #include "loading-runtime.hpp"
+#include "recover-runtime.hpp"
 #include "achievements-runtime.hpp"
 void frame_evidence();
 void __cdecl start_frame(){crumb("start_frame");steam_id_announce();++netFrame;collision_restore();gameui_patch();firstPlayerLookup=false;pause_poll();menu_credit_frame();give_flush();three_slots_frame();chapter_frame();party_moves_ready();join_wait_frame();regroup_frame();checkpoint_start_frame();keypad_frame();telescope_frame();story_frame();logo_frame();score_sync();keydoor_frame();ladder_frame();pp_frame();half_frame();skip_frame();party_counters_frame();prologue_skip_frame();boss_frame();city_vent_frame();city_bus_door_frame();passed_doors_frame();passed_events_frame();cabin_doors_frame();stad_door_frame();valve_frame();metro_fuses_frame();plates_frame();train_escape_frame();follow_frame();floor_walls_frame();stayout_fades_frame();wardrobe_frame();join_connect_frame();load_wait_frame();door_lock_frame();pickup_extras_frame();item_copies_frame();team_cards_frame();lost_keys_frame();story_teleport_frame();climb_follow_frame();scene_watch_frame();boss_save_frame();arrival_save_frame();player_overlap_frame();wheelchair_frame();team_hud_frame();language_frame();qol2_frame();downpour_frame();relay_frame();achievements_frame();load_send_frame();lag_record_frame();frame_evidence();}

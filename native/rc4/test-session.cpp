@@ -142,7 +142,10 @@ int main(int argc,char** argv_){
   modelReports[2].people=false;assert(seen(59.f)=="simon"&&logged("MODEL player=1 asked for story_david: player 2's game does not have it, shown as Simon"));
   assert(seen(61.f)=="simon"&&!logged("shown as Simon"));   // told once
   modelReports.erase(2);assert(seen(63.f)=="story_david");
-  modelReports[1]={"simon","auto"};assert(seen(65.f)=="simon");modelReports.clear();hostModels.erase("story_david");modelStates.erase(1);}
+  modelReports[1]={"simon","auto"};assert(seen(65.f)=="simon");modelReports.clear();hostModels.erase("story_david");modelStates.erase(1);
+  // The co-op officers came later: a game with the other people but without them shows Simon, one with them the officer.
+  assert(!game_without("simon")&&!game_without("simon_camo"));modelReports[1]={"story_officer3","auto",0,true,true};modelReports[2]={"simon","auto",0,true,false};
+  assert(game_without("story_officer3")==2&&!game_without("story_david"));modelReports[2].officers=true;modelReports[2].people=false;assert(!game_without("story_officer3")&&game_without("story_david")==2);modelReports.clear();}
  store(globals,0x0c,1);store(globals,0,5.f);
  // Single player: inert.
  std::memset(world,0,0x200);store(globals,0x90,1);model_activate();assert(load<int>(world,0xe0)==0);store(globals,0x90,2);backend=nullptr;
@@ -219,7 +222,7 @@ int main(int argc,char** argv_){
  store(globals,0x0c,3);store(globals,0,20.f);menu_credit_frame();assert(messageBegins==0);
  menu_credit_active(&entities[2]);menu_credit_frame();assert(messageBegins==0);   // only the menu's own client
  menu_credit_active(&entities[1]);store(globals,0,20.4f);menu_credit_frame();assert(messageBegins==0);
- store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v1.1.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
+ store(globals,0,20.6f);menu_credit_frame();assert(messageBegins==1&&messageText=="Co-op mod v1.1.3 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230"&&logged("MENU credit shown bottom-left"));
  assert((message==std::vector<int>{1,23,29,4,163,7454,0,200,200,200,180,200,200,200,180,256,256,7680}));
  store(globals,0,24.f);menu_credit_frame();assert(messageBegins==1);store(globals,0,25.7f);menu_credit_frame();assert(messageBegins==2&&message[15]==0);
  // Back from a game: a new map, no credit until that client is running again.
@@ -322,6 +325,14 @@ int main(int argc,char** argv_){
   for(const char* m:{"story_purnell","story_sophie"}){const auto folder=std::filesystem::path(gameDir)/"models"/"player"/m;std::filesystem::create_directories(folder);std::ofstream(folder/(std::string(m)+".mdl"))<<"x";}
   assert((local_player_models()==std::vector<std::string>{"simon","simon_aom","simon_twitcher","story_sophie","story_purnell","caps","zed"}));
   assert(!model_outfit("story_david")&&story_person("story_david")==2&&built_model("story_david")&&built_model("simon")&&!built_model("zed")&&model_label("story_purnell")=="Dr. Purnell"&&own_hands("story_david")=="simon_leatherhoff"&&own_hands("simon_camo")=="simon_camo"&&own_hands("story_sophie")=="simon");
+  assert(story_person("story_officer4")==7&&built_model("story_officer1")&&model_label("story_officer2")=="Officer 2"&&own_hands("story_officer2")=="simon"&&!officer_fingers("story_david")&&!officer_fingers("simon")&&std::string(officer_fingers("story_officer3"))=="police/police3_hands.tga");
+  // An officer on both pages: his picture, then the uniform's arm for "same as the model"; Simon's and a costume's as ever.
+  {const auto folder=player/"story_officer3";std::filesystem::create_directories(folder);std::ofstream(folder/"story_officer3.mdl")<<"x";
+   std::ofstream(std::filesystem::path(gameDir)/"storycoop_model.txt",std::ios::binary)<<"story_officer3";
+   assert(model_box_command(j,"sc_modelbox")&&picture()=="gfx/vgui/sc_mb17.tga"&&messageText.rfind("\nOfficer 3\n\nModel 6 of 8",0)==0);
+   assert(model_box_command(j,"stopcomputer")&&picture()=="gfx/vgui/sc_mbh13.tga"&&messageText.rfind("\nHands: same as the model\n(Police uniform)\n\nHands 1 of 10",0)==0);
+   assert(model_box_command(j,"computercheck")&&picture()=="gfx/vgui/sc_mbh0.tga"&&messageText.rfind("\nHands: Simon\n",0)==0);model_box_close(nullptr);assert(img==shipped);
+   std::filesystem::remove_all(folder);std::filesystem::remove(std::filesystem::path(gameDir)/"storycoop_model.txt");std::filesystem::remove(std::filesystem::path(gameDir)/"storycoop_hands.txt");lines.clear();messageBegins=0;}
   for(const char* m:{"story_purnell","story_sophie"})std::filesystem::remove_all(std::filesystem::path(gameDir)/"models"/"player"/m);
   assert(model_box_command(j,"sc_modelbox")&&messageBegins==1&&message[1]==91&&(std::vector<int>(message.begin()+2,message.end())==std::vector<int>{1,0,0,1}));   // logged on: no text fields
   assert(picture()=="gfx/vgui/sc_mb0.tga"&&messageText=="\nSimon\n\nModel 1 of 5\n\nNext: next model\nDone: keep it, then the hands"&&logged("MODEL box open: 5 model(s), current simon"));
@@ -395,6 +406,13 @@ int main(int argc,char** argv_){
    hands_wire_begin(1,90,j);hands_wire_begin(1,81,j);hands_wire_string(nullptr);model_clothes(j,cs,"simon",95.f);assert(messageBegins==22);   // InitHUD (its own empty paths): the skin again
    cs.hands="auto";cs.skins=0;model_clothes(j,cs,"simon",100.f);assert(messageBegins==26&&messageText.empty()&&logged("MODEL player=1 hand skin off"));
    model_clothes(j,cs,"simon",105.f);assert(messageBegins==27);
+   // An officer with "same as the model": the game's own uniform sleeve and gloves, clothes on with state 0; Simon's hands again
+   // when other hands or another model are chosen, and nothing twice.
+   {const int from=messageBegins;cs.hands="auto";cs.clothesNext=0;model_clothes(j,cs,"story_officer3",200.f);
+    assert(messageBegins==from+4&&message[1]==83&&messageText.empty()&&logged("MODEL player=1 hand skin police/police3_hands.tga (parts 3)"));
+    cs.clothesNext=0;model_clothes(j,cs,"story_officer3",210.f);assert(messageBegins==from+5&&(std::vector<int>(message.end()-3,message.end())==std::vector<int>{1,0,0}));
+    cs.hands="simon";cs.clothesNext=0;model_clothes(j,cs,"story_officer3",220.f);assert(messageBegins==from+9&&(cs.skinSent.empty()));
+    cs.hands="auto";cs.clothesNext=0;model_clothes(j,cs,"simon",230.f);assert(messageBegins==from+10&&(std::vector<int>(message.end()-3,message.end())==std::vector<int>{0,0,0}));}
    initHud=initBefore;resetHud=resetBefore;customSleeveMessage=customFingersMessage=customGloveMessage=0;modelReports.clear();handsHudSerial.clear();handsMapArms.clear();
    clothesMessage=0;engine[51]=nullptr;}
   for(const auto& item:{player/"Caps",player/"police1",player/"zed",player/"no file",player/"simon_aom",player/"simon_twitcher",player/L"café"})std::filesystem::remove_all(item);std::filesystem::remove(std::filesystem::path(gameDir)/"storycoop_model.txt");}

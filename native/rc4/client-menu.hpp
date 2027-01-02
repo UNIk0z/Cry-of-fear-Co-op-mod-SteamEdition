@@ -342,6 +342,7 @@ void away_report(bool gameuiActive){
 void qol_timer();void team_line_patch();void session_join_started(const std::string& target);void session_joined_report();   // qol-runtime.hpp (v0.9)
 std::uint64_t steam_own_id();   // relay-runtime.hpp (v0.12.1: sent with sc_mdl)
 void relay_run_frame();          // relay-runtime.hpp (v0.12.5: Steam's callback queue, which the relay network needs, read here)
+void recover_timer();            // recover-runtime.hpp (the map that does not come, 15 FPS after alt-tab)
 // v0.12.6 (Katz 2026-12-18: "the ladders are hella broken 50/50 that they get stuck"). A climb steps only on its
 // camera's IN_FORWARD / IN_BACK (decomp CoF_Ladder.cpp 431-440), which the climber's client sets with "forwardpressed"
 // / "backpressed" on a key going DOWN while its view is attached (cl_dll input.cpp 512, 550); the engine wipes a frozen
@@ -411,6 +412,7 @@ void CALLBACK menu_hold_timer(HWND,UINT,UINT_PTR,DWORD){
  // not the pinned one had no R at all, and its player's missing vote blocked everybody.
  pause_probe();const bool active=pauseProbe.ready&&reinterpret_cast<bool(__thiscall*)(void*)>((*reinterpret_cast<void***>(pauseProbe.ui))[11])(pauseProbe.ui);
  skip_key_poll(active);if(pauseProbe.ready){menu_hold(active);away_report(active);}
+ recover_timer();
  second_weapon_timer();
  qol_timer();
  climb_keys_timer();
@@ -610,15 +612,16 @@ void model_box_show(Edict* e,const std::vector<std::string>& models){
  if(computerMessage<=0||!live(e))return;
  const std::string& shown=modelBox.handsPage?modelBox.hands:modelBox.current;const auto at=std::find(models.begin(),models.end(),shown);
  const std::string look=shown=="auto"?own_hands(modelBox.current):shown;const int outfit=model_outfit(look),person=story_person(look);   // sc_mb12 on: the story's people
+ const char* fingers=modelBox.handsPage&&shown=="auto"?officer_fingers(modelBox.current):nullptr;   // sc_mbh12 and 13: the uniform's arm
  // v0.10.5 (Katz: "first its simon model with simon model skin display and then its hand model selection
  // with hand model skins display"): the Hands page shows the first-person arm in the chosen sleeve
  // (sc_mbh<state>.tga, scripts/menu/make-modelbox.py), not the player model. A custom model has Simon's hands.
  const bool skin=modelBox.handsPage&&hands_skin_name(shown);std::string painted;
  if(skin){painted=hands_skin_picture(shown,static_cast<int>(at-models.begin())%20);if(painted.empty())log("[STORYCOOP_RC4] MODEL hand skin picture not made (sc_mbh0.tga, sc_mbhuv.tga or the skin's files)\n");}
- const std::string picture=skin?(painted.empty()?std::string("gfx/vgui/sc_mbh0.tga"):painted):modelBox.handsPage?"gfx/vgui/sc_mbh"+std::to_string(hands_state(look))+".tga"
+ const std::string picture=skin?(painted.empty()?std::string("gfx/vgui/sc_mbh0.tga"):painted):fingers?std::string("gfx/vgui/sc_mbh")+(std::strstr(fingers,"police3")?"13.tga":"12.tga"):modelBox.handsPage?"gfx/vgui/sc_mbh"+std::to_string(hands_state(look))+".tga"
   :look=="simon"?"gfx/vgui/sc_mb0.tga":outfit?"gfx/vgui/sc_mb"+std::to_string(outfit)+".tga":person?"gfx/vgui/sc_mb"+std::to_string(std::size(ModelOutfits)+person)+".tga":"gfx/vgui/sc_mbx.tga";
  if(!model_box_set_picture(picture))return;
- const std::string handsName=skin?shown.substr(3)+"\n(your own skin)":hands_state(look)?model_label(ModelOutfits[hands_state(look)-1].model):std::string("Simon");
+ const std::string handsName=fingers?std::string("Police uniform"):skin?shown.substr(3)+"\n(your own skin)":hands_state(look)?model_label(ModelOutfits[hands_state(look)-1].model):std::string("Simon");
  const std::string text=modelBox.handsPage?"\nHands: "+(shown=="auto"?"same as the model\n("+handsName+")":handsName)+"\n\nHands "+std::to_string(at-models.begin()+1)+" of "+std::to_string(models.size())+"\n\nNext: next hands\nDone: keep these"
   :"\n"+model_label(modelBox.current)+"\n\nModel "+std::to_string(at-models.begin()+1)+" of "+std::to_string(models.size())+"\n\nNext: next model\nDone: keep it, then the hands";
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,computerMessage,nullptr,e);
@@ -674,7 +677,7 @@ void __cdecl model_report_send(){
  // "_sc" and "_sid", and the host keys saves by them (checkpoint-runtime.hpp ids_reported).
  const std::string install=dir.empty()?std::string{}:install_id_local(dir);const auto steam=steam_own_id();
  const std::string text="cmd sc_mdl "+model+" "+hands+" "+std::to_string(language<0||language>7?1:language)+" "+std::to_string(colour<0||colour>8?0:colour)+" "+(noir?"1":"0")+" "+std::to_string(parts)
-  +" "+(install.empty()?std::string("-"):install)+" "+(steam?std::to_string(steam):std::string("-"))+(teammateLights?" 1 ":" 0 ")+std::to_string(held_files())+"\n";if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
+  +" "+(install.empty()?std::string("-"):install)+" "+(steam?std::to_string(steam):std::string("-"))+(teammateLights?" 1 ":" 0 ")+std::to_string(held_files())+(story_people_ready(true)?" 1\n":" 0\n");if(engine[39])eng<void(__cdecl*)(const char*)>(39)(text.c_str());
  session_joined_report();
 }
 // --- Up to ten syringes in co-op (v0.6.1) ---------------------------------------------

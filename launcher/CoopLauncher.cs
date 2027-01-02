@@ -701,6 +701,8 @@ namespace CofCoop
             }
             if (kind == "install") Say("Co-op " + version + " installed. Your saves are untouched.");
             else if (kind == "uninstall") Say("Co-op mod removed. Saves and playermodels kept.");
+            // 2027-01-02: Steam starts the game after all (find-cof.ps1 Start-CofGame): the player has to click LAUNCH.
+            else if ((kind == "run" || kind == "rejoin") && HelpLines().Length > 0) Say(HelpLines());
             else if (kind == "run") Say("Starting Cry of Fear... Host or join from the co-op menu.");
             else if (kind == "rejoin") Say("Starting Cry of Fear and joining the host again...");
             else if (kind == "update") UpdateInstalled();
@@ -711,12 +713,18 @@ namespace CofCoop
         // v0.10.6 (tester's launcher.log: Windows Defender blocked a file; the raw error
         // record, in the PC's own language, was shown): plain "HELP: " lines the scripts
         // print (find-cof.ps1 Write-CofBlocked) are shown instead when there are any.
-        string FirstError()
+        string HelpLines()
         {
             string help = "";
             foreach (string entry in output)
                 if (entry.StartsWith("HELP: ", StringComparison.Ordinal)) help = help.Length > 0 ? help + " " + entry.Substring(6).Trim() : entry.Substring(6).Trim();
-            if (help.Length > 0) return help.Length > 300 ? help.Substring(0, 297) + "..." : help;
+            return help.Length > 300 ? help.Substring(0, 297) + "..." : help;
+        }
+
+        string FirstError()
+        {
+            string help = HelpLines();
+            if (help.Length > 0) return help;
             string message = "";
             foreach (string entry in output)
             {

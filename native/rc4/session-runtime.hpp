@@ -106,7 +106,7 @@ struct ModelState{float next=0;int attempts=0;unsigned logged=0;std::string want
 // key on the way to refusing the new value, so a chosen model could vanish. Each game now says what it
 // wants as a client command: the server stuffs "sc_report" once per map (net_tune), that game's own adapter
 // runs it and answers "cmd sc_mdl <model> <hands>" (model_report_send, client-menu.hpp).
-struct ModelReport {std::string model,hands;int skins=0;bool people=false;};
+struct ModelReport {std::string model,hands;int skins=0;bool people=false,officers=false;};
 // v0.10.5 (Katz: "there should be a folder for custom hand models too", "the folder should be called
 // handskins"): hands "hs_<name>" are the player's own skin, cryoffear/models/handskins/<name>/ with
 // sleeve.tga, fingers.tga and glove.tga (the arm textures' names, models/weapons/v_*.mdl). Word 6 of
@@ -129,15 +129,20 @@ int model_outfit(const std::string& m){int i=0;for(const auto& o:ModelOutfits){+
 // People from the story as player models (a player's wish, Katz 2026-12-30): built at install like the outfits, from the
 // game's cutscene models on Simon's skeleton with all his poses (scripts/character-models.mjs, same order). They are no
 // clothes state of the client, so model_outfit does not know them; "auto" hands of David are the sleeve of his costume.
-struct StoryPerson {const char* model;const char* label;const char* hands;};
-constexpr StoryPerson StoryPeople[]={{"story_sophie","Sophie","simon"},{"story_david","David","simon_leatherhoff"},{"story_purnell","Dr. Purnell","simon"}};
+// The four officers of the game's own co-op (Katz 2027-01-02) came later: a game can have the others without them. `fingers`
+// is theirs only: what the game paints an officer's first-person fingers with (decomp gl_studiomodel.cpp LoadHandsTexture).
+struct StoryPerson {const char* model;const char* label;const char* hands;const char* fingers=nullptr;};
+constexpr StoryPerson StoryPeople[]={{"story_sophie","Sophie","simon"},{"story_david","David","simon_leatherhoff"},{"story_purnell","Dr. Purnell","simon"},
+ {"story_officer1","Officer 1","simon","police/police_hands.tga"},{"story_officer2","Officer 2","simon","police/police_hands.tga"},{"story_officer3","Officer 3","simon","police/police3_hands.tga"},{"story_officer4","Officer 4","simon","police/police_hands.tga"}};
+constexpr const char* OfficerSleeve="police/police_sleeve.tga";
 int story_person(const std::string& m){int i=0;for(const auto& p:StoryPeople){++i;if(m==p.model)return i;}return 0;}
+const char* officer_fingers(const std::string& m){const int i=story_person(m);return i?StoryPeople[i-1].fingers:nullptr;}
 bool built_model(const std::string& m){return m=="simon"||model_outfit(m)||story_person(m);}   // made by Install: every PC with this version has it
 std::string own_hands(const std::string& m){const int i=story_person(m);return i?StoryPeople[i-1].hands:m;}
 std::string model_label(const std::string& m){if(const int p=story_person(m))return StoryPeople[p-1].label;const int i=model_outfit(m);return i?ModelOutfits[i-1].label:m=="simon"?"Simon":m;}
 // A game without these models (an older version) would draw the game's police officer in their place, so a person is
-// only shown while every game that has answered has them (held_files PeopleBit); otherwise Simon.
-int game_without_people(){for(auto p:connected_players()){const int i=eng<int(__cdecl*)(Edict*)>(71)(p);const auto r=modelReports.find(i);if(r!=modelReports.end()&&!r->second.people)return i;}return 0;}
+// only shown while every game that has answered has them (held_files PeopleBit, story_people_ready); otherwise Simon.
+int game_without(const std::string& m){if(!story_person(m))return 0;const bool officer=officer_fingers(m)!=nullptr;for(auto p:connected_players()){const int i=eng<int(__cdecl*)(Edict*)>(71)(p);const auto r=modelReports.find(i);if(r!=modelReports.end()&&!(officer?r->second.officers:r->second.people))return i;}return 0;}
 // v0.7 (player model menu, client-menu.hpp model box): a player whose userinfo
 // sc_model names a model the host has too (models/player/<name>/<name>.mdl) is
 // shown with it instead of Simon; the host offers its models for download.
@@ -195,20 +200,21 @@ void hands_wire_string(const char* s){
  if(index>=1&&index<=32&&!handsMapArms[index]){handsMapArms[index]=true;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d has the map's own arms (%.64s); a hand skin waits for the next map\n",index,s);log(line);}
 }
 // The three paths, sent once per HUD reset or change (each message makes the client load the file again).
-void hands_skin_send(Edict* e,int index,ModelState& s){
+// `fingers`: an officer with the model's own hands (officer_arms) gets the uniform's sleeve and gloves, both files of the game.
+void hands_skin_send(Edict* e,int index,ModelState& s,const char* fingers){
  const bool custom=hands_skin_name(s.hands)&&s.skins;
- const std::string key=custom?s.hands+":"+std::to_string(s.skins)+":"+std::to_string(handsHudSerial[index]):std::string();
+ const std::string key=fingers?std::string(fingers)+":"+std::to_string(handsHudSerial[index]):custom?s.hands+":"+std::to_string(s.skins)+":"+std::to_string(handsHudSerial[index]):std::string();
  if(key==s.skinSent||handsMapArms[index]||!engine[54])return;
  const int ids[]={customSleeveMessage,customFingersMessage,customGloveMessage};for(int i:ids)if(i<=0)return;
- for(int i=0;i<3;++i){const std::string path=custom&&(s.skins&(1<<i))?"models/handskins/"+s.hands.substr(3)+"/"+HandSkinParts[i]+".tga":std::string();
+ for(int i=0;i<3;++i){const std::string path=fingers?(i==0?OfficerSleeve:i==1?fingers:""):custom&&(s.skins&(1<<i))?"models/handskins/"+s.hands.substr(3)+"/"+HandSkinParts[i]+".tga":std::string();
   eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,ids[i],nullptr,e);eng<void(__cdecl*)(const char*)>(54)(path.c_str());eng<void(__cdecl*)()>(47)();}
- char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d hand skin %s (parts %d)\n",index,custom?s.hands.c_str()+3:"off",custom?s.skins:0);log(line);
+ char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d hand skin %s (parts %d)\n",index,fingers?fingers:custom?s.hands.c_str()+3:"off",fingers?3:custom?s.skins:0);log(line);
  s.skinSent=key;
 }
 void model_clothes(Edict* e,ModelState& s,const std::string& want,float now){
  // v0.8 (Katz's item 8): the hands are chosen on their own; "auto" follows the player model.
  // v0.10.5: a hand skin keeps the model's costume for the parts it does not have.
- const bool skin=hands_skin_name(s.hands)&&s.skins;
+ const bool skin=hands_skin_name(s.hands)&&s.skins;const char* fingers=s.hands.empty()||s.hands=="auto"?officer_fingers(want):nullptr;
  const int state=s.hands.empty()||s.hands=="auto"||hands_skin_name(s.hands)?model_outfit(own_hands(want)):model_outfit(s.hands);
  // v0.10.5: plain Simon's hands are sent too (clothes off, state 0). The game's own message after a spawn says
  // "clothes on" whenever the host has unlocked any outfit, with state 0; since v0.10.5 the view model's sleeve
@@ -218,9 +224,9 @@ void model_clothes(Edict* e,ModelState& s,const std::string& want,float now){
  // A skin's sleeve is drawn only with the clothes on (decomp gl_studiomodel.cpp LoadSleeveTexture returns
  // at once with them off and no finger texture); its path then replaces the state's sleeve file.
  eng<void(__cdecl*)(int,int,const float*,Edict*)>(46)(1,clothesMessage,nullptr,e);
- eng<void(__cdecl*)(int)>(51)(0);for(int v:{state||(skin&&(s.skins&1))?1:0,state,0})eng<void(__cdecl*)(int)>(48)(v);
+ eng<void(__cdecl*)(int)>(51)(0);for(int v:{state||fingers||(skin&&(s.skins&1))?1:0,state,0})eng<void(__cdecl*)(int)>(48)(v);
  eng<void(__cdecl*)()>(47)();
- const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index>=1&&index<=32)hands_skin_send(e,index,s);
+ const int index=eng<int(__cdecl*)(Edict*)>(71)(e);if(index>=1&&index<=32)hands_skin_send(e,index,s,fingers);
 }
 bool model_report_command(Edict* e,const char* command){
  if(!command||std::strcmp(command,"sc_mdl")||!live(e))return false;
@@ -232,7 +238,7 @@ bool model_report_command(Edict* e,const char* command){
  if(!model_name_ok(model)||!(hands=="auto"||hands=="simon"||model_outfit(hands)||(hands_skin_name(hands)&&model_name_ok(hands.substr(3)))))return true;
  const std::string parts=arg(6);const int skins=hands_skin_name(hands)&&parts.size()==1&&parts[0]>='1'&&parts[0]<='7'?parts[0]-'0':0;
  auto& r=modelReports[index];if(r.model!=model||r.hands!=hands||r.skins!=skins){char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d reports model %.32s, hands %.40s\n",index,model.c_str(),hands.c_str());log(line);}
- r={model,hands,skins,(heldClients[index]&(1<<12))!=0};   // story-runtime.hpp PeopleBit
+ r={model,hands,skins,(heldClients[index]&(1<<12))!=0,arg(11)=="1"};   // story-runtime.hpp PeopleBit, story_people_ready
  player_prefs_report(index,arg(4),arg(5));
  const std::string language=arg(3);if(language.size()==1&&language[0]>='0'&&language[0]<='7'&&!checkpoint_host(e)){const int l=language[0]-'0';const auto known=playerLanguage.find(index);if(known==playerLanguage.end()||known->second!=l){char note[100]{};std::snprintf(note,sizeof(note),"[STORYCOOP_RC4] LANGUAGE player=%d reads subtitles in %d\n",index,l);log(note);}playerLanguage[index]=l;}
  return true;
@@ -246,7 +252,7 @@ void model_frame(Edict* e){
   {auto r=modelReports.find(index);if(r!=modelReports.end()){a=r->second.model;s.hands=r->second.hands;s.skins=r->second.skins;}}
   for(auto& c:a)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   if(!a.empty()&&a!="simon"){if(model_name_ok(a)&&host_has_model(a)){want=a;
-    if(const int old=story_person(a)?game_without_people():0){want="simon";
+    if(const int old=game_without(a)){want="simon";
      if(!(s.logged&128u)){s.logged|=128u;char line[160]{};std::snprintf(line,sizeof(line),"[STORYCOOP_RC4] MODEL player=%d asked for %.32s: player %d's game does not have it, shown as Simon\n",index,a.c_str(),old);log(line);
       if(engine[80])eng<void(__cdecl*)(Edict*,int,const char*)>(80)(e,1,(model_label(a)+" needs the same co-op version on every PC. You are Simon for now.").c_str());}}
     else s.logged&=~128u;}
@@ -755,7 +761,7 @@ void __cdecl stuff_command(Edict* e,const char* format,...){
 // (CmdStart) and then every 5 s without a fade-in, so it is always there.
 // v0.1 (user): the build is named v0.1 (v0.2 since 2026-10-16), and Special Thanks lists Mesilll,
 // Michal Eminov and caixa in that order (it misspelled "Michael" before). v0.6 (Katz 2026-10-25): joah added; v0.7 (Katz): written Joah230.
-constexpr const char* MenuCredit="Co-op mod v1.1.2 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
+constexpr const char* MenuCredit="Co-op mod v1.1.3 developed by Anas Sammak (koolkat)\nSpecial thanks: Mesilll, Michal Eminov, caixa, Joah230";
 struct MenuCreditState{int serial=-1;float next=0,active=-1;bool logged=false,shown=false;};
 MenuCreditState menuCredit;
 void menu_credit_reset(){const bool logged=menuCredit.logged;menuCredit={};menuCredit.logged=logged;}
